@@ -1,0 +1,125 @@
+角色卡工坊 Canary 0.1.5.0 插件开发手册
+========================================================================
+
+1. 加载方式
+------------------------------------------------------------------------
+打开「设置 -> 插件」，粘贴代码或导入 .js 文件即可启用并自动持久化。
+提供两种模式：
+- 主壳模式（默认，未勾选沙盒）：直接访问页面 DOM 与完整 ctx API。
+- 沙盒模式（勾选沙盒）：在隔离 iframe 中运行，仅能调用受限的 cw 对象。
+  注：开启沙盒时，包含 CWPluginHost.register( 的主壳脚本会被拦截，取消勾选沙盒即可加载。
+
+
+2. 最小模板（主壳模式）
+------------------------------------------------------------------------
+(() => {
+  const host = window.CWPluginHost;
+  if (!host) return;
+
+  host.register("my.plugin", async (ctx) => {
+    const btn = document.createElement("button");
+    btn.textContent = "我的插件";
+    const onClick = () => ctx.ui.toast("当前角色：" + (ctx.ui.getActiveCard()?.data?.name || "无"));
+    btn.addEventListener("click", onClick);
+    document.querySelector(".header-right")?.prepend(btn);
+
+    // 禁用/卸载插件时自动执行清理
+    ctx.registerDisposable(() => {
+      btn.removeEventListener("click", onClick);
+      btn.remove();
+    });
+  });
+})();
+
+
+3. 最小模板（沙盒模式）
+------------------------------------------------------------------------
+// 勾选「沙盒模式」直接导入，代码在异步环境中运行，全局提供 cw
+const metas = await cw.cards.listMeta();
+const card = metas.length ? await cw.cards.read(metas[0].id) : null;
+await cw.kv.set("lastId", card?.id || "");
+await cw.ui.toast("已读取：" + (card?.data?.name || "无"));
+
+
+4. 主壳 ctx API 速查
+------------------------------------------------------------------------
+[角色卡 ctx.cards]
+  listMeta()                               -> Promise<Meta[]>
+  read(id)                                 -> Promise<{ id, rev, avatarHash, meta, data, blobs } | null>
+  create(initial, { reason }?)             -> Promise<Card>
+  commit(id, expectedRev, nextData, opts?) -> Promise<Card>
+    opts: { reason?, avatarHash?, skipSnapshot? }
+    expectedRev 不匹配时抛 err.code === "REV_CONFLICT"
+  setAvatar(id, expectedRev, bytes, mime?) -> Promise<{ card, blob }>
+  remove(id)                               -> Promise<void>
+  importRphub(raw, source?)                -> Promise<Card>
+  exportRphub(id)                          -> Promise<{ ok, validation, payload }>
+
+[精准补丁 ctx.patch]
+  preview(id, ops)
+  apply(id, expectedRev, ops, { reason?, skipSnapshot? }?)
+  ops 项：{ op: "replace_text", field, find, replace } 或 { op: "set_field", field, value }
+  允许字段：name / description / personality / scenario / first_mes /
+           mes_example / creator_notes / system_prompt / post_history_instructions
+
+[世界书 / 快照 / 二进制]
+  ctx.worldbook.query(id, keyword?)        -> Promise<Entry[]>（返回克隆对象）
+  ctx.worldbook.simulate(id, text, opts?)  -> Promise<{ totalEntries, hitCount, totalChars, approxTokens, hits }>
+  ctx.verify.card(id)                      -> Promise<{ ok, errorCount, warningCount, issues, regexPreview, budget }>
+  ctx.verify.regex(id, sampleText?)        -> Promise<{ scriptCount, appliedCount, matchedScripts, wipedOut, unclosedTags, renderedHtml }>
+  ctx.verify.promptStack(id, text?, opts?) -> Promise<{ blockCount, totalApproxTokens, staticPrefixRatio, cacheBustWarnings, blocks }>
+  ctx.snapshots.create(cardId, reason?)
+  ctx.snapshots.list(cardId)
+  ctx.snapshots.rollback(cardId, snapId)
+  ctx.blobs.put(bytes, mime?)              -> Promise<{ hash, size, mime, deduplicated }>
+  ctx.blobs.get(hash)                      -> Promise<{ hash, mime, size, data } | null>
+
+[AI 调用 ctx.ai]
+  invoke({ messages, model?, stream?, temperature?, tools?, tool_choice?, signal?, onChunk? })
+    -> Promise<{ text, think, output, toolCalls }>
+    onChunk({ think, output }) 约 60ms 节流回调
+
+[存储 ctx.kv]
+  get(key) / set(key, value)               -> 自动隔离到 plugin:<pluginId>
+  get(ns, key) / set(ns, key, value)       -> 跨命名空间读写（见第 6 节限制）
+
+[UI 与工作区 ctx.ui]
+  getActiveCard()                          -> Card | null
+  selectCard(id)                           -> Promise<void>
+  toast(msg, type?)                        -> type: "info" | "success" | "error"
+  openModal(id) / closeModal(id)
+  getActiveWorkspaceId() / switchToForm()
+  mountWorkspace({ id, label, title?, defaultActive?, mount(container), onActivate?, onDeactivate? })
+    -> 返回 { id, container, activate(), deactivate(), toggle(), isActive() }
+    会在顶栏插入切换按钮并接管主区域，卸载时自动回收。
+
+[事件、钩子与清理]
+  ctx.on(event, fn) / ctx.events.emit(event, payload)
+    内置事件：
+    - card:created       { id, rev }
+    - card:committed     { id, rev, reason, snapshotId }
+    - card:deleted       { id }
+    - workspace:changed  { id }
+  ctx.registerHook(name, fn)
+    - beforeCommit: ({ id, prev, next, reason }) => 可返回修改后的对象（在卡锁内执行）
+    - afterCommit:  ({ id, rev, reason, snapshot }) => 落盘后在卡锁外执行
+  ctx.registerDisposable(fn)
+    卸载/停用或激活抛错时按后进先出（LIFO）逆序执行。
+
+
+5. 沙盒 cw API 速查（激活超时 15s）
+------------------------------------------------------------------------
+  cw.pluginId
+  cw.cards.listMeta() / cw.cards.read(id)
+  cw.worldbook.query(id, keyword?) / cw.worldbook.simulate(id, text, opts?)
+  cw.verify.card(id) / cw.verify.regex(id, text?) / cw.verify.promptStack(id, text?, opts?)
+  cw.kv.get(key) / cw.kv.set(key, value)
+  cw.ui.toast(msg, type?)
+
+
+6. 运行时硬限制（仅涉及宿主安全与状态）
+------------------------------------------------------------------------
+1. KV 访问限制：ctx.kv 禁止读写 secrets / plugins / ai / system / ext_api
+   以及其他插件的 plugin:* 命名空间（调用将抛出 KV_ACCESS_DENIED）。
+2. 同名热替换：再次 register(相同 id, fn) 会先自动执行旧实例的 disposables。
+3. 锁重入：不要在 beforeCommit 钩子内再次对同一 cardId 调用 commit。
