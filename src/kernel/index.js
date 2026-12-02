@@ -9,48 +9,27 @@ import { createWorkspaceNamespaceStore, createMarkdownSkillsStore } from "./work
 import { createMemoryStorageHAL } from "../storage/dexie-schema.js";
 
 const ALLOWED_CARD_PATCH_FIELDS = new Set(TARGET_FIELDS);
+const AUTO_SNAPSHOT_REASONS = /^(ai-create|standalone-diff|patch|harness-agent|merge:|import|rphub-import|json-import|png-import|backup-import)/;
 
-function makeId(prefix = "c") {
-  if (globalThis.crypto?.randomUUID) return `${prefix}_${globalThis.crypto.randomUUID()}`;
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-}
+const makeId = (prefix = "c") => globalThis.crypto?.randomUUID
+  ? `${prefix}_${globalThis.crypto.randomUUID()}`
+  : `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
 function deepEqualCardData(a, b) {
   if (Object.is(a, b)) return true;
   if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
-  const aArr = Array.isArray(a);
-  if (aArr !== Array.isArray(b)) return false;
-  if (aArr) {
-    if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i += 1) {
-      if (!deepEqualCardData(a[i], b[i])) return false;
-    }
-    return true;
-  }
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  if (keysA.length !== keysB.length) return false;
-  for (let i = 0; i < keysA.length; i += 1) {
-    const k = keysA[i];
-    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
-    if (!deepEqualCardData(a[k], b[k])) return false;
-  }
-  return true;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((v, i) => deepEqualCardData(v, b[i]));
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqualCardData(a[k], b[k]));
 }
 
 function buildMeta(id, card, rev, avatarHash = "") {
-  const contentLen =
-    (card.description?.length || 0) +
-    (card.personality?.length || 0) +
-    (card.scenario?.length || 0) +
-    (card.first_mes?.length || 0);
+  const contentLen = ["description", "personality", "scenario", "first_mes"].reduce((s, k) => s + (card[k]?.length || 0), 0);
   return {
-    id,
-    name: card.name || "未命名角色",
+    id, name: card.name || "未命名角色",
     tags: Array.isArray(card.tags) ? card.tags.slice() : [],
-    rev,
-    avatarHash,
-    contentLen,
+    rev, avatarHash, contentLen,
     worldInfoCount: Array.isArray(card.worldInfo) ? card.worldInfo.length : 0,
     regexCount: Array.isArray(card.regexScripts) ? card.regexScripts.length : 0,
     uiCount: Array.isArray(card.uiTemplates) ? card.uiTemplates.length : 0,
@@ -68,8 +47,7 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
   });
 
   function withCardLock(id, task) {
-    const prev = cardLocks.get(id) || Promise.resolve();
-    const next = prev.catch(() => {}).then(task);
+    const next = (cardLocks.get(id) || Promise.resolve()).catch(() => {}).then(task);
     const cleanup = next.then(() => {}, () => {}).finally(() => {
       if (cardLocks.get(id) === cleanup) cardLocks.delete(id);
     });
@@ -77,60 +55,37 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     return next;
   }
 
-  function wrapCardRecord(id, meta, data, { clone = true } = {}) {
-    return Object.freeze({
-      blobs,
-      id,
-      rev: meta.rev,
-      avatarHash: meta.avatarHash || "",
-      meta: clone ? structuredClone(meta) : meta,
-      data: clone ? structuredClone(data) : data,
-    });
-  }
+  const wrapCardRecord = (id, meta, data, { clone = true } = {}) => Object.freeze({
+    blobs, id, rev: meta.rev, avatarHash: meta.avatarHash || "",
+    meta: clone ? structuredClone(meta) : meta,
+    data: clone ? structuredClone(data) : data,
+  });
 
   async function readFullCardUnlocked(id) {
     const [meta, shard] = await Promise.all([storage.getMeta(id), storage.getShard(id)]);
-    if (!meta || !shard) return null;
-    return wrapCardRecord(id, meta, shard.data, { clone: true });
+    return meta && shard ? wrapCardRecord(id, meta, shard.data) : null;
   }
 
-  async function readFullCard(id) {
-    return withCardLock(id, () => readFullCardUnlocked(id));
+  const readFullCard = (id) => withCardLock(id, () => readFullCardUnlocked(id));
+
+  async function requireCard(id) {
+    const current = await readFullCard(id);
+    if (!current) throw new Error(`Card not found: ${id}`);
+    return current;
   }
 
   async function createSnapshotFromState(cardId, rev, avatarHash, data, reason = "auto") {
-    const snap = {
-      id: makeId("snap"),
-      cardId,
-      rev,
-      reason,
-      avatarHash: avatarHash || "",
-      data: structuredClone(data),
-      createdAt: Date.now(),
-    };
+    const snap = { id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "", data: structuredClone(data), createdAt: Date.now() };
     await storage.putSnapshot(snap);
     return snap;
   }
 
-  async function createSnapshotInternal(cardId, reason = "auto") {
-    return withCardLock(cardId, async () => {
-      const current = await readFullCardUnlocked(cardId);
-      if (!current) return null;
-      return createSnapshotFromState(cardId, current.rev, current.avatarHash, current.data, reason);
-    });
-  }
-
-  const AUTO_SNAPSHOT_REASONS = /^(ai-create|standalone-diff|patch|harness-agent|merge:|import|rphub-import|json-import|png-import|backup-import)/;
-
-  async function commitInternal(id, expectedRev, nextData, opts = {}) {
-    const res = await withCardLock(id, () => commitInternalUnlocked(id, expectedRev, nextData, opts));
-    if (res && res.__committedEvent) {
-      const ev = res.__committedEvent;
-      bus.emit("card:committed", { id, rev: ev.rev, reason: ev.reason, snapshotId: ev.snapshot?.id || null });
-      try { await bus.runHooks("afterCommit", { id, rev: ev.rev, reason: ev.reason, snapshot: ev.snapshot }); } catch (_hookErr) {}
-      return res.card;
-    }
-    return res;
+  async function finalizeCommit(id, res) {
+    if (!res?.__committedEvent) return res;
+    const ev = res.__committedEvent;
+    bus.emit("card:committed", { id, rev: ev.rev, reason: ev.reason, snapshotId: ev.snapshot?.id || null });
+    try { await bus.runHooks("afterCommit", { id, rev: ev.rev, reason: ev.reason, snapshot: ev.snapshot }); } catch {}
+    return res.card;
   }
 
   async function commitInternalUnlocked(id, expectedRev, nextData, { reason = "edit", avatarHash, skipSnapshot } = {}) {
@@ -141,52 +96,45 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
       err.code = "REV_CONFLICT";
       throw err;
     }
-
     const hookCtx = await bus.runHooks("beforeCommit", { id, prev: curShard.data, next: structuredClone(nextData), reason });
     const finalAvatarHash = avatarHash !== undefined ? avatarHash : (curMeta.avatarHash || "");
-
-    // Fast structural dirty check: short-circuits on first mismatch without giant JSON.stringify allocations
     if (finalAvatarHash === (curMeta.avatarHash || "") && deepEqualCardData(curShard.data, hookCtx.next)) {
-      return wrapCardRecord(id, curMeta, curShard.data, { clone: true });
+      return wrapCardRecord(id, curMeta, curShard.data);
     }
 
     const nextRev = curMeta.rev + 1;
     const meta = buildMeta(id, hookCtx.next, nextRev, finalAvatarHash);
-    const shard = { id, data: hookCtx.next, updatedAt: meta.updatedAt };
+    await storage.putCardAtomic(meta, { id, data: hookCtx.next, updatedAt: meta.updatedAt });
 
-    await storage.putCardAtomic(meta, shard);
     let snapshot = null;
-    const shouldSnap = skipSnapshot === false || (skipSnapshot === undefined && AUTO_SNAPSHOT_REASONS.test(String(reason)));
-    if (shouldSnap) {
-      const existingSnaps = await storage.listSnapshots(id);
-      const latest = existingSnaps[0];
-      const isDup = latest && latest.avatarHash === finalAvatarHash && deepEqualCardData(latest.data, hookCtx.next);
-      if (!isDup) {
+    if (skipSnapshot === false || (skipSnapshot === undefined && AUTO_SNAPSHOT_REASONS.test(String(reason)))) {
+      const latest = (await storage.listSnapshots(id))[0];
+      if (!latest || latest.avatarHash !== finalAvatarHash || !deepEqualCardData(latest.data, hookCtx.next)) {
         snapshot = await createSnapshotFromState(id, nextRev, finalAvatarHash, hookCtx.next, reason);
       }
     }
-    const freshCard = wrapCardRecord(id, meta, hookCtx.next, { clone: true });
-    return { card: freshCard, __committedEvent: { rev: nextRev, reason, snapshot } };
+    return { card: wrapCardRecord(id, meta, hookCtx.next), __committedEvent: { rev: nextRev, reason, snapshot } };
   }
+
+  const commitInternal = async (id, expectedRev, nextData, opts = {}) =>
+    finalizeCommit(id, await withCardLock(id, () => commitInternalUnlocked(id, expectedRev, nextData, opts)));
 
   const cards = Object.freeze({
     listMeta: () => storage.listMeta(),
-    read: (id) => readFullCard(id),
+    read: readFullCard,
     async create(initial = {}, { reason = "create" } = {}) {
       const { card, report } = normalizeRphubImport(initial, reason);
       const id = makeId("card");
       const meta = buildMeta(id, card, 1, "");
       await storage.putCardAtomic(meta, { id, data: card, updatedAt: meta.updatedAt });
-      if (report.quarantined?.length) {
-        for (const q of report.quarantined) {
-          await storage.putQuarantine({ id: makeId("q"), cardId: id, status: "pending", detail: q, createdAt: Date.now() });
-        }
+      for (const q of report.quarantined || []) {
+        await storage.putQuarantine({ id: makeId("q"), cardId: id, status: "pending", detail: q, createdAt: Date.now() });
       }
       await createSnapshotFromState(id, 1, "", card, reason);
       bus.emit("card:created", { id, rev: 1 });
-      return wrapCardRecord(id, meta, card, { clone: true });
+      return wrapCardRecord(id, meta, card);
     },
-    commit: (id, expectedRev, nextData, opts) => commitInternal(id, expectedRev, nextData, opts),
+    commit: commitInternal,
     async setAvatar(id, expectedRev, bytes, mime = "image/png") {
       let blobRes = null;
       const res = await withCardLock(id, async () => {
@@ -198,62 +146,35 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
           throw err;
         }
         blobRes = await storage.putBlob(bytes, mime);
-        return commitInternalUnlocked(id, expectedRev, current.data, {
-          reason: "avatar-update",
-          avatarHash: blobRes.hash,
-        });
+        return commitInternalUnlocked(id, expectedRev, current.data, { reason: "avatar-update", avatarHash: blobRes.hash });
       });
-      let updated = res;
-      if (res && res.__committedEvent) {
-        const ev = res.__committedEvent;
-        bus.emit("card:committed", { id, rev: ev.rev, reason: ev.reason, snapshotId: ev.snapshot?.id || null });
-        try { await bus.runHooks("afterCommit", { id, rev: ev.rev, reason: ev.reason, snapshot: ev.snapshot }); } catch (_hookErr) {}
-        updated = res.card;
-      }
-      return { card: updated, blob: blobRes };
+      return { card: await finalizeCommit(id, res), blob: blobRes };
     },
     async remove(id) {
-      await withCardLock(id, async () => {
-        await storage.deleteCardAtomic(id);
-      });
+      await withCardLock(id, () => storage.deleteCardAtomic(id));
       bus.emit("card:deleted", { id });
     },
-    async importRphub(rawPayload, source = "rphub-import") {
-      return cards.create(rawPayload, { reason: source });
-    },
-    async exportRphub(id) {
-      const current = await readFullCard(id);
-      if (!current) throw new Error(`Card not found: ${id}`);
-      return exportRphubCard(current.data);
-    },
+    importRphub: (rawPayload, source = "rphub-import") => cards.create(rawPayload, { reason: source }),
+    exportRphub: async (id) => exportRphubCard((await requireCard(id)).data),
   });
 
   const patch = Object.freeze({
     async preview(id, ops = []) {
-      const current = await readFullCard(id);
-      if (!current) throw new Error(`Card not found: ${id}`);
-      const working = structuredClone(current.data);
-      const results = [];
+      const current = await requireCard(id);
+      const working = structuredClone(current.data), results = [];
       for (const op of ops) {
         const field = String(op?.field || "");
-        if (!field || !ALLOWED_CARD_PATCH_FIELDS.has(field)) {
-          results.push({ ...op, ok: false, error: "INVALID_FIELD" });
-          continue;
-        }
+        if (!field || !ALLOWED_CARD_PATCH_FIELDS.has(field)) { results.push({ ...op, ok: false, error: "INVALID_FIELD" }); continue; }
         const original = String(working[field] || "");
         if (op.op === "replace_text") {
           const match = flexMatch(op.find, original);
-          if (!match.ok) {
-            results.push({ ...op, ok: false, error: "MATCH_NOT_FOUND" });
-            continue;
-          }
+          if (!match.ok) { results.push({ ...op, ok: false, error: "MATCH_NOT_FOUND" }); continue; }
           const applied = replaceFirst(original, match.matched, op.replace);
           if (applied.ok) working[field] = applied.value;
           results.push({ ...op, ok: applied.ok, before: original, after: applied.value, matched: match.matched });
         } else if (op.op === "set_field") {
-          const val = String(op.value ?? "");
-          working[field] = val;
-          results.push({ ...op, ok: true, before: original, after: val });
+          working[field] = String(op.value ?? "");
+          results.push({ ...op, ok: true, before: original, after: working[field] });
         } else {
           results.push({ ...op, ok: false, error: "UNSUPPORTED_OP" });
         }
@@ -268,41 +189,27 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
         const next = structuredClone(current.data);
         for (const op of ops) {
           const field = String(op?.field || "");
-          if (!field || !ALLOWED_CARD_PATCH_FIELDS.has(field)) {
-            throw new Error(`Invalid patch field: ${field}`);
-          }
+          if (!field || !ALLOWED_CARD_PATCH_FIELDS.has(field)) throw new Error(`Invalid patch field: ${field}`);
           if (op.op === "replace_text") {
-            const curVal = String(next[field] || "");
-            const match = flexMatch(op.find, curVal);
+            const curVal = String(next[field] || ""), match = flexMatch(op.find, curVal);
             if (!match.ok) throw new Error(`Patch match failed on field ${field}`);
-            const rep = replaceFirst(curVal, match.matched, op.replace);
-            next[field] = rep.value;
-            appliedCount += 1;
+            next[field] = replaceFirst(curVal, match.matched, op.replace).value;
           } else if (op.op === "set_field") {
             next[field] = String(op.value ?? "");
-            appliedCount += 1;
           } else {
             throw new Error(`Unsupported patch op: ${op?.op}`);
           }
+          appliedCount++;
         }
         return commitInternalUnlocked(id, expectedRev, next, { reason, skipSnapshot });
       });
-      let committed = res;
-      if (res && res.__committedEvent) {
-        const ev = res.__committedEvent;
-        bus.emit("card:committed", { id, rev: ev.rev, reason: ev.reason, snapshotId: ev.snapshot?.id || null });
-        try { await bus.runHooks("afterCommit", { id, rev: ev.rev, reason: ev.reason, snapshot: ev.snapshot }); } catch (_hookErr) {}
-        committed = res.card;
-      }
-      return { card: committed, appliedCount };
+      return { card: await finalizeCommit(id, res), appliedCount };
     },
   });
 
   const worldbook = Object.freeze({
     async query(id, keyword = "") {
-      const current = await readFullCard(id);
-      if (!current) return [];
-      const entries = current.data.worldInfo || [];
+      const entries = (await readFullCard(id))?.data.worldInfo || [];
       if (!keyword) return entries;
       const q = String(keyword).toLowerCase();
       return entries.filter((e) =>
@@ -311,66 +218,38 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
         (Array.isArray(e.keys) && e.keys.some((k) => String(k).toLowerCase().includes(q)))
       );
     },
-    async simulate(id, sampleText = "", opts = {}) {
-      const current = await readFullCard(id);
-      if (!current) throw new Error(`Card not found: ${id}`);
-      return simulateCardWorldbook(current.data, sampleText, opts);
-    },
+    simulate: async (id, sampleText = "", opts = {}) => simulateCardWorldbook((await requireCard(id)).data, sampleText, opts),
   });
 
   const verify = Object.freeze({
-    async card(id) {
-      const current = await readFullCard(id);
-      if (!current) throw new Error(`Card not found: ${id}`);
-      return verifyCardDomain(current.data);
-    },
-    async regex(id, sampleText = "") {
-      const current = await readFullCard(id);
-      if (!current) throw new Error(`Card not found: ${id}`);
-      return simulateRegexPipeline(current.data, sampleText);
-    },
-    async promptStack(id, sampleText = "", opts = {}) {
-      const current = await readFullCard(id);
-      if (!current) throw new Error(`Card not found: ${id}`);
-      return assembleCardPromptStack(current.data, sampleText, opts);
-    },
+    card: async (id) => verifyCardDomain((await requireCard(id)).data),
+    regex: async (id, sampleText = "") => simulateRegexPipeline((await requireCard(id)).data, sampleText),
+    promptStack: async (id, sampleText = "", opts = {}) => assembleCardPromptStack((await requireCard(id)).data, sampleText, opts),
   });
 
   const snapshots = Object.freeze({
-    create: (cardId, reason = "manual") => createSnapshotInternal(cardId, reason),
+    create: (cardId, reason = "manual") => withCardLock(cardId, async () => {
+      const cur = await readFullCardUnlocked(cardId);
+      return cur ? createSnapshotFromState(cardId, cur.rev, cur.avatarHash, cur.data, reason) : null;
+    }),
     list: (cardId) => storage.listSnapshots(cardId),
     async rollback(cardId, snapId) {
       const [current, snap] = await Promise.all([readFullCard(cardId), storage.getSnapshot(snapId)]);
       if (!current || !snap || snap.cardId !== cardId) throw new Error("Snapshot not found");
-      return commitInternal(cardId, current.rev, snap.data, {
-        reason: `rollback:${snapId}`,
-        avatarHash: snap.avatarHash,
-        skipSnapshot: true,
-      });
+      return commitInternal(cardId, current.rev, snap.data, { reason: `rollback:${snapId}`, avatarHash: snap.avatarHash, skipSnapshot: true });
     },
-    async importLegacy(cardId, legacySnap) {
-      const snap = {
-        id: makeId("snap_legacy"),
-        cardId,
-        rev: 0,
-        reason: legacySnap.reason || "legacy",
-        avatarHash: "",
-        data: legacySnap.data || legacySnap,
-        createdAt: legacySnap.ts || Date.now(),
-      };
-      return storage.putSnapshot(snap);
-    },
+    importLegacy: (cardId, s) => storage.putSnapshot({
+      id: makeId("snap_legacy"), cardId, rev: 0, reason: s.reason || "legacy",
+      avatarHash: "", data: s.data || s, createdAt: s.ts || Date.now(),
+    }),
   });
 
   const ai = Object.freeze({
     async invoke(req) {
       if (!aiDriver) throw new Error("AI driver not configured");
       scheduler.setBackgroundPaused(true);
-      try {
-        return await aiDriver(req, { getSecret: (k) => vault.getInternal(k) });
-      } finally {
-        scheduler.setBackgroundPaused(false);
-      }
+      try { return await aiDriver(req, { getSecret: (k) => vault.getInternal(k) }); }
+      finally { scheduler.setBackgroundPaused(false); }
     },
   });
 
@@ -380,30 +259,12 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     delete: (ns, key) => storage.kvDelete(ns, key),
   });
 
-  const rphubSource = createRphubSourceIndex({ kv });
-  const workspaces = createWorkspaceNamespaceStore({ kv });
-  const skills = createMarkdownSkillsStore({ kv });
-
   return Object.freeze({
-    blobs,
-    cards,
-    patch,
-    worldbook,
-    verify,
-    rphubSource,
-    workspaces,
-    skills,
-    snapshots,
-    ai,
-    kv,
-    vault: Object.freeze({
-      set: vault.set,
-      delete: vault.delete,
-      has: vault.has,
-      keys: vault.keys,
-      clear: vault.clear,
-    }),
-    scheduler,
+    blobs, cards, patch, worldbook, verify, snapshots, ai, kv, scheduler,
+    rphubSource: createRphubSourceIndex({ kv }),
+    workspaces: createWorkspaceNamespaceStore({ kv }),
+    skills: createMarkdownSkillsStore({ kv }),
+    vault: Object.freeze({ set: vault.set, delete: vault.delete, has: vault.has, keys: vault.keys, clear: vault.clear }),
     events: bus,
     quarantine: Object.freeze({ list: (cardId) => storage.listQuarantine(cardId) }),
   });

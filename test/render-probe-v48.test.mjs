@@ -74,7 +74,7 @@ test("v48: plugin-host exposes verify.regex & verify.promptStack to sandbox plug
 });
 
 test("v48: pi-harness-plugin includes test_regex_render, inspect_prompt_stack, and 10-slot screenshot ring buffer", () => {
-  const code = fs.readFileSync(new URL("../plugins/pi-harness-plugin.js", import.meta.url), "utf8");
+  const code = fs.readFileSync(new URL("../CW-plugin/pi-harness-plugin.js", import.meta.url), "utf8");
   assert.doesNotThrow(() => new Function(code));
   for (const sym of ["test_regex_render", "inspect_prompt_stack", "renderScreenshots", "MAX_SCREENSHOTS = 10", "overflowX"]) {
     assert.ok(code.includes(sym), `pi-harness-plugin.js must include ${sym}`);

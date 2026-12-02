@@ -72,6 +72,6 @@ test("Prompts-3: Zero corrupted UTF-8 replacement chars (U+FFFD) across src/ and
     }
   };
   walk("src");
-  walk("plugins");
+  walk("CW-plugin");
   assert.deepEqual(bad, [], `Found corrupted UTF-8 replacement chars in: ${bad.join(", ")}`);
 });

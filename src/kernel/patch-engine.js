@@ -3,40 +3,26 @@ import { normalizeUiTemplate } from "./compat/ui-template.js";
 import { normalizeWorldbookEntry } from "./compat/worldbook.js";
 
 const UNSAFE_DIFF_FIELDS = new Set(["__proto__", "constructor", "prototype"]);
+const FIND_REPLACE_FIELDS = ["description", "personality", "scenario", "first_mes", "mes_example", "creator_notes", "system_prompt", "post_history_instructions", "name"];
 
 export const TARGET_FIELDS = ["name", "description", "personality", "scenario", "first_mes", "mes_example", "creator_notes", "system_prompt", "post_history_instructions"];
 export const FIELD_LABELS = {
-  name: "角色卡名称",
-  description: "简短描述",
-  personality: "设定",
-  scenario: "场景",
-  first_mes: "开场白",
-  mes_example: "对话范例",
-  creator_notes: "作者注释",
-  system_prompt: "系统提示",
-  post_history_instructions: "后续指令",
-  worldInfo: "世界书",
-  regexScripts: "正则脚本",
-  uiTemplates: "UI模板",
+  name: "角色卡名称", description: "简短描述", personality: "设定", scenario: "场景",
+  first_mes: "开场白", mes_example: "对话范例", creator_notes: "作者注释",
+  system_prompt: "系统提示", post_history_instructions: "后续指令",
+  worldInfo: "世界书", regexScripts: "正则脚本", uiTemplates: "UI模板",
 };
 
-export function stripFence(value) {
-  return String(value || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-}
+export const stripFence = (v) => String(v || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
 
-/**
- * String-aware balanced JSON scanner that extracts the first valid JSON object or array
- * from prose even when stray braces/brackets appear before or after the JSON payload.
- */
 export function extractBalancedJson(text) {
   const src = String(text || "");
-  for (let start = 0; start < src.length; start += 1) {
+  for (let start = 0; start < src.length; start++) {
     const ch = src[start];
     if (ch !== "{" && ch !== "[") continue;
     const stack = [ch === "{" ? "}" : "]"];
-    let inStr = false;
-    let escaped = false;
-    for (let i = start + 1; i < src.length; i += 1) {
+    let inStr = false, escaped = false;
+    for (let i = start + 1; i < src.length; i++) {
       const c = src[i];
       if (inStr) {
         if (escaped) escaped = false;
@@ -50,13 +36,8 @@ export function extractBalancedJson(text) {
       else if (c === "}" || c === "]") {
         if (stack[stack.length - 1] !== c) break;
         stack.pop();
-        if (stack.length === 0) {
-          const candidate = src.slice(start, i + 1);
-          try {
-            return { ok: true, value: JSON.parse(candidate) };
-          } catch {
-            break;
-          }
+        if (!stack.length) {
+          try { return { ok: true, value: JSON.parse(src.slice(start, i + 1)) }; } catch { break; }
         }
       }
     }
@@ -66,103 +47,76 @@ export function extractBalancedJson(text) {
 
 export function fixAndParse(value) {
   const text = stripFence(value);
-  try {
-    return JSON.parse(text);
-  } catch (_error) {
+  try { return JSON.parse(text); } catch (err) {
     const balanced = extractBalancedJson(text);
     if (balanced.ok) return balanced.value;
-    const startObject = text.indexOf("{");
-    const endObject = text.lastIndexOf("}");
-    const startArray = text.indexOf("[");
-    const endArray = text.lastIndexOf("]");
-    const tryOrder = (startArray >= 0 && (startObject < 0 || startArray < startObject))
-      ? [[startArray, endArray], [startObject, endObject]]
-      : [[startObject, endObject], [startArray, endArray]];
-    for (const [s, e] of tryOrder) {
-      if (s >= 0 && e > s) {
-        try { return JSON.parse(text.slice(s, e + 1)); } catch {}
-      }
+    const so = text.indexOf("{"), eo = text.lastIndexOf("}"), sa = text.indexOf("["), ea = text.lastIndexOf("]");
+    const order = sa >= 0 && (so < 0 || sa < so) ? [[sa, ea], [so, eo]] : [[so, eo], [sa, ea]];
+    for (const [s, e] of order) {
+      if (s >= 0 && e > s) { try { return JSON.parse(text.slice(s, e + 1)); } catch {} }
     }
-    throw _error;
+    throw err;
   }
 }
 
 export function replaceFirst(haystack, find, replacement) {
-  const source = String(haystack || "");
-  const needle = String(find || "");
-  if (!needle) return { ok: false, value: source };
-  const index = source.indexOf(needle);
-  if (index < 0) return { ok: false, value: source };
-  return { ok: true, value: source.slice(0, index) + String(replacement || "") + source.slice(index + needle.length) };
+  const src = String(haystack || ""), needle = String(find || "");
+  const idx = needle ? src.indexOf(needle) : -1;
+  return idx < 0 ? { ok: false, value: src } : { ok: true, value: src.slice(0, idx) + String(replacement || "") + src.slice(idx + needle.length) };
 }
 
 export function flexMatch(needle, haystack) {
   if (!needle || !haystack) return { ok: false, matched: needle };
-  if (haystack.indexOf(needle) >= 0) return { ok: true, matched: needle };
+  if (haystack.includes(needle)) return { ok: true, matched: needle };
   const rawLines = haystack.split("\n");
 
-  // 1. Trailing-whitespace tolerant match with exact column preservation (never expands to swallow line prefix!)
-  const trimNeedle = needle.split("\n").map((line) => line.trimEnd()).join("\n");
-  const trimHaystack = rawLines.map((line) => line.trimEnd()).join("\n");
-  if (trimNeedle && trimHaystack.indexOf(trimNeedle) >= 0) {
-    const idx = trimHaystack.indexOf(trimNeedle);
-    const prefix = trimHaystack.slice(0, idx);
-    const lastNl = prefix.lastIndexOf("\n");
+  const trimNeedle = needle.split("\n").map((l) => l.trimEnd()).join("\n");
+  const trimHay = rawLines.map((l) => l.trimEnd()).join("\n");
+  if (trimNeedle && trimHay.includes(trimNeedle)) {
+    const idx = trimHay.indexOf(trimNeedle), prefix = trimHay.slice(0, idx), lastNl = prefix.lastIndexOf("\n");
     const lineBase = lastNl < 0 ? 0 : prefix.split("\n").length - 1;
     const startCol = lastNl < 0 ? idx : idx - lastNl - 1;
-    const needleLines = trimNeedle.split("\n");
-    if (needleLines.length === 1) {
-      const origLine = rawLines[lineBase] || "";
-      const candidate = origLine.slice(startCol, startCol + trimNeedle.length);
-      if (candidate && haystack.indexOf(candidate) >= 0) return { ok: true, matched: candidate };
-    } else {
-      const endLineIdx = lineBase + needleLines.length - 1;
-      const lastNeedleLen = needleLines[needleLines.length - 1].length;
-      const sliced = rawLines.slice(lineBase, endLineIdx + 1);
-      sliced[0] = (sliced[0] || "").slice(startCol);
-      sliced[sliced.length - 1] = (sliced[sliced.length - 1] || "").slice(0, lastNeedleLen);
-      const candidate = sliced.join("\n");
-      if (candidate && haystack.indexOf(candidate) >= 0) return { ok: true, matched: candidate };
-    }
+    const nLines = trimNeedle.split("\n");
+    const candidate = nLines.length === 1
+      ? (rawLines[lineBase] || "").slice(startCol, startCol + trimNeedle.length)
+      : (() => {
+          const s = rawLines.slice(lineBase, lineBase + nLines.length);
+          s[0] = (s[0] || "").slice(startCol);
+          s[s.length - 1] = (s[s.length - 1] || "").slice(0, nLines[nLines.length - 1].length);
+          return s.join("\n");
+        })();
+    if (candidate && haystack.includes(candidate)) return { ok: true, matched: candidate };
   }
 
-  // 2. Leading-indent tolerant match (scans all occurrences for full-line boundary alignment)
-  const stripNeedle = needle.split("\n").map((line) => line.replace(/^\s+/, "")).join("\n");
-  const stripHaystack = rawLines.map((line) => line.replace(/^\s+/, "")).join("\n");
+  const stripNeedle = needle.split("\n").map((l) => l.replace(/^\s+/, "")).join("\n");
+  const stripHay = rawLines.map((l) => l.replace(/^\s+/, "")).join("\n");
   if (stripNeedle.length > 8) {
     const lineCount = stripNeedle.split("\n").length;
-    let searchFrom = 0;
-    while (searchFrom <= stripHaystack.length - stripNeedle.length) {
-      const idx = stripHaystack.indexOf(stripNeedle, searchFrom);
+    for (let from = 0; from <= stripHay.length - stripNeedle.length;) {
+      const idx = stripHay.indexOf(stripNeedle, from);
       if (idx < 0) break;
-      const endIdx = idx + stripNeedle.length;
-      const atLineStart = idx === 0 || stripHaystack[idx - 1] === "\n";
-      const atLineEnd = endIdx === stripHaystack.length || stripHaystack[endIdx] === "\n";
-      if (atLineStart && atLineEnd) {
-        const lineBase = stripHaystack.slice(0, idx).split("\n").length - 1;
+      const end = idx + stripNeedle.length;
+      if ((idx === 0 || stripHay[idx - 1] === "\n") && (end === stripHay.length || stripHay[end] === "\n")) {
+        const lineBase = stripHay.slice(0, idx).split("\n").length - 1;
         const candidate = rawLines.slice(lineBase, lineBase + lineCount).join("\n");
-        if (candidate && haystack.indexOf(candidate) >= 0) return { ok: true, matched: candidate };
+        if (candidate && haystack.includes(candidate)) return { ok: true, matched: candidate };
       }
-      searchFrom = idx + 1;
+      from = idx + 1;
     }
   }
   return { ok: false, matched: needle };
 }
 
 export function processFieldDiffs(text, character = {}, diffSelection = { on: false, fields: {} }) {
-  const diffs = [];
-  const hasSelection = !!diffSelection.on;
-  const fieldRegex = /<<<FIELD\s+(\w+)>>>\s*\n([\s\S]*?)<<<END_FIELD>>>/g;
-  let match;
-  while ((match = fieldRegex.exec(String(text || ""))) !== null) {
-    const fieldLower = match[1].trim().toLowerCase();
-    const field = TARGET_FIELDS.find((candidate) => candidate.toLowerCase() === fieldLower);
-    if (!field) continue;
-    if (hasSelection && diffSelection.fields && !diffSelection.fields[field]) continue;
-    const oldValue = character[field] || "";
-    const newValue = String(match[2] || "").replace(/^\n+/, "").replace(/\n+$/, "");
-    if (oldValue === newValue) continue;
-    diffs.push({ field, fieldName: FIELD_LABELS[field] || field, find: oldValue, replace: newValue, original: oldValue, modified: newValue, selected: true, isJson: false, isFieldLevel: true });
+  const diffs = [], re = /<<<FIELD\s+(\w+)>>>\s*\n([\s\S]*?)<<<END_FIELD>>>/g;
+  let m;
+  while ((m = re.exec(String(text || ""))) !== null) {
+    const field = TARGET_FIELDS.find((c) => c.toLowerCase() === m[1].trim().toLowerCase());
+    if (!field || (diffSelection.on && diffSelection.fields && !diffSelection.fields[field])) continue;
+    const oldVal = character[field] || "", newVal = String(m[2] || "").replace(/^\n+/, "").replace(/\n+$/, "");
+    if (oldVal !== newVal) {
+      diffs.push({ field, fieldName: FIELD_LABELS[field] || field, find: oldVal, replace: newVal, original: oldVal, modified: newVal, selected: true, isJson: false, isFieldLevel: true });
+    }
   }
   return diffs;
 }
@@ -170,113 +124,71 @@ export function processFieldDiffs(text, character = {}, diffSelection = { on: fa
 export function applyDiffsToCharacter(character = {}, pendingDiffs = []) {
   const next = JSON.parse(JSON.stringify(character || {}));
   let count = 0;
-  pendingDiffs.forEach((diff) => {
-    if (!diff || !diff.selected) return;
-    if (!diff.field || UNSAFE_DIFF_FIELDS.has(String(diff.field))) return;
+  for (const diff of pendingDiffs) {
+    if (!diff?.selected || !diff.field || UNSAFE_DIFF_FIELDS.has(String(diff.field))) continue;
     try {
       if (diff.isFieldLevel) {
-        if (diff.field === "worldInfo" && diff.itemIndex != null) {
+        if (diff.itemIndex != null && Array.isArray(next[diff.field]) && diff.itemIndex >= 0 && diff.itemIndex < next[diff.field].length) {
           const parsed = fixAndParse(diff.replace);
-          if (Array.isArray(next.worldInfo) && diff.itemIndex >= 0 && diff.itemIndex < next.worldInfo.length) {
-            next.worldInfo[diff.itemIndex] = normalizeWorldbookEntry({ ...next.worldInfo[diff.itemIndex], ...parsed });
-            count += 1;
-          }
-        } else if (diff.field === "regexScripts" && diff.itemIndex != null) {
-          const parsed = fixAndParse(diff.replace);
-          if (Array.isArray(next.regexScripts) && diff.itemIndex >= 0 && diff.itemIndex < next.regexScripts.length) {
-            next.regexScripts[diff.itemIndex] = mergePreserveRegexScript(next.regexScripts[diff.itemIndex], parsed);
-            count += 1;
-          }
-        } else if (diff.field === "uiTemplates" && diff.itemIndex != null) {
-          const parsed = fixAndParse(diff.replace);
-          if (Array.isArray(next.uiTemplates) && diff.itemIndex >= 0 && diff.itemIndex < next.uiTemplates.length) {
-            next.uiTemplates[diff.itemIndex] = normalizeUiTemplate(parsed);
-            count += 1;
-          }
+          if (diff.field === "worldInfo") next.worldInfo[diff.itemIndex] = normalizeWorldbookEntry({ ...next.worldInfo[diff.itemIndex], ...parsed });
+          else if (diff.field === "regexScripts") next.regexScripts[diff.itemIndex] = mergePreserveRegexScript(next.regexScripts[diff.itemIndex], parsed);
+          else if (diff.field === "uiTemplates") next.uiTemplates[diff.itemIndex] = normalizeUiTemplate(parsed);
+          else continue;
+          count++;
         } else if (TARGET_FIELDS.includes(diff.field)) {
           next[diff.field] = diff.replace;
-          count += 1;
+          count++;
         }
-        return;
-      }
-      if (diff.isJson) {
-        const current = JSON.stringify(next[diff.field], null, 2);
-        const replaced = replaceFirst(current, diff.find, diff.replace);
-        if (!replaced.ok) return;
+      } else if (diff.isJson) {
+        const replaced = replaceFirst(JSON.stringify(next[diff.field], null, 2), diff.find, diff.replace);
+        if (!replaced.ok) continue;
         const parsed = fixAndParse(replaced.value);
-        if (diff.field === "worldInfo" && Array.isArray(parsed)) next.worldInfo = parsed.map(normalizeWorldbookEntry);
-        else if (diff.field === "regexScripts" && Array.isArray(parsed)) next.regexScripts = parsed.map(normalizeRegexScript);
-        else if (diff.field === "uiTemplates" && Array.isArray(parsed)) next.uiTemplates = parsed.map((template) => normalizeUiTemplate(template));
-        else return;
-        count += 1;
+        if (!Array.isArray(parsed)) continue;
+        if (diff.field === "worldInfo") next.worldInfo = parsed.map(normalizeWorldbookEntry);
+        else if (diff.field === "regexScripts") next.regexScripts = parsed.map(normalizeRegexScript);
+        else if (diff.field === "uiTemplates") next.uiTemplates = parsed.map((t) => normalizeUiTemplate(t));
+        else continue;
+        count++;
       } else if (TARGET_FIELDS.includes(diff.field)) {
         const replaced = replaceFirst(next[diff.field] || "", diff.find, diff.replace);
-        if (replaced.ok) {
-          next[diff.field] = replaced.value;
-          count += 1;
-        }
+        if (replaced.ok) { next[diff.field] = replaced.value; count++; }
       }
     } catch {}
-  });
-
+  }
   return { character: next, count };
 }
 
-const FIND_REPLACE_FIELDS = [
-  "description", "personality", "scenario", "first_mes",
-  "mes_example", "creator_notes", "system_prompt", "post_history_instructions", "name"
-];
-
 export function parseFindReplaceDiffs(rawText, cardData = {}) {
-  const text = String(rawText || "");
   const re = /<{5,9}\s*FIND\s*\r?\n([\s\S]*?)\r?\n<{5,9}\s*END\s*\r?\n([\s\S]*?)\r?\n<{5,9}\s*REPLACE/g;
   const ops = [];
   let m;
-  while ((m = re.exec(text)) !== null) {
+  while ((m = re.exec(String(rawText || ""))) !== null) {
     const findStr = m[1].replace(/^###\s+[^\n]+\n/, "");
-    const repStr = m[2];
-    let targetField = "description";
-    for (const f of FIND_REPLACE_FIELDS) {
-      const val = String(cardData[f] || "");
-      if (val && flexMatch(findStr, val).ok) {
-        targetField = f;
-        break;
-      }
-    }
-    ops.push({ op: "replace_text", field: targetField, find: findStr, replace: repStr });
+    const targetField = FIND_REPLACE_FIELDS.find((f) => cardData[f] && flexMatch(findStr, String(cardData[f])).ok) || "description";
+    ops.push({ op: "replace_text", field: targetField, find: findStr, replace: m[2] });
   }
   return ops;
 }
 
-
-export function diffTokens(text) {
-  return String(text || "").match(/[A-Za-z0-9_]+|\s+|[^]/gu) || [];
-}
+export const diffTokens = (text) => String(text || "").match(/[A-Za-z0-9_]+|\s+|[^]/gu) || [];
 
 export function diffText(from, to) {
-  const a = diffTokens(from);
-  const b = diffTokens(to);
-  let head = 0;
-  let tail = 0;
+  const a = diffTokens(from), b = diffTokens(to);
+  let head = 0, tail = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) head++;
   while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
-  const x = a.slice(head, a.length - tail);
-  const y = b.slice(head, b.length - tail);
-  const ops = [];
+  const x = a.slice(head, a.length - tail), y = b.slice(head, b.length - tail), ops = [];
   if (x.length * y.length <= 4e6) {
-    const width = y.length + 1;
-    const lcs = new Uint16Array((x.length + 1) * width);
+    const w = y.length + 1, lcs = new Uint16Array((x.length + 1) * w);
     for (let i = x.length - 1; i >= 0; i--) {
       for (let j = y.length - 1; j >= 0; j--) {
-        lcs[i * width + j] = x[i] === y[j]
-          ? lcs[(i + 1) * width + j + 1] + 1
-          : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1]);
+        lcs[i * w + j] = x[i] === y[j] ? lcs[(i + 1) * w + j + 1] + 1 : Math.max(lcs[(i + 1) * w + j], lcs[i * w + j + 1]);
       }
     }
     let i = 0, j = 0;
     while (i < x.length && j < y.length) {
       if (x[i] === y[j]) { ops.push(["same", x[i]]); i++; j++; }
-      else if (lcs[(i + 1) * width + j] >= lcs[i * width + j + 1]) ops.push(["del", x[i++]]);
+      else if (lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) ops.push(["del", x[i++]]);
       else ops.push(["add", y[j++]]);
     }
     while (i < x.length) ops.push(["del", x[i++]]);
@@ -286,31 +198,30 @@ export function diffText(from, to) {
     y.forEach((t) => ops.push(["add", t]));
   }
   const runs = [];
-  ops.forEach(([type, token]) => {
+  for (const [type, token] of ops) {
     const last = runs[runs.length - 1];
     if (last?.type === type) last.text += token;
     else runs.push({ type, text: token });
-  });
+  }
   const parts = [{ type: "same", text: a.slice(0, head).join("") }];
   let removed = "", added = "";
-  runs.forEach((run) => {
+  for (const run of runs) {
     const stranded = run.type === "same" && run.text.length <= 2;
     if (run.type === "del" || stranded) removed += run.text;
     if (run.type === "add" || stranded) added += run.text;
-    if (run.type === "same" && !stranded) {
-      parts.push({ type: "del", text: removed }, { type: "add", text: added }, run);
-      removed = added = "";
-    }
-  });
+    if (run.type === "same" && !stranded) { parts.push({ type: "del", text: removed }, { type: "add", text: added }, run); removed = added = ""; }
+  }
   parts.push({ type: "del", text: removed }, { type: "add", text: added }, { type: "same", text: b.slice(b.length - tail).join("") });
   return parts.filter((p) => p.text);
 }
 
 export function compactDiffParts(parts, contextChars = 60) {
-  return (parts || []).flatMap((part, index) => {
+  return (parts || []).flatMap((part, i) => {
     if (part.type !== "same" || part.text.length <= contextChars * 2) return [part];
-    const head = index > 0 ? part.text.slice(0, contextChars) : "";
-    const tail = index < parts.length - 1 ? part.text.slice(-contextChars) : "";
-    return [{ type: "same", text: head }, { type: "gap", text: "……" }, { type: "same", text: tail }].filter((it) => it.text);
+    return [
+      { type: "same", text: i > 0 ? part.text.slice(0, contextChars) : "" },
+      { type: "gap", text: "……" },
+      { type: "same", text: i < parts.length - 1 ? part.text.slice(-contextChars) : "" },
+    ].filter((it) => it.text);
   });
 }

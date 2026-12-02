@@ -207,7 +207,7 @@ test("v47: plugin-host exposes verify & worldbook.simulate to main-shell and san
 });
 
 test("v47: pi-harness-plugin syntax & domain tools check", () => {
-  const code = fs.readFileSync(new URL("../plugins/pi-harness-plugin.js", import.meta.url), "utf8");
+  const code = fs.readFileSync(new URL("../CW-plugin/pi-harness-plugin.js", import.meta.url), "utf8");
   assert.doesNotThrow(() => new Function(code), "pi-harness-plugin.js must parse as valid JS");
   for (const sym of ["PI_OPENAI_TOOLS", "search_card", "simulate_worldbook", "verify_card", "extractBalancedJsonObject"]) {
     assert.ok(code.includes(sym), `pi-harness-plugin.js must include ${sym}`);

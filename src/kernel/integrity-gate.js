@@ -1,587 +1,295 @@
+const toSet = (s) => Object.freeze(new Set(s.split(" ")));
+
 export const DEFAULT_EXTENSION_ALLOWLIST = Object.freeze([
-  "extensions.regex_scripts",
-  "extensions.rp_hub_ui_templates",
-  "extensions.depth_prompt",
-  "extensions.talkativeness",
-  "extensions.fav",
-  "extensions.avatar_prompt",
-  "extensions.world",
-  "extensions.rp_hub_watermark",
+  "extensions.regex_scripts", "extensions.rp_hub_ui_templates", "extensions.depth_prompt",
+  "extensions.talkativeness", "extensions.fav", "extensions.avatar_prompt",
+  "extensions.world", "extensions.rp_hub_watermark",
 ]);
 
-const CANONICAL_CHARACTER_FIELDS = Object.freeze(new Set([
-  "id",
-  "name",
-  "description",
-  "personality",
-  "scenario",
-  "first_mes",
-  "mes_example",
-  "creator_notes",
-  "system_prompt",
-  "post_history_instructions",
-  "alternate_greetings",
-  "avatar_prompt",
-  "talkativeness",
-  "fav",
-  "tags",
-  "avatar",
-  "avatar_prompt",
-  "talkativeness",
-  "fav",
-  "extensions",
-  "depth_prompt",
-  "worldInfo",
-  "regexScripts",
-  "uiTemplates",
-  "htmlPluginPages",
-]));
+const CANONICAL_CHARACTER_FIELDS = toSet("id name description personality scenario first_mes mes_example creator_notes system_prompt post_history_instructions alternate_greetings avatar_prompt talkativeness fav tags avatar extensions depth_prompt worldInfo regexScripts uiTemplates htmlPluginPages");
+const RAW_CARD_FIELDS = toSet("id name description personality scenario first_mes mes_example creator_notes system_prompt post_history_instructions alternate_greetings avatar_prompt talkativeness fav tags avatar extensions depth_prompt character_book characterBook worldInfo world_info regexScripts regex_scripts scripts uiTemplates ui_templates templates htmlPluginPages htmlPlugins creator character_version group_only_greetings");
+const CHARACTER_BOOK_FIELDS = toSet("name entries");
+const WORLDBOOK_ENTRY_FIELDS = toSet("uid id key keys keyInput keysecondary keysecondaryInput secondary_keys name content comment enabled disable disabled constant selective order insertion_order priority position depth probability useProbability use_probability useRegex use_regex caseSensitive case_sensitive preventRecursion prevent_recursion delayUntilRecursion delay_until_recursion excludeRecursion exclude_recursion extensions secondaryKeys scanDepth scan_depth group contextPercent context_percent budgetCap budget_cap overflowAlert overflow_alert scope");
+const REGEX_SCRIPT_FIELDS = toSet("id scope scriptName script_name name findRegex find_regex regex flags regexFlags rawReplacement replacement replaceString replace_string placement enabled disabled markdownOnly markdown_only promptOnly trimStrings substituteRegex substitute_regex prompt_only runOnEdit run_on_edit minDepth min_depth maxDepth max_depth");
+const UI_TEMPLATE_FIELDS = toSet("id name enabled scope order placement htmlTemplate template html initialVariableState variableState variables variableSchema schema changeLog updateMode");
+const DEPTH_PROMPT_FIELDS = toSet("prompt depth role");
+const UNSAFE_PATH_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-const RAW_CARD_FIELDS = Object.freeze(new Set([
-  "id",
-  "name",
-  "description",
-  "personality",
-  "scenario",
-  "first_mes",
-  "mes_example",
-  "creator_notes",
-  "system_prompt",
-  "post_history_instructions",
-  "alternate_greetings",
-  "avatar_prompt",
-  "talkativeness",
-  "fav",
-  "tags",
-  "avatar",
-  "avatar_prompt",
-  "talkativeness",
-  "fav",
-  "extensions",
-  "depth_prompt",
-  "character_book",
-  "characterBook",
-  "worldInfo",
-  "world_info",
-  "regexScripts",
-  "regex_scripts",
-  "scripts",
-  "uiTemplates",
-  "ui_templates",
-  "templates",
-  "htmlPluginPages",
-  "htmlPlugins",
-  "creator",
-  "character_version",
-  "alternate_greetings",
-  "group_only_greetings",
-]));
+const WI_PRIM = "name content comment position group scope keyInput keysecondaryInput".split(" ");
+const WI_STR_ARR = "keys key keysecondary secondary_keys".split(" ");
+const WI_BOOL = "enabled disable disabled constant selective useProbability use_probability useRegex use_regex caseSensitive case_sensitive preventRecursion prevent_recursion excludeRecursion exclude_recursion overflowAlert overflow_alert".split(" ");
+const WI_NUM = "order insertion_order priority depth scanDepth scan_depth probability contextPercent context_percent budgetCap budget_cap".split(" ");
+const RX_PRIM = "id scope scriptName script_name name findRegex find_regex regex flags regexFlags rawReplacement replacement replaceString replace_string".split(" ");
+const RX_BOOL = "enabled disabled markdownOnly markdown_only promptOnly prompt_only runOnEdit run_on_edit".split(" ");
+const RX_NUM = "minDepth min_depth maxDepth max_depth".split(" ");
+const UI_PRIM = "id name scope placement htmlTemplate template html updateMode".split(" ");
+const UI_OBJ = "initialVariableState variableState variables".split(" ");
+const CARD_PRIM = "id name description personality scenario first_mes mes_example creator_notes system_prompt post_history_instructions avatar avatar_prompt talkativeness creator character_version".split(" ");
 
-const CHARACTER_BOOK_FIELDS = Object.freeze(new Set(["name", "entries"]));
+const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+const isPlainObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+const hasOwn = (src, f) => Object.prototype.hasOwnProperty.call(src || {}, f);
+const isInvalidNumber = (v) => v === "" || v == null || typeof v === "boolean" || Array.isArray(v) || (typeof v === "string" && !v.trim()) || !Number.isFinite(Number(v));
+const isValidBool = (v) => v == null || v === "" || typeof v === "boolean" || v === 0 || v === 1 || (typeof v === "string" && ["true", "false", "1", "0"].includes(v.trim().toLowerCase()));
+const normalizeEntryList = (e) => Array.isArray(e) ? e.filter(Boolean) : isPlainObject(e) ? Object.values(e).filter(Boolean) : [];
 
-const WORLDBOOK_ENTRY_FIELDS = Object.freeze(new Set([
-  "uid",
-  "id",
-  "key",
-  "keys",
-  "keyInput",
-  "keysecondary",
-  "keysecondaryInput",
-  "secondary_keys",
-  "name",
-  "content",
-  "comment",
-  "enabled",
-  "disable",
-  "disabled",
-  "constant",
-  "selective",
-  "order",
-  "insertion_order",
-  "priority",
-  "position",
-  "depth",
-  "probability",
-  "useProbability",
-  "use_probability",
-  "useRegex",
-  "use_regex",
-  "caseSensitive",
-  "case_sensitive",
-  "preventRecursion",
-  "prevent_recursion",
-  "delayUntilRecursion",
-  "delay_until_recursion",
-  "excludeRecursion",
-  "exclude_recursion",
-  "extensions",
-  "secondaryKeys",
-  "scanDepth",
-  "scan_depth",
-  "group",
-  "contextPercent",
-  "context_percent",
-  "budgetCap",
-  "budget_cap",
-  "overflowAlert",
-  "overflow_alert",
-  "scope",
-]));
+const CHECKERS = {
+  primitive: [(v) => v == null || ["string", "number", "boolean"].includes(typeof v), "invalid primitive"],
+  boolean: [isValidBool, "invalid boolean"],
+  array: [Array.isArray, "invalid array"],
+  object: [isPlainObject, "invalid object"],
+  number: [(v) => v == null || !isInvalidNumber(v), "invalid number"],
+  strOrArr: [(v) => v == null || typeof v === "string" || Array.isArray(v), "invalid string-or-array"],
+};
 
-const REGEX_SCRIPT_FIELDS = Object.freeze(new Set([
-  "id",
-  "scope",
-  "scriptName",
-  "script_name",
-  "name",
-  "findRegex",
-  "find_regex",
-  "regex",
-  "flags",
-  "regexFlags",
-  "rawReplacement",
-  "replacement",
-  "replaceString",
-  "replace_string",
-  "placement",
-  "enabled",
-  "disabled",
-  "markdownOnly",
-  "markdown_only",
-  "promptOnly",
-  "trimStrings",
-  "substituteRegex",
-  "substitute_regex",
-  "prompt_only",
-  "runOnEdit",
-  "run_on_edit",
-  "minDepth",
-  "min_depth",
-  "maxDepth",
-  "max_depth",
-]));
-
-const UI_TEMPLATE_FIELDS = Object.freeze(new Set([
-  "id",
-  "name",
-  "enabled",
-  "scope",
-  "order",
-  "placement",
-  "htmlTemplate",
-  "template",
-  "html",
-  "initialVariableState",
-  "variableState",
-  "variables",
-  "variableSchema",
-  "schema",
-  "changeLog",
-  "updateMode",
-]));
-
-const DEPTH_PROMPT_FIELDS = Object.freeze(new Set(["prompt", "depth", "role"]));
-
-function clone(value) {
-  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
-}
-
-function isPlainObject(value) {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-function isInvalidNumber(value) {
-  if (value === "" || value === null || value === undefined || typeof value === "boolean" || Array.isArray(value)) return true;
-  if (typeof value === "string" && value.trim() === "") return true;
-  return !Number.isFinite(Number(value));
-}
-
-function validateNumber(errors, path, value) {
-  if (isInvalidNumber(value)) {
-    errors.push(`invalid number: ${path}`);
+function checkFields(errors, path, src, fields, kind) {
+  if (!isPlainObject(src)) return;
+  const [pred, label] = CHECKERS[kind];
+  for (const f of fields) {
+    if (hasOwn(src, f) && !pred(src[f])) errors.push(`${label}: ${path}.${f}`);
   }
 }
 
-function validateNumberIfPresent(errors, path, source, field) {
-  if (!isPlainObject(source) || !Object.prototype.hasOwnProperty.call(source, field)) return;
-  if (source[field] === null || source[field] === undefined) return;
-  validateNumber(errors, `${path}.${field}`, source[field]);
+function validateNumber(errors, path, value) {
+  if (isInvalidNumber(value)) errors.push(`invalid number: ${path}`);
 }
 
-function isObjectLike(value) {
-  return !!value && typeof value === "object";
+function validateCollectionShape(errors, path, value, allowedObject = false) {
+  if (value == null || Array.isArray(value) || (allowedObject && isPlainObject(value))) return;
+  errors.push(`invalid collection: ${path}`);
 }
 
-function isValidPrimitive(value) {
-  return value === null || value === undefined || ["string", "number", "boolean"].includes(typeof value);
-}
-
-function isValidBooleanValue(value) {
-  if (value === null || value === undefined || value === "") return true;
-  if (typeof value === "boolean") return true;
-  if (typeof value === "number") return value === 0 || value === 1;
-  if (typeof value === "string") return ["true", "false", "1", "0"].includes(value.trim().toLowerCase());
-  return false;
-}
-
-function validatePrimitiveIfPresent(errors, path, source, field) {
-  if (!isPlainObject(source) || !hasOwn(source, field)) return;
-  if (!isValidPrimitive(source[field])) errors.push(`invalid primitive: ${path}.${field}`);
-}
-
-function validateBooleanIfPresent(errors, path, source, field) {
-  if (!isPlainObject(source) || !hasOwn(source, field)) return;
-  if (!isValidBooleanValue(source[field])) errors.push(`invalid boolean: ${path}.${field}`);
-}
-
-function validateArrayIfPresent(errors, path, source, field) {
-  if (!isPlainObject(source) || !hasOwn(source, field)) return;
-  if (!Array.isArray(source[field])) errors.push(`invalid array: ${path}.${field}`);
-}
-
-function validateObjectIfPresent(errors, path, source, field) {
-  if (!isPlainObject(source) || !hasOwn(source, field)) return;
-  if (!isPlainObject(source[field])) errors.push(`invalid object: ${path}.${field}`);
-}
-
-function validateStringOrArrayIfPresent(errors, path, source, field) {
-  if (!isPlainObject(source) || !hasOwn(source, field)) return;
-  if (source[field] === null || source[field] === undefined) return;
-  if (typeof source[field] !== "string" && !Array.isArray(source[field])) errors.push(`invalid string-or-array: ${path}.${field}`);
-}
-
-function validateDepthPrompt(errors, path, source) {
-  if (!isPlainObject(source)) return;
-  ["prompt", "role"].forEach((field) => validatePrimitiveIfPresent(errors, path, source, field));
-  validateNumberIfPresent(errors, path, source, "depth");
-}
-
-function validateCardFields(errors, path, source) {
-  if (!isPlainObject(source)) return;
-  ["id", "name", "description", "personality", "scenario", "first_mes", "mes_example", "creator_notes", "system_prompt", "post_history_instructions", "avatar", "avatar_prompt", "talkativeness", "creator", "character_version"].forEach((field) => validatePrimitiveIfPresent(errors, path, source, field));
-  validateBooleanIfPresent(errors, path, source, "fav");
-  validateArrayIfPresent(errors, path, source, "tags");
-  validateArrayIfPresent(errors, path, source, "alternate_greetings");
-  validateArrayIfPresent(errors, path, source, "group_only_greetings");
-  validateObjectIfPresent(errors, path, source, "extensions");
-  validateObjectIfPresent(errors, path, source, "depth_prompt");
-  validateObjectIfPresent(errors, path, source, "character_book");
-  validateObjectIfPresent(errors, path, source, "characterBook");
-}
-
-function validateKnownExtensionFields(errors, path, extensions) {
-  if (!isPlainObject(extensions)) return;
-  ["talkativeness", "avatar_prompt", "world", "rp_hub_watermark"].forEach((field) => validatePrimitiveIfPresent(errors, path, extensions, field));
-  validateBooleanIfPresent(errors, path, extensions, "fav");
-  validateObjectIfPresent(errors, path, extensions, "depth_prompt");
-  validateCollectionShape(errors, `${path}.regex_scripts`, extensions.regex_scripts);
-  validateCollectionShape(errors, `${path}.rp_hub_ui_templates`, extensions.rp_hub_ui_templates);
-  validateCollectionShape(errors, `${path}.ui_templates`, extensions.ui_templates);
-}
-
-function normalizeEntryList(entries) {
-  if (Array.isArray(entries)) return entries.filter(Boolean);
-  if (isPlainObject(entries)) return Object.keys(entries).map((key) => entries[key]).filter(Boolean);
-  return [];
+function validateCardFields(errors, path, src) {
+  checkFields(errors, path, src, CARD_PRIM, "primitive");
+  checkFields(errors, path, src, ["fav"], "boolean");
+  checkFields(errors, path, src, ["tags", "alternate_greetings", "group_only_greetings"], "array");
+  checkFields(errors, path, src, ["extensions", "depth_prompt", "character_book", "characterBook"], "object");
 }
 
 function validateWorldbookEntries(errors, path, entries) {
-  normalizeEntryList(entries).forEach((entry, index) => {
-    if (!isPlainObject(entry)) return;
-    ["name", "content", "comment", "position", "group", "scope", "keyInput", "keysecondaryInput"].forEach((field) => validatePrimitiveIfPresent(errors, `${path}.${index}`, entry, field));
-    ["keys", "key", "keysecondary", "secondary_keys"].forEach((field) => validateStringOrArrayIfPresent(errors, `${path}.${index}`, entry, field));
-    ["enabled", "disable", "disabled", "constant", "selective", "useProbability", "use_probability", "useRegex", "use_regex", "caseSensitive", "case_sensitive", "preventRecursion", "prevent_recursion", "excludeRecursion", "exclude_recursion", "overflowAlert", "overflow_alert"].forEach((field) => validateBooleanIfPresent(errors, `${path}.${index}`, entry, field));
-    ["order", "insertion_order", "priority", "depth", "scanDepth", "scan_depth", "probability", "contextPercent", "context_percent", "budgetCap", "budget_cap"].forEach((field) => validateNumberIfPresent(errors, `${path}.${index}`, entry, field));
+  normalizeEntryList(entries).forEach((entry, i) => {
+    const p = `${path}.${i}`;
+    checkFields(errors, p, entry, WI_PRIM, "primitive");
+    checkFields(errors, p, entry, WI_STR_ARR, "strOrArr");
+    checkFields(errors, p, entry, WI_BOOL, "boolean");
+    checkFields(errors, p, entry, WI_NUM, "number");
   });
 }
 
 function validateRegexScripts(errors, path, scripts) {
-  (Array.isArray(scripts) ? scripts : []).forEach((script, index) => {
-    if (!isPlainObject(script)) return;
-    ["id", "scope", "scriptName", "script_name", "name", "findRegex", "find_regex", "regex", "flags", "regexFlags", "rawReplacement", "replacement", "replaceString", "replace_string"].forEach((field) => validatePrimitiveIfPresent(errors, `${path}.${index}`, script, field));
-    ["enabled", "disabled", "markdownOnly", "markdown_only", "promptOnly", "prompt_only", "runOnEdit", "run_on_edit"].forEach((field) => validateBooleanIfPresent(errors, `${path}.${index}`, script, field));
-    ["minDepth", "min_depth", "maxDepth", "max_depth"].forEach((field) => validateNumberIfPresent(errors, `${path}.${index}`, script, field));
+  (Array.isArray(scripts) ? scripts : []).forEach((s, i) => {
+    const p = `${path}.${i}`;
+    checkFields(errors, p, s, RX_PRIM, "primitive");
+    checkFields(errors, p, s, RX_BOOL, "boolean");
+    checkFields(errors, p, s, RX_NUM, "number");
   });
 }
 
 function validateUiTemplates(errors, path, templates) {
-  (Array.isArray(templates) ? templates : []).forEach((template, index) => {
-    if (!isPlainObject(template)) return;
-    ["id", "name", "scope", "placement", "htmlTemplate", "template", "html", "updateMode"].forEach((field) => validatePrimitiveIfPresent(errors, `${path}.${index}`, template, field));
-    validateBooleanIfPresent(errors, `${path}.${index}`, template, "enabled");
-    ["initialVariableState", "variableState", "variables"].forEach((field) => validateObjectIfPresent(errors, `${path}.${index}`, template, field));
-    if (hasOwn(template, "variableSchema") && isObjectLike(template.variableSchema) && !isPlainObject(template.variableSchema) && !Array.isArray(template.variableSchema)) errors.push(`invalid object: ${path}.${index}.variableSchema`);
-    if (hasOwn(template, "schema") && isObjectLike(template.schema) && !isPlainObject(template.schema) && !Array.isArray(template.schema)) errors.push(`invalid object: ${path}.${index}.schema`);
-    validateArrayIfPresent(errors, `${path}.${index}`, template, "changeLog");
-    validateNumberIfPresent(errors, `${path}.${index}`, template, "order");
+  (Array.isArray(templates) ? templates : []).forEach((t, i) => {
+    if (!isPlainObject(t)) return;
+    const p = `${path}.${i}`;
+    checkFields(errors, p, t, UI_PRIM, "primitive");
+    checkFields(errors, p, t, ["enabled"], "boolean");
+    checkFields(errors, p, t, UI_OBJ, "object");
+    for (const f of ["variableSchema", "schema"]) {
+      if (hasOwn(t, f) && !!t[f] && typeof t[f] === "object" && !isPlainObject(t[f]) && !Array.isArray(t[f])) errors.push(`invalid object: ${p}.${f}`);
+    }
+    checkFields(errors, p, t, ["changeLog"], "array");
+    checkFields(errors, p, t, ["order"], "number");
   });
 }
 
-function validateCollectionShape(errors, path, value, allowedObject = false) {
-  if (value === null || value === undefined) return;
-  if (Array.isArray(value)) return;
-  if (allowedObject && isPlainObject(value)) return;
-  errors.push(`invalid collection: ${path}`);
-}
-
 function normalizeAllowlist(paths = []) {
-  return [...DEFAULT_EXTENSION_ALLOWLIST, ...(Array.isArray(paths) ? paths : [])]
-    .filter((path) => typeof path === "string"
-      && /^extensions\.[A-Za-z0-9_$-]+(?:\.[A-Za-z0-9_$-]+)*$/.test(path)
-      && !path.split(".").some((seg) => UNSAFE_PATH_KEYS.has(seg)));
+  return [...DEFAULT_EXTENSION_ALLOWLIST, ...(Array.isArray(paths) ? paths : [])].filter(
+    (p) => typeof p === "string" && /^extensions\.[A-Za-z0-9_$-]+(?:\.[A-Za-z0-9_$-]+)*$/.test(p) && !p.split(".").some((s) => UNSAFE_PATH_KEYS.has(s))
+  );
 }
-
-const UNSAFE_PATH_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function setPath(target, parts, value) {
   if (!Array.isArray(parts) || !parts.length || parts.some((p) => UNSAFE_PATH_KEYS.has(String(p)))) return;
-  let cursor = target;
-  for (let index = 0; index < parts.length - 1; index += 1) {
-    const part = parts[index];
-    if (!Object.prototype.hasOwnProperty.call(cursor, part) || !isPlainObject(cursor[part])) cursor[part] = {};
-    cursor = cursor[part];
+  let cur = target;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (!hasOwn(cur, parts[i]) || !isPlainObject(cur[parts[i]])) cur[parts[i]] = {};
+    cur = cur[parts[i]];
   }
-  const leaf = parts[parts.length - 1];
-  if (UNSAFE_PATH_KEYS.has(String(leaf))) return;
-  cursor[leaf] = clone(value);
+  cur[parts[parts.length - 1]] = clone(value);
 }
 
 function getPath(source, parts) {
-  let cursor = source;
-  for (const part of parts) {
-    if (!isPlainObject(cursor) && typeof cursor !== "object") return undefined;
-    if (cursor == null || !Object.prototype.hasOwnProperty.call(cursor, part)) return undefined;
-    cursor = cursor[part];
+  let cur = source;
+  for (const p of parts) {
+    if (cur == null || typeof cur !== "object" || !hasOwn(cur, p)) return undefined;
+    cur = cur[p];
   }
-  return cursor;
+  return cur;
 }
 
 function removePath(source, parts) {
   if (!Array.isArray(parts) || !parts.length || parts.some((p) => UNSAFE_PATH_KEYS.has(String(p)))) return;
   const stack = [];
-  let cursor = source;
-  for (const part of parts.slice(0, -1)) {
-    if (!Object.prototype.hasOwnProperty.call(cursor, part) || !isPlainObject(cursor[part])) return;
-    stack.push([cursor, part]);
-    cursor = cursor[part];
+  let cur = source;
+  for (const p of parts.slice(0, -1)) {
+    if (!hasOwn(cur, p) || !isPlainObject(cur[p])) return;
+    stack.push([cur, p]);
+    cur = cur[p];
   }
   const leaf = parts[parts.length - 1];
-  if (!Object.prototype.hasOwnProperty.call(cursor, leaf)) return;
-  delete cursor[leaf];
-  for (let index = stack.length - 1; index >= 0; index -= 1) {
-    const [parent, key] = stack[index];
-    if (isPlainObject(parent[key]) && Object.keys(parent[key]).length === 0) delete parent[key];
+  if (!hasOwn(cur, leaf)) return;
+  delete cur[leaf];
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const [parent, key] = stack[i];
+    if (isPlainObject(parent[key]) && !Object.keys(parent[key]).length) delete parent[key];
   }
 }
 
 function makeQuarantineItem({ characterId, source, path, rootPath, value, rootValue, reason, now }) {
-  const createdAt = Number.isFinite(Number(now)) ? Number(now) : Date.now();
   return Object.freeze({
     characterId: typeof characterId === "string" ? characterId : "",
     source: typeof source === "string" && source ? source : "unknown",
-    path,
-    rootPath,
+    path, rootPath,
     value: clone(value),
     rootValue: clone(rootValue === undefined ? value : rootValue),
     reason,
-    createdAt,
+    createdAt: Number.isFinite(Number(now)) ? Number(now) : Date.now(),
     status: "quarantined",
   });
 }
 
-function hasOwn(source, field) {
-  return Object.prototype.hasOwnProperty.call(source || {}, field);
-}
-
-function addUnknownFieldItem(items, source, key, path, reason, options = {}) {
-  items.push(makeQuarantineItem({
-    characterId: options.characterId,
-    source: options.source,
-    path: `${path}.${key}`,
-    rootPath: `${path}.${key}`,
-    value: source[key],
-    rootValue: source[key],
-    reason,
-    now: options.now,
-  }));
-}
-
-function scanObjectFields(source, allowedFields, path, reason, options, items) {
-  if (!isPlainObject(source)) return;
-  for (const key of Object.keys(source)) {
-    if (!allowedFields.has(key)) addUnknownFieldItem(items, source, key, path, reason, options);
+function scanObjectFields(src, allowed, path, reason, options, items) {
+  if (!isPlainObject(src)) return;
+  for (const key of Object.keys(src)) {
+    if (!allowed.has(key)) items.push(makeQuarantineItem({ ...options, path: `${path}.${key}`, rootPath: `${path}.${key}`, value: src[key], rootValue: src[key], reason }));
   }
 }
 
-function scanObjectListFields(source, allowedFields, path, reason, options, items) {
-  const entries = normalizeEntryList(source);
-  entries.forEach((entry, index) => scanObjectFields(entry, allowedFields, `${path}.${index}`, reason, options, items));
-}
-
-function scanDepthPromptFields(source, path, options, items) {
-  scanObjectFields(source, DEPTH_PROMPT_FIELDS, path, "unknown-depth-prompt-field", options, items);
-}
-
-function scanKnownExtensionFields(extensions, options, items) {
-  if (!isPlainObject(extensions)) return;
-  scanDepthPromptFields(extensions.depth_prompt, "extensions.depth_prompt", options, items);
-  scanObjectListFields(extensions.regex_scripts, REGEX_SCRIPT_FIELDS, "extensions.regex_scripts", "unknown-regex-script-field", options, items);
-  scanObjectListFields(extensions.rp_hub_ui_templates, UI_TEMPLATE_FIELDS, "extensions.rp_hub_ui_templates", "unknown-ui-template-field", options, items);
+function scanObjectListFields(src, allowed, path, reason, options, items) {
+  normalizeEntryList(src).forEach((entry, i) => scanObjectFields(entry, allowed, `${path}.${i}`, reason, options, items));
 }
 
 export function scanRawUnknownRphubFields(root = {}, options = {}) {
   const data = isPlainObject(root?.data) ? root.data : root;
   const items = [];
   if (!isPlainObject(data)) return Object.freeze(items);
-
   scanObjectFields(data, RAW_CARD_FIELDS, "data", "unknown-card-field", options, items);
-  scanDepthPromptFields(data.depth_prompt, "depth_prompt", options, items);
+  scanObjectFields(data.depth_prompt, DEPTH_PROMPT_FIELDS, "depth_prompt", "unknown-depth-prompt-field", options, items);
 
-  const characterBook = isPlainObject(data.character_book) ? data.character_book : isPlainObject(data.characterBook) ? data.characterBook : null;
-  if (characterBook) {
-    scanObjectFields(characterBook, CHARACTER_BOOK_FIELDS, "character_book", "unknown-character-book-field", options, items);
-    scanObjectListFields(characterBook.entries, WORLDBOOK_ENTRY_FIELDS, "character_book.entries", "unknown-worldbook-entry-field", options, items);
+  const book = isPlainObject(data.character_book) ? data.character_book : isPlainObject(data.characterBook) ? data.characterBook : null;
+  if (book) {
+    scanObjectFields(book, CHARACTER_BOOK_FIELDS, "character_book", "unknown-character-book-field", options, items);
+    scanObjectListFields(book.entries, WORLDBOOK_ENTRY_FIELDS, "character_book.entries", "unknown-worldbook-entry-field", options, items);
   }
-  scanObjectListFields(data.worldInfo, WORLDBOOK_ENTRY_FIELDS, "worldInfo", "unknown-worldbook-entry-field", options, items);
-  scanObjectListFields(data.world_info, WORLDBOOK_ENTRY_FIELDS, "world_info", "unknown-worldbook-entry-field", options, items);
-  scanObjectListFields(data.regexScripts, REGEX_SCRIPT_FIELDS, "regexScripts", "unknown-regex-script-field", options, items);
-  scanObjectListFields(data.regex_scripts, REGEX_SCRIPT_FIELDS, "regex_scripts", "unknown-regex-script-field", options, items);
-  scanObjectListFields(data.scripts, REGEX_SCRIPT_FIELDS, "scripts", "unknown-regex-script-field", options, items);
-  scanObjectListFields(data.uiTemplates, UI_TEMPLATE_FIELDS, "uiTemplates", "unknown-ui-template-field", options, items);
-  scanObjectListFields(data.ui_templates, UI_TEMPLATE_FIELDS, "ui_templates", "unknown-ui-template-field", options, items);
-  scanObjectListFields(data.templates, UI_TEMPLATE_FIELDS, "templates", "unknown-ui-template-field", options, items);
-
-  if (isPlainObject(data.extensions)) scanKnownExtensionFields(data.extensions, options, items);
-
+  for (const [val, p] of [[data.worldInfo, "worldInfo"], [data.world_info, "world_info"]]) {
+    scanObjectListFields(val, WORLDBOOK_ENTRY_FIELDS, p, "unknown-worldbook-entry-field", options, items);
+  }
+  for (const [val, p] of [[data.regexScripts, "regexScripts"], [data.regex_scripts, "regex_scripts"], [data.scripts, "scripts"]]) {
+    scanObjectListFields(val, REGEX_SCRIPT_FIELDS, p, "unknown-regex-script-field", options, items);
+  }
+  for (const [val, p] of [[data.uiTemplates, "uiTemplates"], [data.ui_templates, "ui_templates"], [data.templates, "templates"]]) {
+    scanObjectListFields(val, UI_TEMPLATE_FIELDS, p, "unknown-ui-template-field", options, items);
+  }
+  if (isPlainObject(data.extensions)) {
+    scanObjectFields(data.extensions.depth_prompt, DEPTH_PROMPT_FIELDS, "extensions.depth_prompt", "unknown-depth-prompt-field", options, items);
+    scanObjectListFields(data.extensions.regex_scripts, REGEX_SCRIPT_FIELDS, "extensions.regex_scripts", "unknown-regex-script-field", options, items);
+    scanObjectListFields(data.extensions.rp_hub_ui_templates, UI_TEMPLATE_FIELDS, "extensions.rp_hub_ui_templates", "unknown-ui-template-field", options, items);
+  }
   return Object.freeze(items);
 }
 
 function collectQuarantineItems(value, path, rootPath, options = {}) {
   if (isPlainObject(value) && Object.keys(value).length) {
-    return Object.keys(value).flatMap((key) => collectQuarantineItems(value[key], `${path}.${key}`, rootPath, options));
+    return Object.keys(value).flatMap((k) => collectQuarantineItems(value[k], `${path}.${k}`, rootPath, options));
   }
-  return [makeQuarantineItem({
-    characterId: options.characterId,
-    source: options.source,
-    path,
-    rootPath,
-    value,
-    rootValue: options.rootValue,
-    reason: "unknown-extension",
-    now: options.now,
-  })];
+  return [makeQuarantineItem({ ...options, path, rootPath, value, reason: "unknown-extension" })];
 }
 
 export function splitAllowedExtensions(extensions = {}, options = {}) {
-  const sourceExtensions = isPlainObject(extensions) ? extensions : {};
-  const allowed = {};
-  const rejected = clone(sourceExtensions) || {};
+  const src = isPlainObject(extensions) ? extensions : {};
+  const allowed = {}, rejected = clone(src) || {};
   const allowlist = normalizeAllowlist(options.customExtensionAllowlist || options.allowlist || []);
-
   for (const path of allowlist) {
     const parts = path.split(".").slice(1);
-    const value = getPath(sourceExtensions, parts);
-    if (value === undefined) continue;
-    setPath(allowed, parts, value);
+    const val = getPath(src, parts);
+    if (val === undefined) continue;
+    setPath(allowed, parts, val);
     removePath(rejected, parts);
   }
-
-  const quarantine = Object.keys(rejected).flatMap((key) => collectQuarantineItems(rejected[key], `extensions.${key}`, `extensions.${key}`, { ...options, rootValue: rejected[key] }));
-
+  const quarantine = Object.keys(rejected).flatMap((k) => collectQuarantineItems(rejected[k], `extensions.${k}`, `extensions.${k}`, { ...options, rootValue: rejected[k] }));
   return Object.freeze({ allowed: Object.freeze(allowed), quarantine: Object.freeze(quarantine), allowlist: Object.freeze(allowlist) });
 }
 
 export function getCustomExtensionAllowlist(options = {}) {
   if (Array.isArray(options.customExtensionAllowlist)) return options.customExtensionAllowlist;
-  if (options.options && Array.isArray(options.options.customExtensionAllowlist)) return options.options.customExtensionAllowlist;
-  return [];
+  return Array.isArray(options.options?.customExtensionAllowlist) ? options.options.customExtensionAllowlist : [];
 }
 
 export function validateRawRphubNumericFields(root = {}, options = {}) {
   const errors = [];
   const data = isPlainObject(root?.data) ? root.data : root;
   if (!isPlainObject(data)) return Object.freeze({ ok: true, errors: Object.freeze(errors), context: options.context || "import" });
-  const extensions = isPlainObject(data.extensions) ? data.extensions : {};
+  const ext = isPlainObject(data.extensions) ? data.extensions : {};
 
   validateCardFields(errors, "data", data);
-  validateKnownExtensionFields(errors, "extensions", extensions);
+  checkFields(errors, "extensions", ext, ["talkativeness", "avatar_prompt", "world", "rp_hub_watermark"], "primitive");
+  checkFields(errors, "extensions", ext, ["fav"], "boolean");
+  checkFields(errors, "extensions", ext, ["depth_prompt"], "object");
+  for (const [p, v] of [["depth_prompt", data.depth_prompt], ["extensions.depth_prompt", ext.depth_prompt]]) {
+    checkFields(errors, p, v, ["prompt", "role"], "primitive");
+    checkFields(errors, p, v, ["depth"], "number");
+  }
 
-  validateDepthPrompt(errors, "depth_prompt", data.depth_prompt);
-  validateDepthPrompt(errors, "extensions.depth_prompt", extensions.depth_prompt);
-
-  const characterBook = isPlainObject(data.character_book) ? data.character_book : isPlainObject(data.characterBook) ? data.characterBook : null;
-  validateObjectIfPresent(errors, "data", data, "character_book");
-  validateObjectIfPresent(errors, "data", data, "characterBook");
-  validateCollectionShape(errors, "character_book.entries", characterBook?.entries, true);
-  validateCollectionShape(errors, "worldInfo", data.worldInfo, true);
-  validateCollectionShape(errors, "world_info", data.world_info, true);
-  validateWorldbookEntries(errors, "character_book.entries", characterBook?.entries);
-  validateWorldbookEntries(errors, "worldInfo", data.worldInfo);
-  validateWorldbookEntries(errors, "world_info", data.world_info);
-
-  validateCollectionShape(errors, "extensions.regex_scripts", extensions.regex_scripts);
-  validateCollectionShape(errors, "regexScripts", data.regexScripts);
-  validateCollectionShape(errors, "regex_scripts", data.regex_scripts);
-  validateCollectionShape(errors, "scripts", data.scripts);
-  validateRegexScripts(errors, "extensions.regex_scripts", extensions.regex_scripts);
-  validateRegexScripts(errors, "regexScripts", data.regexScripts);
-  validateRegexScripts(errors, "regex_scripts", data.regex_scripts);
-  validateRegexScripts(errors, "scripts", data.scripts);
-
-  validateCollectionShape(errors, "extensions.rp_hub_ui_templates", extensions.rp_hub_ui_templates);
-  validateCollectionShape(errors, "extensions.ui_templates", extensions.ui_templates);
-  validateCollectionShape(errors, "uiTemplates", data.uiTemplates);
-  validateCollectionShape(errors, "ui_templates", data.ui_templates);
-  validateCollectionShape(errors, "templates", data.templates);
-  validateUiTemplates(errors, "extensions.rp_hub_ui_templates", extensions.rp_hub_ui_templates);
-  validateUiTemplates(errors, "extensions.ui_templates", extensions.ui_templates);
-  validateUiTemplates(errors, "uiTemplates", data.uiTemplates);
-  validateUiTemplates(errors, "ui_templates", data.ui_templates);
-  validateUiTemplates(errors, "templates", data.templates);
-
+  const book = isPlainObject(data.character_book) ? data.character_book : isPlainObject(data.characterBook) ? data.characterBook : null;
+  for (const [p, v] of [["character_book.entries", book?.entries], ["worldInfo", data.worldInfo], ["world_info", data.world_info]]) {
+    validateCollectionShape(errors, p, v, true);
+    validateWorldbookEntries(errors, p, v);
+  }
+  for (const [p, v] of [["extensions.regex_scripts", ext.regex_scripts], ["regexScripts", data.regexScripts], ["regex_scripts", data.regex_scripts], ["scripts", data.scripts]]) {
+    validateCollectionShape(errors, p, v);
+    validateRegexScripts(errors, p, v);
+  }
+  for (const [p, v] of [["extensions.rp_hub_ui_templates", ext.rp_hub_ui_templates], ["extensions.ui_templates", ext.ui_templates], ["uiTemplates", data.uiTemplates], ["ui_templates", data.ui_templates], ["templates", data.templates]]) {
+    validateCollectionShape(errors, p, v);
+    validateUiTemplates(errors, p, v);
+  }
   return Object.freeze({ ok: errors.length === 0, errors: Object.freeze(errors), context: options.context || "import" });
 }
 
 export function validateExportCandidate(character = {}, options = {}) {
   const errors = [];
   if (!isPlainObject(character)) errors.push("character must be an object");
-
   for (const key of Object.keys(character || {})) {
     if (!CANONICAL_CHARACTER_FIELDS.has(key)) errors.push(`unknown top-level field: ${key}`);
   }
-
   validateCardFields(errors, "character", character);
+  validateNumber(errors, "depth_prompt.depth", character?.depth_prompt?.depth);
 
-  const depth = character?.depth_prompt?.depth;
-  validateNumber(errors, "depth_prompt.depth", depth);
-
-  (Array.isArray(character.worldInfo) ? character.worldInfo : []).forEach((entry, index) => {
-    ["name", "content", "comment", "position", "group", "scope", "keyInput", "keysecondaryInput"].forEach((field) => validatePrimitiveIfPresent(errors, `worldInfo.${index}`, entry, field));
-    ["keys", "key", "keysecondary", "secondary_keys"].forEach((field) => validateStringOrArrayIfPresent(errors, `worldInfo.${index}`, entry, field));
-    ["enabled", "disable", "disabled", "constant", "selective", "useProbability", "use_probability", "useRegex", "use_regex", "caseSensitive", "case_sensitive", "preventRecursion", "prevent_recursion", "excludeRecursion", "exclude_recursion", "overflowAlert", "overflow_alert"].forEach((field) => validateBooleanIfPresent(errors, `worldInfo.${index}`, entry, field));
-    validateNumber(errors, `worldInfo.${index}.order`, entry?.order);
-    validateNumber(errors, `worldInfo.${index}.depth`, entry?.depth);
-    validateNumber(errors, `worldInfo.${index}.scanDepth`, entry?.scanDepth);
-    validateNumber(errors, `worldInfo.${index}.probability`, entry?.probability);
-    if (entry?.contextPercent !== undefined) validateNumber(errors, `worldInfo.${index}.contextPercent`, entry.contextPercent);
-    if (entry?.budgetCap !== undefined) validateNumber(errors, `worldInfo.${index}.budgetCap`, entry.budgetCap);
+  (Array.isArray(character.worldInfo) ? character.worldInfo : []).forEach((e, i) => {
+    const p = `worldInfo.${i}`;
+    checkFields(errors, p, e, WI_PRIM, "primitive");
+    checkFields(errors, p, e, WI_STR_ARR, "strOrArr");
+    checkFields(errors, p, e, WI_BOOL, "boolean");
+    for (const f of ["order", "depth", "scanDepth", "probability"]) validateNumber(errors, `${p}.${f}`, e?.[f]);
+    if (e?.contextPercent !== undefined) validateNumber(errors, `${p}.contextPercent`, e.contextPercent);
+    if (e?.budgetCap !== undefined) validateNumber(errors, `${p}.budgetCap`, e.budgetCap);
   });
 
-  (Array.isArray(character.uiTemplates) ? character.uiTemplates : []).forEach((template, index) => {
-    ["id", "name", "scope", "placement", "htmlTemplate", "template", "html", "updateMode"].forEach((field) => validatePrimitiveIfPresent(errors, `uiTemplates.${index}`, template, field));
-    validateBooleanIfPresent(errors, `uiTemplates.${index}`, template, "enabled");
-    ["initialVariableState", "variableState", "variables"].forEach((field) => validateObjectIfPresent(errors, `uiTemplates.${index}`, template, field));
-    validateArrayIfPresent(errors, `uiTemplates.${index}`, template, "changeLog");
-    if (Object.prototype.hasOwnProperty.call(template || {}, "htmlTemplate") && template.htmlTemplate === null) errors.push(`empty overwrite: uiTemplates.${index}.htmlTemplate`);
-    if (template?.order !== undefined) validateNumber(errors, `uiTemplates.${index}.order`, template.order);
+  (Array.isArray(character.uiTemplates) ? character.uiTemplates : []).forEach((t, i) => {
+    const p = `uiTemplates.${i}`;
+    checkFields(errors, p, t, UI_PRIM, "primitive");
+    checkFields(errors, p, t, ["enabled"], "boolean");
+    checkFields(errors, p, t, UI_OBJ, "object");
+    checkFields(errors, p, t, ["changeLog"], "array");
+    if (hasOwn(t, "htmlTemplate") && t.htmlTemplate === null) errors.push(`empty overwrite: ${p}.htmlTemplate`);
+    if (t?.order !== undefined) validateNumber(errors, `${p}.order`, t.order);
   });
 
-  (Array.isArray(character.regexScripts) ? character.regexScripts : []).forEach((script, index) => {
-    ["id", "scope", "scriptName", "script_name", "name", "findRegex", "find_regex", "regex", "flags", "regexFlags", "rawReplacement", "replacement", "replaceString", "replace_string"].forEach((field) => validatePrimitiveIfPresent(errors, `regexScripts.${index}`, script, field));
-    ["enabled", "disabled", "markdownOnly", "markdown_only", "promptOnly", "prompt_only", "runOnEdit", "run_on_edit"].forEach((field) => validateBooleanIfPresent(errors, `regexScripts.${index}`, script, field));
-    if (Object.prototype.hasOwnProperty.call(script || {}, "replacement") && script.replacement === null) errors.push(`empty overwrite: regexScripts.${index}.replacement`);
-    if (script?.minDepth !== null && script?.minDepth !== undefined) validateNumber(errors, `regexScripts.${index}.minDepth`, script.minDepth);
-    if (script?.maxDepth !== null && script?.maxDepth !== undefined) validateNumber(errors, `regexScripts.${index}.maxDepth`, script.maxDepth);
+  (Array.isArray(character.regexScripts) ? character.regexScripts : []).forEach((s, i) => {
+    const p = `regexScripts.${i}`;
+    checkFields(errors, p, s, RX_PRIM, "primitive");
+    checkFields(errors, p, s, RX_BOOL, "boolean");
+    if (hasOwn(s, "replacement") && s.replacement === null) errors.push(`empty overwrite: ${p}.replacement`);
+    if (s?.minDepth != null) validateNumber(errors, `${p}.minDepth`, s.minDepth);
+    if (s?.maxDepth != null) validateNumber(errors, `${p}.maxDepth`, s.maxDepth);
   });
 
   return Object.freeze({ ok: errors.length === 0, errors: Object.freeze(errors), context: options.context || "export" });
@@ -597,7 +305,11 @@ export function stripUnknownCanonicalFields(character = {}) {
 }
 
 export function sanitizeCharacterExtensions(character = {}, options = {}) {
-  const customExtensionAllowlist = getCustomExtensionAllowlist(options);
-  const split = splitAllowedExtensions(character.extensions || {}, { customExtensionAllowlist, source: options.source || "export", characterId: character.id || "", now: options.now });
+  const split = splitAllowedExtensions(character.extensions || {}, {
+    customExtensionAllowlist: getCustomExtensionAllowlist(options),
+    source: options.source || "export",
+    characterId: character.id || "",
+    now: options.now,
+  });
   return Object.freeze({ character: Object.freeze({ ...character, extensions: split.allowed }), quarantine: split.quarantine });
 }

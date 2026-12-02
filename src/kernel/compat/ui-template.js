@@ -1,109 +1,64 @@
 import { toBool, toNumber } from "./worldbook.js";
 
-export function cloneObject(value) {
-  return JSON.parse(JSON.stringify(value || {}));
-}
+const isPlainDict = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+export const cloneObject = (v) => JSON.parse(JSON.stringify(v || {}));
 
 export function stripUiCodeFence(value) {
   const text = String(value || "").trim();
-  const match = text.match(/^```[a-zA-Z0-9_-]*\s*\n?([\s\S]*?)\s*```$/);
-  return (match ? match[1] : text).trim();
+  const m = text.match(/^```[a-zA-Z0-9_-]*\s*\n?([\s\S]*?)\s*```$/);
+  return (m ? m[1] : text).trim();
 }
 
 export function normalizeUiVariableSchema(schema, variables = {}) {
-  if (Array.isArray(schema)) return structuredClone(schema);
-  if (schema && typeof schema === "object") return structuredClone(schema);
+  if (Array.isArray(schema) || (schema && typeof schema === "object")) return structuredClone(schema);
   const text = String(schema || "").trim();
-  if (text) return text;
-  return Object.keys(variables).map((key) => ({ key, label: key, type: "text" }));
+  return text || Object.keys(variables).map((key) => ({ key, label: key, type: "text" }));
 }
 
-function isPlainDict(v) {
-  return !!v && typeof v === "object" && !Array.isArray(v);
-}
-
-export function normalizeUiTemplate(template = {}, createId = () => "") {
-  const initialVariables = isPlainDict(template.initialVariableState)
-    ? cloneObject(template.initialVariableState)
-    : isPlainDict(template.variableState)
-      ? cloneObject(template.variableState)
-      : isPlainDict(template.variables)
-        ? cloneObject(template.variables)
-        : {};
-  const currentVariables = isPlainDict(template.variableState) ? cloneObject(template.variableState) : cloneObject(initialVariables);
-  const placement = template.placement === "top" || template.placement === "bottom" ? template.placement : "bottom";
-  const scope = template.scope === "global" ? "global" : "character";
+export function normalizeUiTemplate(t = {}, createId = () => "") {
+  const initVars = isPlainDict(t.initialVariableState) ? cloneObject(t.initialVariableState) : isPlainDict(t.variableState) ? cloneObject(t.variableState) : isPlainDict(t.variables) ? cloneObject(t.variables) : {};
   return {
-    id: template.id || createId(),
-    name: template.name || "UI模板",
-    enabled: toBool(template.enabled, true),
-    scope,
-    order: toNumber(template.order, 100),
-    placement,
-    htmlTemplate: stripUiCodeFence(template.htmlTemplate || template.template || template.html || ""),
-    initialVariableState: initialVariables,
-    variableState: currentVariables,
-    variableSchema: normalizeUiVariableSchema(template.variableSchema || template.schema || "", initialVariables),
-    changeLog: Array.isArray(template.changeLog) ? template.changeLog : [],
-    updateMode: template.updateMode || "merge",
+    id: t.id || createId(), name: t.name || "UI模板", enabled: toBool(t.enabled, true),
+    scope: t.scope === "global" ? "global" : "character",
+    order: toNumber(t.order, 100),
+    placement: t.placement === "top" || t.placement === "bottom" ? t.placement : "bottom",
+    htmlTemplate: stripUiCodeFence(t.htmlTemplate || t.template || t.html || ""),
+    initialVariableState: initVars,
+    variableState: isPlainDict(t.variableState) ? cloneObject(t.variableState) : cloneObject(initVars),
+    variableSchema: normalizeUiVariableSchema(t.variableSchema || t.schema || "", initVars),
+    changeLog: Array.isArray(t.changeLog) ? t.changeLog : [],
+    updateMode: t.updateMode || "merge",
   };
 }
 
-export function isValidUiTemplate(template) {
-  return !!(template && ((template.htmlTemplate && template.htmlTemplate.trim()) || (template.name && template.name.trim())));
-}
+export const isValidUiTemplate = (t) => !!(t && (t.htmlTemplate?.trim() || t.name?.trim()));
 
 export function exportUiTemplate(template) {
-  const normalized = normalizeUiTemplate(template);
+  const n = normalizeUiTemplate(template);
   return {
-    id: normalized.id,
-    name: normalized.name,
-    enabled: normalized.enabled,
-    scope: normalized.scope,
-    order: normalized.order,
-    placement: normalized.placement,
-    htmlTemplate: normalized.htmlTemplate,
-    initialVariableState: cloneObject(normalized.initialVariableState),
-    variableState: cloneObject(normalized.variableState),
-    variableSchema: normalized.variableSchema,
-    updateMode: normalized.updateMode,
+    id: n.id, name: n.name, enabled: n.enabled, scope: n.scope, order: n.order, placement: n.placement,
+    htmlTemplate: n.htmlTemplate, initialVariableState: cloneObject(n.initialVariableState),
+    variableState: cloneObject(n.variableState), variableSchema: n.variableSchema, updateMode: n.updateMode,
   };
 }
 
-export function sanitizeUiTemplateImportEntry(template) {
-  const clean = { ...(template || {}) };
-  delete clean.changeLog;
-  delete clean.model;
-  delete clean.version;
+export function sanitizeUiTemplateImportEntry(t) {
+  const { changeLog, model, version, ...clean } = t || {};
   return clean;
 }
 
 export function extractCardUiTemplates(raw) {
   if (Array.isArray(raw)) return raw.filter(Boolean);
-  const data = raw && raw.data && typeof raw.data === "object" ? raw.data : raw;
-  const sources = [
-    data && data.uiTemplates,
-    data && data.ui_templates,
-    data && data.extensions && data.extensions.rp_hub_ui_templates,
-    data && data.extensions && data.extensions.ui_templates,
-    data && data.templates,
-  ];
-  for (const source of sources) {
-    const entries = Array.isArray(source) ? source.filter(Boolean) : [];
-    if (entries.length) return entries;
+  const d = raw?.data && typeof raw.data === "object" ? raw.data : raw;
+  for (const src of [d?.uiTemplates, d?.ui_templates, d?.extensions?.rp_hub_ui_templates, d?.extensions?.ui_templates, d?.templates]) {
+    if (Array.isArray(src) && src.filter(Boolean).length) return src.filter(Boolean);
   }
   return [];
 }
 
 export function scanUiTemplateVariables(html) {
-  const variables = new Set();
-  String(html || "").replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_match, key) => {
-    variables.add(key);
-    return _match;
-  });
-  String(html || "").replace(/data-var=["']([\w.-]+)["']/g, (_match, key) => {
-    variables.add(key);
-    return _match;
-  });
-  return [...variables];
+  const vars = new Set(), s = String(html || "");
+  s.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (m, k) => { vars.add(k); return m; });
+  s.replace(/data-var=["']([\w.-]+)["']/g, (m, k) => { vars.add(k); return m; });
+  return [...vars];
 }

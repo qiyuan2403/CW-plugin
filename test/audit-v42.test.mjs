@@ -204,7 +204,7 @@ test("V42-Static: Verify CE-F1/F2 XSS fixes, CE-R17/R18 pi-harness fixes, and CE
   const av = fs.readFileSync("src/features/avatar-seed-gallery.js", "utf8");
   assert.ok(av.includes('src="${esc(imgSrc)}"'));
 
-  const pi = fs.readFileSync("plugins/pi-harness-plugin.js", "utf8");
+  const pi = fs.readFileSync("CW-plugin/pi-harness-plugin.js", "utf8");
   assert.ok(!pi.includes("tools.apply_staged("));
   assert.ok(pi.includes("tools.apply_staged_patches"));
   assert.ok(!pi.includes("index: wi.indexOf(e)"));

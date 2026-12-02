@@ -2,78 +2,45 @@ import { exportRegexScript } from "./regex.js";
 import { exportUiTemplate } from "./ui-template.js";
 import { exportWorldbookPosition, toNumber } from "./worldbook.js";
 
-export function getCardDataRoot(raw) {
-  return raw && raw.data && typeof raw.data === "object" ? raw.data : raw;
-}
+export const getCardDataRoot = (raw) => (raw?.data && typeof raw.data === "object" ? raw.data : raw);
 
-export function buildCardData(character = {}) {
-  const uiExports = (character.uiTemplates || []).map(exportUiTemplate);
-  const regexExports = character.regexScripts && character.regexScripts.length ? character.regexScripts.map(exportRegexScript) : undefined;
+export function buildCardData(c = {}) {
   const extensions = {
-    ...(character.extensions && typeof character.extensions === "object" ? character.extensions : {}),
-    talkativeness: character.talkativeness,
-    fav: character.fav,
-    avatar_prompt: character.avatar_prompt,
-    depth_prompt: character.depth_prompt,
-    regex_scripts: regexExports,
-    rp_hub_ui_templates: uiExports,
+    ...(c.extensions && typeof c.extensions === "object" ? c.extensions : {}),
+    talkativeness: c.talkativeness, fav: c.fav, avatar_prompt: c.avatar_prompt, depth_prompt: c.depth_prompt,
+    regex_scripts: c.regexScripts?.length ? c.regexScripts.map(exportRegexScript) : undefined,
+    rp_hub_ui_templates: (c.uiTemplates || []).map(exportUiTemplate),
+    rp_hub_watermark: c.extensions?.rp_hub_watermark || "rp-hub",
   };
-  extensions.rp_hub_watermark = (character.extensions && character.extensions.rp_hub_watermark) || "rp-hub";
   return {
-    spec: "chara_card_v3",
-    spec_version: "3.0",
+    spec: "chara_card_v3", spec_version: "3.0",
     data: {
-      name: character.name,
-      description: character.description,
-      personality: character.personality,
-      scenario: character.scenario,
-      first_mes: character.first_mes,
-      mes_example: character.mes_example,
-      creator_notes: character.creator_notes,
-      system_prompt: character.system_prompt,
-      post_history_instructions: character.post_history_instructions,
-      tags: character.tags,
-      creator: "角色卡工坊",
-      character_version: "1.0",
-      ...(Array.isArray(character.alternate_greetings) && character.alternate_greetings.length ? { alternate_greetings: character.alternate_greetings.map((g) => String(g ?? "")) } : {}),
+      name: c.name, description: c.description, personality: c.personality, scenario: c.scenario,
+      first_mes: c.first_mes, mes_example: c.mes_example, creator_notes: c.creator_notes,
+      system_prompt: c.system_prompt, post_history_instructions: c.post_history_instructions,
+      tags: c.tags, creator: "角色卡工坊", character_version: "1.0",
+      ...(Array.isArray(c.alternate_greetings) && c.alternate_greetings.length ? { alternate_greetings: c.alternate_greetings.map((g) => String(g ?? "")) } : {}),
       extensions,
-      character_book: character.worldInfo && character.worldInfo.length ? {
-        entries: character.worldInfo.map((entry, index) => {
-          const order = toNumber(entry.order, toNumber(entry.insertion_order, toNumber(entry.priority, 0)));
-          const depth = toNumber(entry.depth, 0);
-          const scanDepth = toNumber(entry.scanDepth, toNumber(entry.scan_depth, 2));
-          const secondaryKeys = Array.isArray(entry.keysecondary) ? entry.keysecondary : Array.isArray(entry.secondary_keys) ? entry.secondary_keys : [];
+      character_book: c.worldInfo?.length ? {
+        entries: c.worldInfo.map((e, id) => {
+          const order = toNumber(e.order, toNumber(e.insertion_order, toNumber(e.priority, 0)));
+          const scanDepth = toNumber(e.scanDepth, toNumber(e.scan_depth, 2));
+          const sec = Array.isArray(e.keysecondary) ? e.keysecondary : Array.isArray(e.secondary_keys) ? e.secondary_keys : [];
+          const useProb = e.useProbability !== false, useRx = !!e.useRegex;
           return {
-            keys: entry.keys,
-            content: entry.content,
-            enabled: entry.enabled !== false,
-            insertion_order: order,
-            name: entry.name || entry.keys && entry.keys[0] || "Entry",
-            priority: order,
-            id: index,
-            comment: entry.comment,
-            selective: entry.selective,
-            secondary_keys: secondaryKeys,
-            constant: entry.constant,
-            position: exportWorldbookPosition(entry.position),
-            depth,
-            scanDepth,
-            scan_depth: scanDepth,
-            probability: toNumber(entry.probability, 100),
-            useProbability: entry.useProbability !== false,
-            use_probability: entry.useProbability !== false,
-            useRegex: !!entry.useRegex,
-            use_regex: !!entry.useRegex,
-            group: entry.group,
-            context_percent: entry.contextPercent,
-            budget_cap: entry.budgetCap,
-            overflow_alert: entry.overflowAlert,
-            keysecondary: secondaryKeys,
-            ...(entry.caseSensitive !== undefined ? { case_sensitive: !!entry.caseSensitive } : {}),
-            ...(entry.preventRecursion !== undefined ? { prevent_recursion: !!entry.preventRecursion } : {}),
-            ...(entry.delayUntilRecursion !== undefined ? { delay_until_recursion: entry.delayUntilRecursion } : {}),
-            ...(entry.excludeRecursion !== undefined ? { exclude_recursion: !!entry.excludeRecursion } : {}),
-            ...(entry.extensions && typeof entry.extensions === "object" ? { extensions: structuredClone(entry.extensions) } : {}),
+            keys: e.keys, content: e.content, enabled: e.enabled !== false, insertion_order: order,
+            name: e.name || e.keys?.[0] || "Entry", priority: order, id, comment: e.comment,
+            selective: e.selective, secondary_keys: sec, constant: e.constant,
+            position: exportWorldbookPosition(e.position), depth: toNumber(e.depth, 0),
+            scanDepth, scan_depth: scanDepth, probability: toNumber(e.probability, 100),
+            useProbability: useProb, use_probability: useProb, useRegex: useRx, use_regex: useRx,
+            group: e.group, context_percent: e.contextPercent, budget_cap: e.budgetCap,
+            overflow_alert: e.overflowAlert, keysecondary: sec,
+            ...(e.caseSensitive !== undefined ? { case_sensitive: !!e.caseSensitive } : {}),
+            ...(e.preventRecursion !== undefined ? { prevent_recursion: !!e.preventRecursion } : {}),
+            ...(e.delayUntilRecursion !== undefined ? { delay_until_recursion: e.delayUntilRecursion } : {}),
+            ...(e.excludeRecursion !== undefined ? { exclude_recursion: !!e.excludeRecursion } : {}),
+            ...(e.extensions && typeof e.extensions === "object" ? { extensions: structuredClone(e.extensions) } : {}),
           };
         }),
       } : undefined,
@@ -81,6 +48,4 @@ export function buildCardData(character = {}) {
   };
 }
 
-export function buildReadonlyExportCardData(character = {}) {
-  return buildCardData(character || {});
-}
+export const buildReadonlyExportCardData = (c = {}) => buildCardData(c || {});

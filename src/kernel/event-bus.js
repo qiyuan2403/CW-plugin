@@ -1,6 +1,5 @@
 export function createEventBus() {
-  const listeners = new Map();
-  const hooks = new Map();
+  const listeners = new Map(), hooks = new Map();
 
   function on(event, fn) {
     if (!listeners.has(event)) listeners.set(event, new Set());
@@ -11,33 +10,24 @@ export function createEventBus() {
   function emit(event, payload) {
     const set = listeners.get(event);
     if (!set) return;
-    for (const fn of Array.from(set)) {
-      try {
-        fn(payload);
-      } catch (_err) {}
-    }
+    for (const fn of [...set]) { try { fn(payload); } catch {} }
   }
 
   function addHook(name, fn, priority = 100) {
     if (!hooks.has(name)) hooks.set(name, []);
-    const entry = { fn, priority };
-    const list = hooks.get(name);
+    const entry = { fn, priority }, list = hooks.get(name);
     list.push(entry);
     list.sort((a, b) => a.priority - b.priority);
-    return () => {
-      const idx = list.indexOf(entry);
-      if (idx >= 0) list.splice(idx, 1);
-    };
+    return () => { const idx = list.indexOf(entry); if (idx >= 0) list.splice(idx, 1); };
   }
 
   async function runHooks(name, ctx) {
-    const list = hooks.get(name) || [];
-    let current = ctx;
-    for (const entry of list.slice()) {
-      const res = await entry.fn(current);
-      if (res !== undefined) current = res;
+    let cur = ctx;
+    for (const entry of (hooks.get(name) || []).slice()) {
+      const res = await entry.fn(cur);
+      if (res !== undefined) cur = res;
     }
-    return current;
+    return cur;
   }
 
   return Object.freeze({ on, emit, addHook, registerHook: addHook, runHooks });

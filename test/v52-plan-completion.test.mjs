@@ -6,7 +6,7 @@ import path from "node:path";
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 
 test("v52: Pi Agent closes all 3 remaining plan items (inline screenshot + Vision toggle, 0-cost Prompt Stack UI, 3-layer AGENTS.md)", () => {
-  const pi = fs.readFileSync(path.join(root, "plugins/pi-harness-plugin.js"), "utf8");
+  const pi = fs.readFileSync(path.join(root, "CW-plugin/pi-harness-plugin.js"), "utf8");
 
   // Item 1: inline 390px screenshot preview + click toggle + opt-in Vision multimodal handoff (default false)
   assert.match(pi, /visionEnabled:\s*false/, "visionEnabled must default to false for text-only model safety");

@@ -4,50 +4,32 @@ import { findTextChunks, rewriteTextChunks } from "./png-chunks.js";
 function bytesToBase64(bytes) {
   if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("base64");
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  let binary = "";
-  const CHUNK = 0x8000;
-  for (let i = 0; i < u8.length; i += CHUNK) {
-    binary += String.fromCharCode(...u8.subarray(i, Math.min(i + CHUNK, u8.length)));
-  }
-  return btoa(binary);
+  let bin = "";
+  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode(...u8.subarray(i, Math.min(i + 0x8000, u8.length)));
+  return btoa(bin);
 }
 
 function base64ToBytes(base64) {
   if (typeof Buffer !== "undefined") return new Uint8Array(Buffer.from(base64, "base64"));
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  const bin = atob(base64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes;
 }
 
-export function encodeCharaJsonToBase64(cardData) {
-  return bytesToBase64(new TextEncoder().encode(JSON.stringify(cardData)));
-}
-
-export function decodeCharaBase64ToJson(base64) {
-  const text = new TextDecoder().decode(base64ToBytes(String(base64 || "").trim()));
-  return JSON.parse(text);
-}
+export const encodeCharaJsonToBase64 = (cardData) => bytesToBase64(new TextEncoder().encode(JSON.stringify(cardData)));
+export const decodeCharaBase64ToJson = (base64) => JSON.parse(new TextDecoder().decode(base64ToBytes(String(base64 || "").trim())));
 
 export function extractCharaDataFromPng(bytes) {
-  // Character Card V3 spec: prefer ccv3 chunk, fall back to V2 chara chunk (single-pass scan)
   const found = findTextChunks(bytes, ["ccv3", "chara"]);
-  if (found.ccv3) {
-    try { return decodeCharaBase64ToJson(found.ccv3); } catch {}
-  }
-  if (!found.chara) return null;
-  return decodeCharaBase64ToJson(found.chara);
+  if (found.ccv3) { try { return decodeCharaBase64ToJson(found.ccv3); } catch {} }
+  return found.chara ? decodeCharaBase64ToJson(found.chara) : null;
 }
 
 export function injectCharaDataIntoPng(bytes, cardData) {
   const b64 = encodeCharaJsonToBase64(cardData);
-  if (cardData?.spec === "chara_card_v3") {
-    return rewriteTextChunks(bytes, { set: { chara: b64, ccv3: b64 } });
-  }
-  return rewriteTextChunks(bytes, { set: { chara: b64 }, remove: ["ccv3"] });
+  return cardData?.spec === "chara_card_v3"
+    ? rewriteTextChunks(bytes, { set: { chara: b64, ccv3: b64 } })
+    : rewriteTextChunks(bytes, { set: { chara: b64 }, remove: ["ccv3"] });
 }
 
-export function injectCharacterIntoPng(bytes, character) {
-  const payload = character?.spec && character?.data ? character : buildCardData(character);
-  return injectCharaDataIntoPng(bytes, payload);
-}
+export const injectCharacterIntoPng = (bytes, c) => injectCharaDataIntoPng(bytes, c?.spec && c?.data ? c : buildCardData(c));
