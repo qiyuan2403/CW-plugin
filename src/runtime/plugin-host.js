@@ -1,9 +1,10 @@
 const RESTRICTED_PLUGIN_KV_NAMESPACES = new Set(["secrets", "plugins", "ai", "system", "ext_api"]);
 
 function assertPluginKvAccess(pluginId, ns) {
-  const norm = String(ns || "").trim().toLowerCase();
+  const trimmed = String(ns || "").trim();
+  const norm = trimmed.toLowerCase();
   if (RESTRICTED_PLUGIN_KV_NAMESPACES.has(norm)) throw new Error(`KV_ACCESS_DENIED: ${norm} namespace is restricted`);
-  if (norm.startsWith("plugin:") && norm !== `plugin:${String(pluginId).toLowerCase()}`) throw new Error(`KV_ACCESS_DENIED: cross-plugin namespace ${norm} is restricted`);
+  if (norm.startsWith("plugin:") && trimmed !== `plugin:${String(pluginId)}`) throw new Error(`KV_ACCESS_DENIED: cross-plugin namespace ${trimmed} is restricted`);
 }
 
 const serializeCardForSandbox = (card) => card ? { id: card.id, rev: card.rev, avatarHash: card.avatarHash || "", meta: structuredClone(card.meta), data: structuredClone(card.data) } : null;
@@ -19,6 +20,8 @@ export function createPluginHost(kernel) {
   };
 
   function switchWorkspace(wsId) {
+    if (wsId && activeWorkspaceId === wsId && workspaces.has(wsId)) return true;
+    const hadActive = !!activeWorkspaceId;
     if (activeWorkspaceId && activeWorkspaceId !== wsId) {
       const prev = workspaces.get(activeWorkspaceId);
       if (prev) {
@@ -31,7 +34,7 @@ export function createPluginHost(kernel) {
     }
     if (!wsId) { setMainWrapVisible(true); kernel.events.emit("workspace:changed", { id: null }); return false; }
     const next = workspaces.get(wsId);
-    if (!next) { setMainWrapVisible(true); return false; }
+    if (!next) { setMainWrapVisible(true); if (hadActive) kernel.events.emit("workspace:changed", { id: null }); return false; }
     setMainWrapVisible(false);
     next.container.style.display = "flex";
     next.btn?.classList.add("active");
@@ -71,15 +74,19 @@ export function createPluginHost(kernel) {
           modeBtn.parentNode.insertBefore(btn, modeBtn.nextSibling);
         }
 
-        workspaces.set(wsId, { id: wsId, pluginId, container, btn, onActivate: spec.onActivate, onDeactivate: spec.onDeactivate });
+        const wsRec = { id: wsId, pluginId, container, btn, onActivate: spec.onActivate, onDeactivate: spec.onDeactivate };
+        workspaces.set(wsId, wsRec);
         const onBtnClick = () => switchWorkspace(activeWorkspaceId === wsId ? null : wsId);
         btn?.addEventListener("click", onBtnClick);
         if (typeof spec.mount === "function") spec.mount(container);
 
         track(() => {
-          if (activeWorkspaceId === wsId) switchWorkspace(null);
+          if (workspaces.get(wsId) === wsRec) {
+            if (activeWorkspaceId === wsId) switchWorkspace(null);
+            workspaces.delete(wsId);
+          }
           btn?.removeEventListener("click", onBtnClick);
-          btn?.remove(); container.remove(); workspaces.delete(wsId);
+          btn?.remove(); container.remove();
         });
         if (spec.defaultActive) switchWorkspace(wsId);
         return Object.freeze({
@@ -101,8 +108,8 @@ export function createPluginHost(kernel) {
       snapshots: kernel.snapshots, blobs: kernel.blobs, ai: kernel.ai,
       ui: createWorkspaceApi(pluginId, track),
       kv: Object.freeze({
-        get: (a, b) => b !== undefined ? (assertPluginKvAccess(pluginId, a), kernel.kv.get(a, b)) : kernel.kv.get(`plugin:${pluginId}`, a),
-        set: (a, b, c) => c !== undefined ? (assertPluginKvAccess(pluginId, a), kernel.kv.set(a, b, c)) : kernel.kv.set(`plugin:${pluginId}`, a, b),
+        get(a, b) { return arguments.length >= 2 ? (assertPluginKvAccess(pluginId, a), kernel.kv.get(String(a).trim(), b)) : kernel.kv.get(`plugin:${pluginId}`, a); },
+        set(a, b, c) { return arguments.length >= 3 ? (assertPluginKvAccess(pluginId, a), kernel.kv.set(String(a).trim(), b, c)) : kernel.kv.set(`plugin:${pluginId}`, a, b); },
       }),
       on: (ev, fn) => track(kernel.events.on(ev, fn)),
       events: Object.freeze({ on: (ev, fn) => track(kernel.events.on(ev, fn)), emit: (ev, payload) => kernel.events.emit(ev, payload) }),
@@ -168,6 +175,7 @@ export function createPluginHost(kernel) {
           const [ns, m] = k.split(".");
           (api[ns] ||= {})[m] = fn;
         }
+        for (const k of Object.keys(api)) if (api[k] && typeof api[k] === "object") Object.freeze(api[k]);
         try { Promise.resolve(new Function("cw", wrappedSource)(Object.freeze(api))).then(() => resolve({ sandboxed: true, mode: "node-proxy" }), reject); }
         catch (err) { reject(err); }
         return;
@@ -205,7 +213,7 @@ export function createPluginHost(kernel) {
       };
 
       window.addEventListener("message", onMsg);
-      ctx.registerDisposable(() => { clearTimeout(timer); window.removeEventListener("message", onMsg); try { iframe.remove(); } catch {} });
+      ctx.registerDisposable(() => { clearTimeout(timer); window.removeEventListener("message", onMsg); try { iframe.remove(); } catch {} finish(false, new Error(`Sandboxed plugin deactivated: ${pid}`)); });
 
       const escScript = (v) => JSON.stringify(v).replace(/<\/script/gi, "<\\/script");
       const methodsJson = escScript(Object.keys(rpc));
@@ -230,6 +238,7 @@ export function createPluginHost(kernel) {
     p = (async () => {
       try {
         await Promise.resolve();
+        if (registry.get(id) !== entry || entry.gen !== myGen) { disposeHandles(localHandles); return null; }
         const exportsVal = (await entry.activateFn(ctx)) || null;
         if (registry.get(id) !== entry || entry.gen !== myGen) { disposeHandles(localHandles); return null; }
         entry.exports = exportsVal; entry.active = true;

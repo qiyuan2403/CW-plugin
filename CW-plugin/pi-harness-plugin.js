@@ -54,8 +54,9 @@
       const s = String(t || "");
       if (s.length <= n) return s;
       const h = Math.floor(n * 0.65), tl = Math.floor(n * 0.25);
-      return `${s.slice(0, h)}\n...[已截断 ${s.length - h - tl} 字]...\n${s.slice(-tl)}`;
+      return `${s.slice(0, h)}\n...[已截断 ${s.length - h - tl} 字]...\n${tl > 0 ? s.slice(-tl) : ""}`;
     };
+    const canonicalJson = (v) => v === null || typeof v !== "object" ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(canonicalJson).join(",")}]` : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(",")}}`;
     const estTokens = (t) => (t ? Math.ceil(String(t).length * 0.65) : 0);
     const fmtTime = (ts) => { const d = new Date(ts || Date.now()); return [d.getHours(), d.getMinutes(), d.getSeconds()].map((x) => String(x).padStart(2, "0")).join(":"); };
     const fieldLabel = (k) => (k === "depth_prompt" ? "深度提示词" : k === "worldInfo" ? "世界书" : ALL_TEXT_FIELDS.find((f) => f.key === k)?.label || k);
@@ -175,10 +176,9 @@
         else if (n.role === "coedit") msgs.push({ role: "user", content: `[人机共编同步] ${n.text}` });
         else if (n.role === "tool") {
           const body = n.llmContent !== undefined ? n.llmContent : pruneForLlm(n.rawResult || n.text, 2000);
-          const shotId = state.visionEnabled && n.toolName === "test_regex_render" && n.uiDetails?.screenshot?.ok ? n.uiDetails.screenshot.id : null;
-          const shot = shotId ? state.renderScreenshots.find((s) => s.id === shotId) : null;
-          msgs.push(shot?.dataUrl
-            ? { role: "user", content: [{ type: "text", text: `[工具 ${n.toolName || ""} 返回]\n${body}` }, { type: "image_url", image_url: { url: shot.dataUrl } }] }
+          const imgUrl = n.wireImageUrl || null;
+          msgs.push(imgUrl
+            ? { role: "user", content: [{ type: "text", text: `[工具 ${n.toolName || ""} 返回]\n${body}` }, { type: "image_url", image_url: { url: imgUrl } }] }
             : { role: "user", content: `[工具 ${n.toolName || ""} 返回]\n${body}` });
         }
       }
@@ -200,7 +200,8 @@
       for (const n of path) {
         if (n.role === "compact") { prev = null; continue; }
         if (n.role === "assistant" && n.usage) {
-          const u = n.usage, promptTok = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
+          const u = n.usage, isInclusive = (u.input || 0) >= (u.cacheRead || 0) && !(u.cacheWrite > 0) && (!u.total || u.total === (u.input || 0) + (u.output || 0));
+          const promptTok = isInclusive ? (u.input || 0) : (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
           if (promptTok <= 0) continue;
           const hasSig = (u.cacheRead || 0) + (u.cacheWrite || 0) > 0;
           if (hasSig) reported = true;
@@ -222,7 +223,7 @@
         }
         if (n.role === "tool") {
           const tn = n.toolName || "", det = n.uiDetails || (() => { try { return JSON.parse(n.rawResult || "{}"); } catch { return {}; } })();
-          if (tn === "read_slice" && det?.target) readTargets.add(det.field || `worldbook[${det.index ?? "?"}]`);
+          if (tn === "read_slice" && (det?.target || det?.field || det?.index !== undefined)) readTargets.add(det.target === "depth_prompt" ? "depth_prompt" : det.target === "worldbook" ? (det.keyword ? `worldbook:${det.keyword}` : `worldbook[${det.index ?? "?"}]`) : (det.field || "field"));
           if ((tn === "card.stage_patch" || tn === "stage_patch") && (det?.autoApplied || det?.stagedCount)) modifiedTargets.add(n.text || "stage_patch");
           if (tn === "load_skill" && det?.ok && det?.name) activeSkills.set(det.name, { name: det.name, content: pruneForLlm(det.content || "", 3000) });
         }
@@ -292,17 +293,17 @@
           if (keyword) {
             const matched = await ctx.worldbook.query(card.id, keyword);
             recordToolActivity("worldbook.search", `检索「${keyword}」· 命中 ${matched.length} 条`);
-            return { ok: true, count: matched.length, entries: matched.slice(0, 8).map((e) => ({ index: wi.findIndex((x) => x && ((e.uid != null && x.uid === e.uid) || (x.comment === e.comment && x.content === e.content))), comment: e.comment || e.name || "", keys: e.keys || [], enabled: e.enabled !== false, content: pruneForLlm(e.content || "", limit) })) };
+            return { ok: true, target: "worldbook", keyword, count: matched.length, entries: matched.slice(0, 8).map((e) => ({ index: wi.findIndex((x) => x && ((e.uid != null && x.uid === e.uid) || (x.comment === e.comment && x.content === e.content))), comment: e.comment || e.name || "", keys: e.keys || [], enabled: e.enabled !== false, content: pruneForLlm(e.content || "", limit) })) };
           }
           const e = wi[Number(index)];
           if (!e) return { ok: false, error: `WORLDBOOK_INDEX_OUT_OF_RANGE: ${index}` };
           recordToolActivity("worldbook.read", `读取条目 #${Number(index) + 1} (${e.comment || "未命名"})`);
-          return { ok: true, index: Number(index), comment: e.comment || e.name || "", keys: e.keys || [], enabled: e.enabled !== false, content: String(e.content || "").slice(Number(offset) || 0, (Number(offset) || 0) + Number(limit || 1400)) };
+          return { ok: true, target: "worldbook", index: Number(index), comment: e.comment || e.name || "", keys: e.keys || [], enabled: e.enabled !== false, content: String(e.content || "").slice(Number(offset) || 0, (Number(offset) || 0) + Number(limit || 1400)) };
         }
-        if (target === "depth_prompt") { recordToolActivity("card.get", "读取 depth_prompt"); return { ok: true, depth_prompt: card.data.depth_prompt || { depth: 4, role: "system", prompt: "" } }; }
+        if (target === "depth_prompt") { recordToolActivity("card.get", "读取 depth_prompt"); return { ok: true, target: "depth_prompt", depth_prompt: card.data.depth_prompt || { depth: 4, role: "system", prompt: "" } }; }
         const val = String(card.data[field] || ""), start = Math.max(0, Number(offset) || 0), len = Math.min(3000, Math.max(100, Number(limit) || 1400));
         recordToolActivity("card.get", `读取字段 ${fieldLabel(field)} (${val.length} 字)`);
-        return { ok: true, field, rev: card.rev, offset: start, totalChars: val.length, content: val.slice(start, start + len) };
+        return { ok: true, target: "field", field, rev: card.rev, offset: start, totalChars: val.length, content: val.slice(start, start + len) };
       }),
 
       stage_patch: withCard((card, { patches = [] } = {}) => {
@@ -316,10 +317,19 @@
             const before = `[depth=${cur.depth ?? 4}, role=${cur.role || "system"}]\n${cur.prompt || ""}`, after = `[depth=${nextDp.depth}, role=${nextDp.role}]\n${nextDp.prompt}`;
             if (before !== after) pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "depth_prompt", label: "深度提示词", depthPrompt: nextDp, before, after, diff: buildLineDiff(before, after), selected: true });
           } else if (raw.type === "worldbook") {
-            const wi = Array.isArray(card.data.worldInfo) ? card.data.worldInfo : [], idx = raw.index != null ? Number(raw.index) : -1;
-            const before = idx >= 0 && wi[idx] ? String(wi[idx].content || "") : "", after = String(raw.content ?? before);
-            const keys = Array.isArray(raw.keys) ? raw.keys : String(raw.keys || (wi[idx]?.keys || []).join(",")).split(/[,，、\n]/).map((k) => k.trim()).filter(Boolean);
-            pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "worldbook", wbIndex: idx, label: `世界书 · ${raw.comment || wi[idx]?.comment || "新条目"}`, comment: raw.comment ?? wi[idx]?.comment ?? "新世界书条目", keys, content: after, enabled: raw.enabled !== undefined ? !!raw.enabled : true, before, after, diff: buildLineDiff(before, after), selected: true });
+            const wi = Array.isArray(card.data.worldInfo) ? card.data.worldInfo : [];
+            const src = raw.entry && typeof raw.entry === "object" ? { ...raw, ...raw.entry } : raw;
+            const idx = src.index != null ? Number(src.index) : (raw.index != null ? Number(raw.index) : -1);
+            const action = String(raw.action || (idx >= 0 ? "update" : "add")).toLowerCase();
+            if (action === "delete") {
+              if (idx < 0 || !wi[idx]) { errors.push({ field: "worldInfo", reason: "WORLDBOOK_INDEX_OUT_OF_RANGE" }); continue; }
+              const before = String(wi[idx].content || "");
+              pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "worldbook", action: "delete", wbIndex: idx, label: `删除世界书 · ${wi[idx].comment || "#" + (idx + 1)}`, comment: wi[idx].comment || "", keys: wi[idx].keys || [], content: "", enabled: false, before, after: "", diff: buildLineDiff(before, ""), selected: true });
+              continue;
+            }
+            const before = idx >= 0 && wi[idx] ? String(wi[idx].content || "") : "", after = String(src.content ?? before);
+            const keys = Array.isArray(src.keys) ? src.keys : String(src.keys ?? (wi[idx]?.keys || []).join(",")).split(/[,，、\n]/).map((k) => k.trim()).filter(Boolean);
+            pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "worldbook", action, wbIndex: action === "add" ? -1 : idx, label: `世界书 · ${src.comment || wi[idx]?.comment || "新条目"}`, comment: src.comment ?? wi[idx]?.comment ?? "新世界书条目", keys, content: after, enabled: src.enabled !== undefined ? !!src.enabled : true, before, after, diff: buildLineDiff(before, after), selected: true });
           } else {
             const field = raw.field;
             if (!ALL_TEXT_FIELDS.some((f) => f.key === field)) { errors.push({ field, reason: "INVALID_OR_UNSUPPORTED_FIELD" }); continue; }
@@ -338,28 +348,31 @@
         return { ok: added.length > 0 || !errors.length, batchId, stagedCount: added.length, totalPending: stagedList.length, errors, summary: added.length ? `已暂存 ${added.length} 项修改（当前共 ${stagedList.length} 项待确认）。` : `未暂存任何修改：${errors.map((e) => `${e.field}:${e.reason}`).join("；") || "内容无变化"}` };
       }),
 
-      apply_staged_patches: withCard(async (card) => {
-        const stagedList = getCardStaged(card.id), picked = stagedList.filter((p) => p.selected);
+      apply_staged_patches: withCard(async (card, { batchId } = {}) => {
+        const stagedList = getCardStaged(card.id), picked = stagedList.filter((p) => p.selected && (!batchId || p.batchId === batchId));
         if (!picked.length) return { ok: false, error: "NO_SELECTED_PATCHES" };
         state.aiMutating = true;
         try {
           state.lastSnapId = (await ctx.snapshots.create(card.id, "pi-before-stage-apply"))?.id || null;
-          const nextData = structuredClone(card.data), appliedBatches = new Set();
+          const nextData = structuredClone(card.data), appliedBatches = new Set(), wbDeletes = new Set();
           if (!Array.isArray(nextData.worldInfo)) nextData.worldInfo = [];
           for (const p of picked) {
             if (p.batchId) appliedBatches.add(p.batchId);
             if (p.type === "depth_prompt" && p.depthPrompt) nextData.depth_prompt = p.depthPrompt;
             else if (p.type === "worldbook") {
-              if (p.wbIndex >= 0 && p.wbIndex < nextData.worldInfo.length) Object.assign(nextData.worldInfo[p.wbIndex], { comment: p.comment, keys: p.keys, content: p.content, enabled: p.enabled });
+              if (p.action === "delete" && p.wbIndex >= 0 && p.wbIndex < nextData.worldInfo.length) wbDeletes.add(p.wbIndex);
+              else if (p.wbIndex >= 0 && p.wbIndex < nextData.worldInfo.length) Object.assign(nextData.worldInfo[p.wbIndex], { comment: p.comment, keys: p.keys, content: p.content, enabled: p.enabled });
               else nextData.worldInfo.push({ id: Date.now(), comment: p.comment, keys: p.keys, secondary_keys: [], content: p.content, enabled: p.enabled, constant: false, selective: true, order: 100, position: "before_char" });
             } else if (p.type === "field") {
               const m = p.mode === "replace" && p.find ? flexFind(nextData[p.field] || "", p.find) : { ok: false };
               nextData[p.field] = m.ok ? String(nextData[p.field]).replace(m.matched, () => String(p.replace ?? "")) : p.after;
             }
           }
+          if (wbDeletes.size) nextData.worldInfo = nextData.worldInfo.filter((_, i) => !wbDeletes.has(i));
           const updated = await ctx.cards.commit(card.id, card.rev, nextData, { reason: "harness-agent:stage-apply", skipSnapshot: true });
           state.card = updated; state.lastKnownData = structuredClone(updated.data);
-          setCardStaged(stagedList.filter((p) => !p.selected), card.id);
+          const appliedIds = new Set(picked.map((p) => p.id));
+          setCardStaged(stagedList.filter((p) => !appliedIds.has(p.id)), card.id);
           if (state.tree?.nodes) {
             for (const n of Object.values(state.tree.nodes)) if (n.isStagePatch && (!n.batchId || appliedBatches.has(n.batchId))) Object.assign(n, { statusText: "已写入", statusCls: "ok", text: `已确认写入 v${updated.rev}，写入前快照已保留` });
             saveTree().catch(() => {});
@@ -370,15 +383,16 @@
         } finally { state.aiMutating = false; }
       }),
 
-      async test_regex({ index, pattern, flags = "g", replace = "", sample = "" } = {}) {
+      async test_regex({ index, pattern, findRegex, flags = "g", replace, replaceString, sample = "" } = {}) {
         const card = await ensureFreshCard();
-        let pat = pattern, fl = flags, rep = replace;
+        let pat = pattern ?? findRegex ?? "", fl = flags, rep = String(replace ?? replaceString ?? "");
         if (index !== undefined && card) {
           const r = (card.data.regexScripts || [])[Number(index)];
           if (!r) return { ok: false, error: `REGEX_NOT_FOUND: ${index}` };
-          const m = String(r.findRegex || "").match(/^\/([\s\S]*)\/([gimsuy]*)$/);
-          pat = m ? m[1] : String(r.findRegex || ""); fl = m ? m[2] : "g"; rep = String(r.replaceString || "");
+          pat = String(r.findRegex || ""); rep = String(r.replaceString || "");
         }
+        const lit = String(pat || "").trim().match(/^\/([\s\S]*)\/([gimsuy]*)$/);
+        if (lit) { pat = lit[1]; fl = lit[2] || (pattern === undefined && findRegex !== undefined ? "" : fl); }
         try {
           const re = new RegExp(pat, fl), text = String(sample || ""), matched = text.match(re);
           recordToolActivity("regex.test", `正则测试 · 命中 ${matched ? matched.length : 0} 处`);
@@ -524,7 +538,10 @@
     };
 
     async function runCompaction(focus = "", silent = false) {
-      const path = getActivePath(), turns = path.filter((n) => n.role === "user" || n.role === "assistant" || n.role === "coedit");
+      const path = getActivePath();
+      let lastCompact = -1;
+      for (let i = path.length - 1; i >= 0; i--) if (path[i].role === "compact") { lastCompact = i; break; }
+      const turns = path.slice(lastCompact + 1).filter((n) => n.role === "user" || n.role === "assistant" || n.role === "coedit");
       if (turns.length < 2) { if (!silent) ctx.ui?.toast?.("当前分支对话较短，暂无需压缩"); return false; }
       let summary = "";
       try {
@@ -541,6 +558,7 @@
       if (ops.modifiedTargets.length) notes.push(`已改动记录：${ops.modifiedTargets.join("；")}`);
       if (ops.activeSkills.length) notes.push(`已激活技能（持续生效）：${ops.activeSkills.map((s) => s.name).join("、")}`);
       const skillCarry = ops.activeSkills.length ? `\n\n[跨压缩持续生效技能]\n${ops.activeSkills.map((s) => `### /${s.name}\n${s.content}`).join("\n\n")}` : "";
+      if (state.tree) state.tree.pinnedSystemPrompt = null;
       appendNode({ role: "compact", label: "compact", text: (notes.length ? `${summary || "已压缩历史上下文。"}\n\n[跨窗口保留]\n${notes.map((x) => "• " + x).join("\n")}` : (summary || "已压缩历史上下文。")) + skillCarry, compactionDetails: ops, retainAcrossWindows: true });
       renderAll();
       if (!silent) ctx.ui?.toast?.("已完成 /compact 上下文压缩");
@@ -563,7 +581,9 @@
         "/compact": () => runCompaction(arg, false),
         "/rollback": async () => { const res = await tools.rollback_snapshot({ snapId: arg || undefined }); appendNode({ role: "system", text: res.ok ? `已回滚至快照 ${res.snapshotId}（v${res.rev}）。` : `回滚失败：${res.error}` }); renderAll(); },
         "/review": () => { state.stagedSheetOpen = true; renderPatchSheet(); },
-        "/clear": () => { appendNode({ role: "system", label: `fresh-${getBranchCount() + 1}`, text: "已从根节点开启新分支（旧分支仍保存在「会话」中）。" }, state.tree.rootId); renderAll(); },
+        "/card": () => switchView("card"),
+        "/context": () => switchView("context"),
+        "/clear": () => { if (state.tree) state.tree.pinnedSystemPrompt = null; appendNode({ role: "system", label: `fresh-${getBranchCount() + 1}`, text: "已从根节点开启新分支（旧分支仍保存在「会话」中）。" }, state.tree.rootId); renderAll(); },
         "/mode": () => {
           const next = arg.toLowerCase(), descMap = { plan: "只读规划（禁止写入）", suggest: "暂存确认（需审阅 Diff）", "auto-edit": "自动写入（自动留快照）" };
           if (!descMap[next]) appendNode({ role: "system", text: `当前执行策略：${state.approvalMode}。可选：/mode plan（只读规划）· /mode suggest（暂存确认，默认）· /mode auto-edit（自动写入+快照保护）` });
@@ -605,7 +625,7 @@
       mkTool("search_workspace_refs", "在当前命名空间已挂载的参考资料中按关键词检索片段。", { query: P.str("检索关键词"), maxHits: P.int("最大命中数，默认 8") }, ["query"]),
       mkTool("search_rphub_source", "检索本地缓存的 RP-Hub 真实源码索引。", { query: P.str("源码检索词"), maxHits: P.int("返回块数，默认 6") }, ["query"]),
       mkTool("load_skill", "按需加载已启用技能（SKILL.md）的完整指令正文。", { name: P.str("available_skills 目录中的技能名称") }, ["name"]),
-      mkTool("stage_patch", "暂存精准修改补丁（支持 field / depth_prompt / worldbook）。", { patches: { type: "array", items: { type: "object", properties: { type: P.str("", ["field", "depth_prompt", "worldbook"]), field: P.str(), find: P.str(), replace: P.str(), value: P.str(), action: P.str("", ["add", "update", "delete"]), index: P.int(), entry: { type: "object" }, depth: P.int(), role: P.str() } } } }, ["patches"]),
+      mkTool("stage_patch", "暂存精准修改补丁（支持 field / depth_prompt / worldbook）。", { patches: { type: "array", items: { type: "object", properties: { type: P.str("", ["field", "depth_prompt", "worldbook"]), field: P.str(), find: P.str(), replace: P.str(), value: P.str(), action: P.str("", ["add", "update", "delete"]), index: P.int(), entry: { type: "object" }, comment: P.str(), keys: { type: "array", items: P.str() }, content: P.str(), enabled: P.bool(), depth: P.int(), role: P.str(), prompt: P.str() } } } }, ["patches"]),
       mkTool("test_regex", "在安全执行器中测试单条正则替换效果。", { findRegex: P.str(), replaceString: P.str(), sample: P.str() }, ["findRegex", "sample"]),
       mkTool("update_plan", "维护可视化多步执行计划清单。", { steps: { type: "array", items: { type: "object", properties: { step: P.str(), status: P.str("", ["pending", "in_progress", "completed"]) }, required: ["step"] } } }, ["steps"]),
       mkTool("rollback_snapshot", "将角色卡回滚至指定快照或最近一次快照。", { snapId: P.str() }),
@@ -618,7 +638,7 @@
       for (let i = 0; i < text.length; i++) {
         const ch = text[i];
         if (inStr) { if (escaped) escaped = false; else if (ch === "\\") escaped = true; else if (ch === '"') inStr = false; continue; }
-        if (ch === '"') { inStr = true; continue; }
+        if (ch === '"' && depth > 0) { inStr = true; continue; }
         if (ch === "{") { if (depth === 0) start = i; depth++; }
         else if (ch === "}" && depth > 0 && --depth === 0 && start >= 0) { try { return JSON.parse(text.slice(start, i + 1)); } catch { start = -1; } }
       }
@@ -672,9 +692,14 @@
       try {
         for (let step = 1; step <= MAX_STEPS; step++) {
           if (state.abortCtrl?.signal?.aborted) break;
-          const messages = [{ role: "system", content: buildSystemPrompt() }, ...getContextMessagesFromPath(getActivePath())];
+          const curSys = buildSystemPrompt();
+          if (state.tree && !state.tree.pinnedSystemPrompt) state.tree.pinnedSystemPrompt = curSys;
+          const pinnedSys = state.tree?.pinnedSystemPrompt || curSys;
+          const ctxMsgs = getContextMessagesFromPath(getActivePath());
+          const messages = [{ role: "system", content: pinnedSys }, ...ctxMsgs];
+          if (curSys !== pinnedSys) messages.push({ role: "user", content: `[系统配置动态更新]\n${curSys.slice(0, 4000)}` });
           state.runningLabel = `思考中 · Step ${step}/${MAX_STEPS} · ${state.approvalMode}`; updateStatusOnly();
-          const invokeBase = { messages, stream: true, signal: state.abortCtrl.signal, onChunk: ({ output }) => { state.runningLabel = `生成中 · Step ${step} (${(output || "").length} 字)`; updateStatusOnly(); } };
+          const invokeBase = { messages, stream: true, includeUsage: true, signal: state.abortCtrl.signal, onChunk: ({ output }) => { state.runningLabel = `生成中 · Step ${step} (${(output || "").length} 字)`; updateStatusOnly(); } };
           let resp;
           if (!state.nativeToolsUnsupported) {
             try { resp = await ctx.ai.invoke({ ...invokeBase, tools: PI_OPENAI_TOOLS, tool_choice: "auto" }); }
@@ -700,7 +725,7 @@
           const calls = Array.isArray(cmd.tool_calls) && cmd.tool_calls.length ? cmd.tool_calls.filter((c) => typeof c?.tool === "string").map((c) => ({ tool: c.tool, args: c.args || {} })) : [{ tool: cmd.tool, args: cmd.args || {} }];
           if (calls.length === 1 && calls[0].tool === "done") { emitDone(calls[0].args?.summary || cmd.thought, rawRecord, resp); break; }
 
-          const fp = JSON.stringify(calls), repCount = (seenFp.get(fp) || 0) + 1;
+          const fp = canonicalJson(calls), repCount = (seenFp.get(fp) || 0) + 1;
           seenFp.set(fp, repCount);
           if (repCount >= 2) {
             appendNode({ role: "assistant", text: cmd.thought || "", rawJson: rawRecord, silentToolCall: true });
@@ -712,7 +737,7 @@
           if (cmd.thought || resp.think) renderAll();
 
           const execOne = async (c) => {
-            const fn = tools[c.tool];
+            const fn = Object.prototype.hasOwnProperty.call(tools, c.tool) ? tools[c.tool] : null;
             if (!fn) return { call: c, sec: "0.0", result: { ok: false, error: `UNKNOWN_TOOL: ${c.tool}` } };
             if (!READ_ONLY_TOOLS.has(c.tool) && state.approvalMode === "plan") return { call: c, sec: "0.0", result: { ok: false, error: `APPROVAL_POLICY_BLOCKED: plan 模式下禁止写操作 ${c.tool}` } };
             const t0 = Date.now();
@@ -724,20 +749,26 @@
           };
           state.runningLabel = calls.length > 1 ? `并行执行 ${calls.length} 个工具...` : `执行 ${calls[0].tool}...`; updateStatusOnly();
 
-          const executed = new Array(calls.length);
-          if (state.toolExecutionMode === "sequential") { for (let i = 0; i < calls.length; i++) executed[i] = await execOne(calls[i]); }
+          const executed = [];
+          if (state.toolExecutionMode === "sequential") { for (let i = 0; i < calls.length; i++) executed.push(await execOne(calls[i])); }
           else {
-            const roIdx = [], mutIdx = [];
-            calls.forEach((c, idx) => (READ_ONLY_TOOLS.has(c.tool) ? roIdx : mutIdx).push({ c, idx }));
-            if (roIdx.length) await Promise.all(roIdx.map(async ({ c, idx }) => { executed[idx] = await execOne(c); }));
-            for (const { c, idx } of mutIdx) executed[idx] = await execOne(c);
+            let i = 0;
+            while (i < calls.length) {
+              if (READ_ONLY_TOOLS.has(calls[i].tool)) {
+                const seg = [];
+                while (i < calls.length && READ_ONLY_TOOLS.has(calls[i].tool)) seg.push(calls[i++]);
+                executed.push(...(await Promise.all(seg.map((c) => execOne(c)))));
+              } else executed.push(await execOne(calls[i++]));
+            }
           }
+          if (calls.some((c) => !READ_ONLY_TOOLS.has(c.tool))) seenFp.clear();
 
           for (const { call: c, sec, result } of executed) {
             const isStage = c.tool === "stage_patch" && (result.stagedCount || 0) > 0 && !result.autoApplied;
             const toolSummary = result.autoApplied ? `auto-edit 自动写入 ${result.stagedCount} 项修改（快照已留存） · ${sec}s` : isStage ? `已暂存 ${result.stagedCount} 项修改，未写入角色卡（点击审阅）` : c.tool === "inspect_index" ? `目录索引 · ${result.worldbookCount ?? 0} 世界书 · ${sec}s` : c.tool === "read_slice" ? `切片读取 ${c.args?.target === "worldbook" ? "世界书" : fieldLabel(c.args?.field || "")} · ${sec}s` : `${c.tool} · ${result.summary || (result.ok ? "成功" : result.error)} · ${sec}s`;
             const splitRes = splitToolResultForStorage(c.tool, result);
-            appendNode({ role: "tool", toolName: c.tool === "stage_patch" ? "card.stage_patch" : c.tool, batchId: result.batchId || null, text: toolSummary, llmContent: splitRes.llmContent, uiDetails: splitRes.uiDetails, rawResult: JSON.stringify(result), statusText: result.autoApplied ? "已写入" : isStage ? "待确认" : result.ok ? "完成" : "失败", statusCls: result.autoApplied ? "ok" : isStage ? "warn" : result.ok ? "ok" : "warn", isStagePatch: isStage });
+            const wireImageUrl = state.visionEnabled && c.tool === "test_regex_render" && result?.screenshot?.ok ? (state.renderScreenshots.find((x) => x.id === result.screenshot.id)?.dataUrl || null) : null;
+            appendNode({ role: "tool", toolName: c.tool === "stage_patch" ? "card.stage_patch" : c.tool, batchId: result.batchId || null, text: toolSummary, llmContent: splitRes.llmContent, uiDetails: splitRes.uiDetails, wireImageUrl, rawResult: JSON.stringify(result), statusText: result.autoApplied ? "已写入" : isStage ? "待确认" : result.ok ? "完成" : "失败", statusCls: result.autoApplied ? "ok" : isStage ? "warn" : result.ok ? "ok" : "warn", isStagePatch: isStage });
           }
           renderAll();
           if (state.steeringQueue.length) {
@@ -894,7 +925,7 @@
           <div class="pi2-sec"><span>AGENTS.md 创作规范</span><span id="pi2-agents-meta" style="color:${overLimit ? "var(--err)" : isDirty ? "var(--warn)" : "var(--tx3)"};">${curDraft.length}/${AGENTS_MAX_CHARS} 字${overLimit ? "（超出部分不注入）" : isDirty ? " · 未保存" : " · 已生效"}</span></div>
           <div class="pi2-card"><div class="pi2-subtabs" style="grid-template-columns:repeat(3,minmax(0,1fr));"><button type="button" class="pi2-subtab ${state.agentsScope === "card" ? "active" : ""}" data-pi-agents-scope="card">当前卡</button><button type="button" class="pi2-subtab ${state.agentsScope === "ns" ? "active" : ""}" data-pi-agents-scope="ns">命名空间</button><button type="button" class="pi2-subtab ${state.agentsScope === "global" ? "active" : ""}" data-pi-agents-scope="global">全局</button></div><div class="pi2-editor" style="border-top:none;padding:0;background:transparent;"><textarea id="pi2-agents-md" rows="4" placeholder="${state.agentsScope === "card" ? "仅对当前角色卡生效的文风/设定禁区..." : state.agentsScope === "ns" ? `仅对命名空间「${esc(state.activeNsName)}」生效的项目规范...` : "对所有角色卡通用的写作原则..."}">${esc(curDraft)}</textarea><div class="pi2-head-row"><span style="font-size:11px;color:var(--tx3);">约 ${estTokens(curDraft)} tok · 切页不丢草稿</span><button type="button" class="pi2-send" data-pi-act="save-agents">保存规范</button></div></div></div>
           <div class="pi2-sec"><span>注入内容</span><span>来源与状态</span></div>
-          <div class="pi2-card" style="gap:0;padding:4px 13px;">${kv("角色卡", "RP-Hub", `${esc(d.name || "未命名")} · v${state.card?.rev ?? 1}`)}${kv("世界书", "已启用条目", `${wi.filter((w) => w.enabled !== false).length} / ${wi.length} 条`)}${kv("深度提示词", "depth_prompt", d.depth_prompt?.prompt ? `深度 ${d.depth_prompt.depth ?? 4} · ${d.depth_prompt.role || "system"}` : "未设置")}${kv("UI 模板与正则", "生效中", `${ui.filter((u) => u.enabled !== false).length} 模板 · ${rx.filter((r) => !r.disabled).length} 正则`)}${kv("对话历史", "当前分支", `${tk.msgCount} 条上下文消息`)}</div>
+          <div class="pi2-card" style="gap:0;padding:4px 13px;">${kv("角色卡", "RP-Hub", `${esc(d.name || "未命名")} · v${state.card?.rev ?? 1}`)}${kv("世界书", "已启用条目", `${wi.filter((w) => w.enabled !== false).length} / ${wi.length} 条`)}${kv("深度提示词", "depth_prompt", d.depth_prompt?.prompt ? `深度 ${d.depth_prompt.depth ?? 4} · ${esc(d.depth_prompt.role || "system")}` : "未设置")}${kv("UI 模板与正则", "生效中", `${ui.filter((u) => u.enabled !== false).length} 模板 · ${rx.filter((r) => !r.disabled).length} 正则`)}${kv("对话历史", "当前分支", `${tk.msgCount} 条上下文消息`)}</div>
           ${state.recentTools.length ? `<div class="pi2-sec"><span>最近工具活动</span><span>${state.recentTools.length} 条</span></div>${state.recentTools.slice(0, 5).map((t) => `<div class="pi2-card" style="padding:9px 12px;gap:3px;"><div class="pi2-head-row"><span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;font-weight:650;">${esc(t.toolName)}</span><span class="pi2-pill ${t.status === "待确认" ? "warn" : "ok"}">${esc(t.status)}</span></div><div style="font-size:11.5px;color:var(--tx2);">${esc(t.summary)}</div></div>`).join("")}` : ""}
         </div>
         <details style="margin-top:10px;padding:8px 10px;border-radius:10px;border:1px solid var(--bd);background:var(--bg-card);font-size:12px;"><summary style="cursor:pointer;color:var(--tx2);font-weight:600;">高级引擎选项（一般无需调整）</summary><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;"><span style="color:var(--tx2);">只读工具执行</span><button type="button" class="btn btn-xs btn-o" data-pi-toggle="exec">${state.toolExecutionMode === "parallel" ? "并行加速（默认）" : "顺序执行"}</button></div><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;"><span style="color:var(--tx2);">运行中插话方式</span><button type="button" class="btn btn-xs btn-o" data-pi-toggle="queue">${state.queueMode === "all" ? "合并注入（默认）" : "逐条注入"}</button></div></details>`;
@@ -928,7 +959,7 @@
       } else {
         bodyHtml = `<div class="pi2-sec"><span>RP-Hub UI 模板</span><span>${ui.length} 套</span></div>${ui.length ? ui.map((u, i) => `<div class="pi2-card" style="gap:6px;"><div class="pi2-head-row"><strong style="font-size:13px;">${esc(u.name || `模板 #${i + 1}`)}</strong><button type="button" class="pi2-pill click ${u.enabled !== false ? "ok" : ""}" data-pi-ui-toggle="${i}">${u.enabled !== false ? "已启用" : "已禁用"}</button></div><div style="font-size:11px;color:var(--tx3);">${u.placement === "top" ? "顶部挂载" : "底部挂载"} · 更新模式 ${esc(u.updateMode || "merge")}</div></div>`).join("") : '<div style="font-size:12px;color:var(--tx3);padding:6px 0;">当前角色卡暂无 UI 模板</div>'}<div class="pi2-sec" style="margin-top:6px;"><span>正则脚本</span><span>${rx.length} 条</span></div>${rx.length ? rx.map((r, i) => `<div class="pi2-card" style="gap:5px;"><div class="pi2-head-row"><strong style="font-size:13px;">${esc(r.scriptName || `脚本 #${i + 1}`)}</strong><button type="button" class="pi2-pill click ${!r.disabled ? "ok" : ""}" data-pi-rx-toggle="${i}">${!r.disabled ? "已启用" : "已禁用"}</button></div><div style="font-size:11px;color:var(--tx3);">${(r.placement || [2]).map((p) => (p === 1 ? "用户输入" : "AI输出")).join(" + ")}${r.markdownOnly ? " · 仅渲染层" : ""}</div><div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--tx2);word-break:break-all;">${esc(r.findRegex || "")}</div></div>`).join("") : '<div style="font-size:12px;color:var(--tx3);padding:6px 0;">当前角色卡暂无正则脚本</div>'}`;
       }
-      return headHtml(esc(d.name || "未命名角色"), `v${state.card?.rev ?? 1}${tags.length ? ` · ${tags.slice(0, 4).map((t) => "#" + t).join(" ")}` : ""}`, '<button type="button" class="pi2-mini" data-pi-cmd="/form">完整表单</button>', `<div class="pi2-subtabs" role="tablist">${[["profile", "设定"], ["prompts", "提示词"], ["worldbook", `世界书 ${wi.length}`], ["scripts", "UI/正则"]].map(([k, l]) => `<button type="button" class="pi2-subtab ${state.cardSubTab === k ? "active" : ""}" data-pi-card-sub="${k}">${l}</button>`).join("")}</div>`) + `<div class="pi2-scroll">${bodyHtml}</div>`;
+      return headHtml(esc(d.name || "未命名角色"), `v${state.card?.rev ?? 1}${tags.length ? ` · ${tags.slice(0, 4).map((t) => "#" + esc(t)).join(" ")}` : ""}`, '<button type="button" class="pi2-mini" data-pi-cmd="/form">完整表单</button>', `<div class="pi2-subtabs" role="tablist">${[["profile", "设定"], ["prompts", "提示词"], ["worldbook", `世界书 ${wi.length}`], ["scripts", "UI/正则"]].map(([k, l]) => `<button type="button" class="pi2-subtab ${state.cardSubTab === k ? "active" : ""}" data-pi-card-sub="${k}">${l}</button>`).join("")}</div>`) + `<div class="pi2-scroll">${bodyHtml}</div>`;
     }
 
     function renderSessionHtml() {

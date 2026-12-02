@@ -81,6 +81,21 @@ export function decodeTextChunk(data) {
   return zero < 0 ? null : { keyword: textDecoder.decode(data.subarray(0, zero)), text: textDecoder.decode(data.subarray(zero + 1)) };
 }
 
+function decodeITxtChunk(sub) {
+  const z1 = sub.indexOf(0);
+  if (z1 <= 0 || z1 + 2 >= sub.length || sub[z1 + 1] !== 0) return null;
+  const z2 = sub.indexOf(0, z1 + 3), z3 = z2 >= 0 ? sub.indexOf(0, z2 + 1) : -1;
+  return z3 >= 0 ? { keyword: textDecoder.decode(sub.subarray(0, z1)), text: textDecoder.decode(sub.subarray(z3 + 1)) } : null;
+}
+
+function repairOrSliceChunk(bytes, off, typeOff, crcOff, end) {
+  const actualCrc = crc32(bytes.subarray(typeOff, crcOff));
+  if (readUint32(bytes, crcOff) === actualCrc) return bytes.subarray(off, end);
+  const rep = bytes.slice(off, end);
+  writeUint32(rep, rep.length - 4, actualCrc);
+  return rep;
+}
+
 export function rewriteTextChunks(bytes, { set = {}, remove = [] } = {}) {
   assertPng(bytes);
   const removeSet = new Set(remove), setEntries = Object.entries(set);
@@ -91,13 +106,14 @@ export function rewriteTextChunks(bytes, { set = {}, remove = [] } = {}) {
     const len = readUint32(bytes, off), typeOff = off + 4, dataOff = off + 8, crcOff = dataOff + len, end = crcOff + 4;
     if (end > bytes.length) throw new Error("PNG chunk exceeds file length");
     const type = readType(bytes, typeOff);
-    if (type === "IEND") { iendPart = bytes.subarray(off, end); break; }
-    const skip = type === "tEXt" && removeSet.has(decodeTextChunk(bytes.subarray(dataOff, crcOff))?.keyword);
-    if (!skip) {
-      const actualCrc = crc32(bytes.subarray(typeOff, crcOff));
-      if (readUint32(bytes, crcOff) === actualCrc) rawParts.push(bytes.subarray(off, end));
-      else { const rep = bytes.slice(off, end); writeUint32(rep, rep.length - 4, actualCrc); rawParts.push(rep); }
+    if (type === "IEND") { iendPart = repairOrSliceChunk(bytes, off, typeOff, crcOff, end); break; }
+    let skip = false;
+    if (type === "tEXt") skip = removeSet.has(decodeTextChunk(bytes.subarray(dataOff, crcOff))?.keyword);
+    else if (type === "iTXt") {
+      const sub = bytes.subarray(dataOff, crcOff), z1 = sub.indexOf(0);
+      if (z1 > 0) skip = removeSet.has(textDecoder.decode(sub.subarray(0, z1)));
     }
+    if (!skip) rawParts.push(repairOrSliceChunk(bytes, off, typeOff, crcOff, end));
     off = end;
   }
   for (const [kw, txt] of setEntries) rawParts.push(encodePngChunk("tEXt", encodeTextChunk(kw, txt)));
@@ -117,16 +133,8 @@ export function findTextChunks(bytes, keywords = []) {
     const isText = b0 === 116 && b1 === 69 && b2 === 88 && b3 === 116;
     const isITxt = b0 === 105 && b1 === 84 && b2 === 88 && b3 === 116;
     if (isText || isITxt) {
-      let decoded = null;
       const sub = bytes.subarray(dataOff, crcOff);
-      if (isText) decoded = decodeTextChunk(sub);
-      else {
-        const z1 = sub.indexOf(0);
-        if (z1 > 0 && z1 + 2 < sub.length && sub[z1 + 1] === 0) {
-          const z2 = sub.indexOf(0, z1 + 3), z3 = z2 >= 0 ? sub.indexOf(0, z2 + 1) : -1;
-          if (z3 >= 0) decoded = { keyword: textDecoder.decode(sub.subarray(0, z1)), text: textDecoder.decode(sub.subarray(z3 + 1)) };
-        }
-      }
+      const decoded = isText ? decodeTextChunk(sub) : decodeITxtChunk(sub);
       if (decoded && wanted.has(decoded.keyword) && found[decoded.keyword] === undefined && readUint32(bytes, crcOff) === crc32(bytes.subarray(typeOff, crcOff))) {
         found[decoded.keyword] = decoded.text;
         if (--remaining === 0) break;

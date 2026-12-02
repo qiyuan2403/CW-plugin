@@ -17,11 +17,20 @@ export function mountNaiImageDriver({ kernel, ui, naiCache }) {
   const setQueueStatus = (text) => { if (byId("avatar-queue-status")) byId("avatar-queue-status").textContent = text || "头像生成中..."; };
   const setLoading = (on) => byId("avatar-loading")?.classList.toggle("hidden", !on);
 
+  const syncModeBtns = () => {
+    for (const [id, m] of [["s-nai-mode-canary", "canary"], ["s-nai-mode-rphub", "rphub"]]) {
+      const el = byId(id);
+      if (el) { el.classList.toggle("btn-p", naiMode === m); el.classList.toggle("btn-o", naiMode !== m); }
+    }
+  };
+  kernel.kv.get("image", "nai_mode").then((saved) => { if (saved === "canary" || saved === "rphub") { naiMode = saved; syncModeBtns(); } }).catch(() => {});
+
   async function getNaiToken() {
     const domVal = byId("s-img-key")?.value?.trim();
     if (domVal) return domVal;
     const secs = (await kernel.kv.get("secrets", "keys")) || {};
-    return String((naiMode === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || "").trim();
+    const vaultKey = kernel.vault?.getInternal?.("naiKey") || "";
+    return String((naiMode === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || vaultKey || "").trim();
   }
 
   function readNaiParams(promptText) {
@@ -29,7 +38,7 @@ export function mountNaiImageDriver({ kernel, ui, naiCache }) {
       mode: naiMode, model: byId("s-nai-model")?.value || "nai-diffusion-4-5-full",
       prompt: String(promptText || "").trim(), negativePrompt: byId("s-nai-neg")?.value || "",
       size: byId("s-nai-size")?.value || "竖图", width: Number(byId("s-nai-w")?.value || 832), height: Number(byId("s-nai-h")?.value || 1216),
-      steps: clampNaiSteps(byId("s-nai-steps")?.value || 28), scale: Number(byId("s-nai-scale")?.value || 6),
+      steps: clampNaiSteps(byId("s-nai-steps")?.value || 28), scale: byId("s-nai-scale")?.value !== "" && byId("s-nai-scale")?.value != null ? Number(byId("s-nai-scale").value) : 6,
       cfg: Number(byId("s-nai-cfg")?.value || 0), sampler: byId("s-nai-sampler")?.value || "k_dpmpp_2m_sde",
       artist: byId("s-prof-artist")?.value || "", noise_schedule: byId("s-nai-noise")?.value || "karras",
       seed: String(byId("s-nai-seed")?.value || "").trim(), nocache: Number(byId("s-nai-nc")?.value || 0),

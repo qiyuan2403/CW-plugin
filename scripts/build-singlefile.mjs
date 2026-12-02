@@ -50,7 +50,16 @@ function bundleEsmOffline(entryFile) {
 
   const chunks = ordered.map(({ abs, code }) => {
     const cleaned = code
-      .replace(/^import\s+[^;]*?\s+from\s+["'][^"']+["'];?[ \t]*$/gm, "")
+      .replace(/^import\s+([^;]*?)\s+from\s+["'][^"']+["'];?[ \t]*$/gm, (_, spec) => {
+        const m = spec.match(/\{([^}]+)\}/);
+        if (!m) return "";
+        const aliases = m[1].split(",").map((x) => x.trim()).filter((x) => /\s+as\s+/.test(x)).map((x) => {
+          const [orig, alias] = x.split(/\s+as\s+/).map((t) => t.trim());
+          return orig && alias && orig !== alias ? `const ${alias} = ${orig};` : "";
+        }).filter(Boolean);
+        return aliases.join(" ");
+      })
+      .replace(/^export\s*\{[^}]*\}\s*;?[ \t]*$/gm, "")
       .replace(/^export\s+default\s+/gm, "")
       .replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/gm, "");
     return `/* === ${path.relative(root, abs)} === */\n${cleaned.trim()}\n`;
@@ -83,7 +92,7 @@ const html = `<!DOCTYPE html>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>角色卡工坊 Canary 0.1.5.0</title>
-  <style>${css}</style>
+  <style>${css.replace(/<\/style/gi, "<\\/style")}</style>
 </head>
 <body>
 ${body}

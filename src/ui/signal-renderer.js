@@ -192,9 +192,9 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
     if (!targetId || !pendingFieldPatch.size) { pendingCardId = null; pendingFieldPatch.clear(); return; }
     const patchObj = Object.fromEntries(pendingFieldPatch.entries());
     pendingFieldPatch.clear(); pendingCardId = null;
-    try {
+    const attemptCommit = async () => {
       const latest = await kernel.cards.read(targetId);
-      if (!latest) return;
+      if (!latest) return null;
       const next = structuredClone(latest.data);
       for (const [k, v] of Object.entries(patchObj)) {
         if (k.startsWith("depth_prompt.")) {
@@ -202,10 +202,25 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
           next.depth_prompt = { depth: 4, role: "system", prompt: "", ...(next.depth_prompt || {}), [sub]: sub === "depth" ? (Number(v) || 0) : v };
         } else next[k] = v;
       }
-      const updated = await kernel.cards.commit(targetId, latest.rev, next, { reason: "edit", skipSnapshot: true });
+      return kernel.cards.commit(targetId, latest.rev, next, { reason: "edit", skipSnapshot: true });
+    };
+    try {
+      let updated;
+      try { updated = await attemptCommit(); }
+      catch (err) {
+        if (err?.code === "REV_CONFLICT") updated = await attemptCommit();
+        else throw err;
+      }
+      if (!updated) return;
       if (activeId.peek() === targetId) activeCard.set(updated);
       metaList.set(await kernel.cards.listMeta());
-    } catch (e) { toast(e.message, "error"); }
+    } catch (e) {
+      if (!pendingCardId || pendingCardId === targetId) {
+        pendingCardId = targetId;
+        for (const [k, v] of Object.entries(patchObj)) if (!pendingFieldPatch.has(k)) pendingFieldPatch.set(k, v);
+      }
+      toast(e.message, "error");
+    }
   }
 
   function queueFieldCommit(field, value) {
@@ -242,7 +257,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
       let row = existing.get(m.id);
       if (!row) {
         row = document.createElement("div"); row.className = "sidebar-item"; row.dataset.cardId = m.id; row.draggable = true;
-        row.innerHTML = `<div class="avatar"><span></span></div><div class="sidebar-item-name"></div><button class="btn btn-g btn-icon btn-xs" data-del-card="${m.id}" type="button" title="删除" style="opacity:.45">×</button>`;
+        row.innerHTML = `<div class="avatar"><span></span></div><div class="sidebar-item-name"></div><button class="btn btn-g btn-icon btn-xs" data-del-card="${esc(m.id)}" type="button" title="删除" style="opacity:.45">×</button>`;
       }
       row.classList.toggle("active", m.id === currentId);
       const avWrap = row.querySelector(".avatar"), av = row.querySelector(".avatar span"), nm = row.querySelector(".sidebar-item-name");
@@ -731,7 +746,8 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
       renderPluginList(); openModal("modal-settings");
     },
     "close-settings": async (btn) => {
-      const nextSecs = { apiKey: $("s-key")?.value?.trim() || "", imgKey: $("s-img-key")?.value?.trim() || "", tavilyKey: $("s-tool-tavily-key")?.value?.trim() || "", extKey: $("s-ext-key")?.value?.trim() || "" };
+      const prevSecs = (await kernel.kv.get("secrets", "keys")) || {};
+      const nextSecs = { ...prevSecs, apiKey: $("s-key")?.value?.trim() || "", imgKey: $("s-img-key")?.value?.trim() || "", tavilyKey: $("s-tool-tavily-key")?.value?.trim() || "", extKey: $("s-ext-key")?.value?.trim() || "" };
       for (const [k, v] of Object.entries(nextSecs)) v ? kernel.vault.set(k, v) : kernel.vault.delete?.(k);
       await kernel.kv.set("secrets", "keys", nextSecs);
       const prev = aiConfigSignal.peek(), urlVal = $("s-url")?.value?.trim(), modelVal = $("s-mb")?.value?.trim();

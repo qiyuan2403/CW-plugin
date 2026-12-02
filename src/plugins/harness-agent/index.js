@@ -4,7 +4,7 @@ export function activateHarnessPlugin(ctx) {
     const s = String(text || "");
     if (s.length <= maxChars) return s;
     const h = Math.floor(maxChars * 0.65), t = Math.floor(maxChars * 0.25);
-    return `${s.slice(0, h)}\n...[pruned ${s.length - h - t} chars]...\n${s.slice(-t)}`;
+    return `${s.slice(0, h)}\n...[pruned ${s.length - h - t} chars]...\n${t > 0 ? s.slice(-t) : ""}`;
   };
   const tools = Object.freeze({
     async read_card({ cardId, field }) {
@@ -25,9 +25,9 @@ export function activateHarnessPlugin(ctx) {
   const steer = (message) => steeringQueue.push({ message: String(message || ""), ts: Date.now() });
   const drainSteering = () => steeringQueue.splice(0, steeringQueue.length);
   async function runStep({ cardId, toolName, args }) {
-    const fn = tools[toolName];
+    const fn = Object.prototype.hasOwnProperty.call(tools, toolName) ? tools[toolName] : null;
     if (!fn) throw new Error(`Unknown harness tool: ${toolName}`);
-    return { result: await fn({ cardId, ...args }), steered: drainSteering() };
+    return { result: await fn({ ...(args || {}), cardId }), steered: drainSteering() };
   }
   ctx.on("card:committed", () => {});
   return Object.freeze({ tools, steer, drainSteering, runStep, pruneToolOutput });

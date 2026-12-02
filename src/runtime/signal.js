@@ -85,19 +85,28 @@ export function effect(fn) {
     },
   };
   const dispose = () => { obs.disposed = true; cleanupNode(obs); pendingEffects.delete(obs); };
-  try { obs.run(); } catch (err) { dispose(); throw err; }
+  try { batch(() => obs.run()); } catch (err) { dispose(); throw err; }
   return dispose;
 }
 
 export function computed(fn) {
-  let value, hasValue = false, dirty = true, computing = false;
+  let value, hasValue = false, hasError = false, lastError = null, dirty = true, computing = false, checking = false;
   const subs = new Set();
   const node = {
     kind: "computed", version: 0, deps: new Set(), depVersions: new Map(), disposed: false,
     markDirty() { if (!dirty && !node.disposed) { dirty = true; notifySubscribers(subs); } },
     ensureFresh() {
-      if (!dirty || node.disposed) return value;
-      if (hasValue && !hasChangedDependency(node)) { dirty = false; return value; }
+      if (computing || checking) throw new Error("SIGNAL_CYCLE_DETECTED: circular computed dependency");
+      if (!dirty || node.disposed) {
+        if (hasError && !node.disposed) throw lastError;
+        return value;
+      }
+      if (hasValue && !hasError) {
+        checking = true;
+        let changed = true;
+        try { changed = hasChangedDependency(node); } finally { checking = false; }
+        if (!changed) { dirty = false; return value; }
+      }
       return node.recompute();
     },
     recompute() {
@@ -108,19 +117,33 @@ export function computed(fn) {
       activeObserver = node;
       try {
         const nextVal = fn();
-        if (!hasValue || !Object.is(nextVal, value)) { value = nextVal; hasValue = true; node.version += 1; }
+        if (!hasValue || hasError || !Object.is(nextVal, value)) {
+          value = nextVal; hasValue = true; hasError = false; lastError = null; node.version += 1;
+        }
         dirty = false;
+      } catch (err) {
+        hasError = true; lastError = err; node.version += 1; dirty = false;
+        throw err;
       } finally { computing = false; activeObserver = prev; }
       return value;
     },
   };
   const read = () => {
     if (node.disposed) return value;
-    if (dirty) node.ensureFresh();
-    trackDep(subs, node);
+    try {
+      if (dirty) node.ensureFresh();
+      else if (hasError) throw lastError;
+    } finally {
+      trackDep(subs, node);
+    }
     return value;
   };
-  read.peek = () => (dirty && !node.disposed ? node.ensureFresh() : value);
+  read.peek = () => {
+    if (node.disposed) return value;
+    if (dirty) return node.ensureFresh();
+    if (hasError) throw lastError;
+    return value;
+  };
   read.dispose = () => { node.disposed = true; cleanupNode(node); subs.clear(); };
   return read;
 }

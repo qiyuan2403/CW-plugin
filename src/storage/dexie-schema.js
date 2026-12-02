@@ -10,7 +10,9 @@ export const CW_DEXIE_SCHEMA_V1 = {
 
 export function encodeCompositeKvKey(ns, key) {
   const n = String(ns), k = String(key);
-  return (n.includes("::") || k.includes("::") || n.startsWith("\u0000")) ? `\u0000${JSON.stringify([n, k])}` : `${n}::${k}`;
+  return (n.includes("::") || k.includes("::") || n.endsWith(":") || k.startsWith(":") || n.startsWith("\u0000"))
+    ? `\u0000${JSON.stringify([n, k])}`
+    : `${n}::${k}`;
 }
 
 export function createDexieDatabase(DexieClass, dbName = CW_DB_NAME) {
@@ -99,29 +101,39 @@ export function createDexieStorageHAL(db) {
 
 export function createMemoryStorageHAL() {
   const meta = new Map(), shards = new Map(), blobs = new Map(), snapshots = new Map(), quarantine = new Map(), kv = new Map();
+  const cloneVal = (v) => (v === undefined ? undefined : structuredClone(v));
   return Object.freeze({
-    listMeta: async () => [...meta.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)),
-    getMeta: async (id) => meta.get(id) || null,
-    getShard: async (id) => shards.get(id) || null,
-    putCardAtomic: async (m, s) => { meta.set(m.id, structuredClone(m)); shards.set(s.id, structuredClone(s)); },
+    listMeta: async () => [...meta.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(cloneVal),
+    getMeta: async (id) => (meta.has(id) ? cloneVal(meta.get(id)) : null),
+    getShard: async (id) => (shards.has(id) ? cloneVal(shards.get(id)) : null),
+    putCardAtomic: async (m, s) => {
+      const cm = cloneVal(m), cs = cloneVal(s);
+      meta.set(cm.id, cm); shards.set(cs.id, cs);
+    },
     deleteCardAtomic: async (id) => {
       meta.delete(id); shards.delete(id);
       for (const [sid, s] of snapshots) if (s.cardId === id) snapshots.delete(sid);
       for (const [qid, q] of quarantine) if (q.cardId === id) quarantine.delete(qid);
     },
     async putBlob(bytes, mime = "application/octet-stream") {
-      const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), hash = await sha256Hex(u8), deduplicated = blobs.has(hash);
+      const u8 = bytes instanceof Uint8Array
+        ? new Uint8Array(bytes)
+        : (typeof bytes?.arrayBuffer === "function" ? new Uint8Array(await bytes.arrayBuffer()) : new Uint8Array(bytes));
+      const hash = await sha256Hex(u8), deduplicated = blobs.has(hash);
       if (!deduplicated) blobs.set(hash, { hash, mime, size: u8.byteLength, data: u8, createdAt: Date.now() });
       return { hash, size: u8.byteLength, mime, deduplicated };
     },
-    getBlob: async (hash) => blobs.get(hash) || null,
-    putSnapshot: async (snap) => { snapshots.set(snap.id, structuredClone(snap)); return snap; },
-    listSnapshots: async (cardId) => sortSnaps([...snapshots.values()].filter((s) => s.cardId === cardId)),
-    getSnapshot: async (id) => snapshots.get(id) || null,
-    putQuarantine: async (item) => { quarantine.set(item.id, structuredClone(item)); return item; },
-    listQuarantine: async (cardId) => { const all = [...quarantine.values()]; return cardId ? all.filter((q) => q.cardId === cardId) : all; },
-    kvGet: async (ns, key) => kv.get(encodeCompositeKvKey(ns, key)),
-    kvSet: async (ns, key, value) => { kv.set(encodeCompositeKvKey(ns, key), structuredClone(value)); },
+    getBlob: async (hash) => {
+      const b = blobs.get(hash);
+      return b ? { ...b, data: new Uint8Array(b.data) } : null;
+    },
+    putSnapshot: async (snap) => { snapshots.set(snap.id, cloneVal(snap)); return cloneVal(snap); },
+    listSnapshots: async (cardId) => sortSnaps([...snapshots.values()].filter((s) => s.cardId === cardId)).map(cloneVal),
+    getSnapshot: async (id) => (snapshots.has(id) ? cloneVal(snapshots.get(id)) : null),
+    putQuarantine: async (item) => { quarantine.set(item.id, cloneVal(item)); return cloneVal(item); },
+    listQuarantine: async (cardId) => { const all = [...quarantine.values()]; return (cardId ? all.filter((q) => q.cardId === cardId) : all).map(cloneVal); },
+    kvGet: async (ns, key) => cloneVal(kv.get(encodeCompositeKvKey(ns, key))),
+    kvSet: async (ns, key, value) => { kv.set(encodeCompositeKvKey(ns, key), cloneVal(value)); },
     kvDelete: async (ns, key) => { kv.delete(encodeCompositeKvKey(ns, key)); },
   });
 }

@@ -276,12 +276,12 @@ export function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCo
     const ops = {
       "batch-enable": () => idxs.forEach((i) => { next[i].enabled = true; }),
       "batch-disable": () => idxs.forEach((i) => { next[i].enabled = false; }),
-      "batch-reorder": () => idxs.forEach((i, k) => { next[i].order = (k + 1) * 10; }),
+      "batch-reorder": () => idxs.forEach((i, k) => { next[i].order = next[i].insertion_order = (k + 1) * 10; }),
       "apply-pos": () => { const raw = String(q("#wb-v-pos")?.value ?? "1"), v = /^\d+$/.test(raw) ? Number(raw) : raw; idxs.forEach((i) => { next[i].position = v; }); },
-      "apply-prob": () => { const v = Math.min(100, Math.max(0, Number(q("#wb-v-prob")?.value ?? 100))); idxs.forEach((i) => { next[i].probability = v; next[i].useProbability = true; }); },
-      "apply-depth": () => { const v = Math.max(0, Number(q("#wb-v-depth")?.value ?? 4)); idxs.forEach((i) => { next[i].depth = v; }); },
-      "apply-scandepth": () => { const v = Math.max(0, Number(q("#wb-v-scandepth")?.value ?? 2)); idxs.forEach((i) => { next[i].scanDepth = v; }); },
-      "apply-order": () => { const v = Number(q("#wb-v-order")?.value ?? 100); idxs.forEach((i) => { next[i].order = v; }); },
+      "apply-prob": () => { const raw = String(q("#wb-v-prob")?.value ?? "").trim(), n = Number(raw); if (!raw || !Number.isFinite(n)) return toast("请输入有效的概率值 (0-100)", "err"), false; const v = Math.min(100, Math.max(0, n)); idxs.forEach((i) => { next[i].probability = v; next[i].useProbability = true; }); },
+      "apply-depth": () => { const raw = String(q("#wb-v-depth")?.value ?? "").trim(), n = Number(raw); if (!raw || !Number.isFinite(n)) return toast("请输入有效的深度值", "err"), false; const v = Math.max(0, n); idxs.forEach((i) => { next[i].depth = v; }); },
+      "apply-scandepth": () => { const raw = String(q("#wb-v-scandepth")?.value ?? "").trim(), n = Number(raw); if (!raw || !Number.isFinite(n)) return toast("请输入有效的扫描深度", "err"), false; const v = Math.max(0, n); idxs.forEach((i) => { next[i].scanDepth = v; }); },
+      "apply-order": () => { const raw = String(q("#wb-v-order")?.value ?? "").trim(), n = Number(raw); if (!raw || !Number.isFinite(n)) return toast("请输入有效的排序值", "err"), false; idxs.forEach((i) => { next[i].order = next[i].insertion_order = n; }); },
       "apply-akw": () => {
         const add = String(q("#wb-v-akw")?.value || "").split(/[,，]/).map((s) => s.trim()).filter(Boolean);
         if (!add.length) return toast("请输入要添加的关键词", "err"), false;

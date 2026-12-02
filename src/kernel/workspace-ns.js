@@ -2,6 +2,15 @@ const WS_NS_KV = "workspaces", WS_SKILLS_KV = "skills";
 const WS_ALLOWED_STAGES = new Set(["all", "worldbook", "regex", "ui", "agent"]);
 const wsUid = (p) => `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
+function makeSerialQueue() {
+  let tail = Promise.resolve();
+  return (fn) => {
+    const next = tail.catch(() => {}).then(fn);
+    tail = next.then(() => {}, () => {});
+    return next;
+  };
+}
+
 export function parseMarkdownSkill(rawText, fallbackName = "未命名技能") {
   const text = String(rawText || "").replace(/^\uFEFF/, "").trim();
   let name = fallbackName, description = "", stages = ["all"], disableModelInvocation = false, body = text;
@@ -23,6 +32,7 @@ export function parseMarkdownSkill(rawText, fallbackName = "未命名技能") {
 }
 
 export function createWorkspaceNamespaceStore({ kv }) {
+  const withLock = makeSerialQueue();
   async function loadAll() {
     const list = await kv.get(WS_NS_KV, "list");
     if (Array.isArray(list) && list.length) return list;
@@ -48,13 +58,13 @@ export function createWorkspaceNamespaceStore({ kv }) {
       const [id, all] = await Promise.all([this.getActiveId(), loadAll()]);
       return structuredClone(all.find((x) => x.id === id) || all[0]);
     },
-    async setActive(id) {
+    setActive: (id) => withLock(async () => {
       const all = await loadAll();
       if (!all.some((x) => x.id === id)) throw new Error(`Namespace not found: ${id}`);
       await kv.set(WS_NS_KV, "active", id);
-      return this.getActive();
-    },
-    async create(name) {
+      return structuredClone(all.find((x) => x.id === id));
+    }),
+    create: (name) => withLock(async () => {
       const label = String(name || "").trim();
       if (!label) throw new Error("命名空间名称不能为空");
       const all = await loadAll();
@@ -63,15 +73,17 @@ export function createWorkspaceNamespaceStore({ kv }) {
       await saveAll(all);
       await kv.set(WS_NS_KV, "active", ns.id);
       return structuredClone(ns);
-    },
-    async remove(id) {
+    }),
+    remove: (id) => withLock(async () => {
       if (id === "default") throw new Error("默认工作区不可删除");
       await saveAll((await loadAll()).filter((x) => x.id !== id));
       if ((await kv.get(WS_NS_KV, "active")) === id) await kv.set(WS_NS_KV, "active", "default");
       return { ok: true };
-    },
-    async addRef(nsId, { name, kind = "text", content = "" } = {}) {
-      const all = await loadAll(), targetId = nsId || (await this.getActiveId());
+    }),
+    addRef: (nsId, { name, kind = "text", content = "" } = {}) => withLock(async () => {
+      const all = await loadAll();
+      const activeId = await kv.get(WS_NS_KV, "active");
+      const targetId = nsId || (activeId && all.some((x) => x.id === activeId) ? activeId : all[0].id);
       const ns = all.find((x) => x.id === targetId);
       if (!ns) throw new Error(`Namespace not found: ${targetId}`);
       const text = String(content || "");
@@ -81,16 +93,18 @@ export function createWorkspaceNamespaceStore({ kv }) {
       ns.updatedAt = Date.now();
       await saveAll(all);
       return structuredClone(ref);
-    },
-    async removeRef(nsId, refId) {
-      const all = await loadAll(), targetId = nsId || (await this.getActiveId());
+    }),
+    removeRef: (nsId, refId) => withLock(async () => {
+      const all = await loadAll();
+      const activeId = await kv.get(WS_NS_KV, "active");
+      const targetId = nsId || (activeId && all.some((x) => x.id === activeId) ? activeId : all[0].id);
       const ns = all.find((x) => x.id === targetId);
       if (!ns) throw new Error(`Namespace not found: ${targetId}`);
       ns.refs = (ns.refs || []).filter((r) => r.id !== refId);
       ns.updatedAt = Date.now();
       await saveAll(all);
       return { ok: true };
-    },
+    }),
     async searchRefs(query, { nsId = null, maxHits = 10 } = {}) {
       const q = String(query || "").trim();
       if (!q) return { ok: false, error: "EMPTY_QUERY", hits: [] };
@@ -109,37 +123,49 @@ export function createWorkspaceNamespaceStore({ kv }) {
 }
 
 export function createMarkdownSkillsStore({ kv }) {
+  const withLock = makeSerialQueue();
   const loadAll = async () => { const list = await kv.get(WS_SKILLS_KV, "list"); return Array.isArray(list) ? list : []; };
   const saveAll = (list) => kv.set(WS_SKILLS_KV, "list", list);
 
   return Object.freeze({
     list: async () => structuredClone(await loadAll()),
-    async upsert({ id = "", name = "", description = "", enabled = true, disableModelInvocation = false, content = "" } = {}) {
+    upsert: ({ id = "", name = "", description = "", stages = ["all"], enabled = true, disableModelInvocation = false, content = "" } = {}) => withLock(async () => {
       const text = String(content || "").trim();
       if (!text) throw new Error("技能正文不能为空");
       const cleanName = String(name || "unnamed-skill").trim(), all = await loadAll(), skillId = id || wsUid("skill");
-      const entry = { id: skillId, name: cleanName, description: String(description || "").trim(), enabled: enabled !== false, disableModelInvocation: Boolean(disableModelInvocation), content: text, chars: text.length, updatedAt: Date.now() };
-      const idx = all.findIndex((x) => x.id === skillId || x.name.toLowerCase() === cleanName.toLowerCase());
-      if (idx >= 0) { entry.id = all[idx].id; all[idx] = entry; } else all.push(entry);
+      const normStages = Array.isArray(stages) && stages.length ? [...new Set(stages.filter((s) => WS_ALLOWED_STAGES.has(s)))] : ["all"];
+      const entry = { id: skillId, name: cleanName, description: String(description || "").trim(), stages: normStages.length ? normStages : ["all"], enabled: enabled !== false, disableModelInvocation: Boolean(disableModelInvocation), content: text, chars: text.length, updatedAt: Date.now() };
+      const byIdIdx = id ? all.findIndex((x) => x.id === id) : -1;
+      const byNameIdx = all.findIndex((x) => x.name.toLowerCase() === cleanName.toLowerCase());
+      if (byIdIdx >= 0) {
+        if (byNameIdx >= 0 && byNameIdx !== byIdIdx) all.splice(byNameIdx, 1);
+        const curIdx = all.findIndex((x) => x.id === id);
+        all[curIdx] = entry;
+      } else if (byNameIdx >= 0) {
+        entry.id = all[byNameIdx].id;
+        all[byNameIdx] = entry;
+      } else {
+        all.push(entry);
+      }
       await saveAll(all);
       return structuredClone(entry);
-    },
-    async importMarkdown(rawText, { fallbackName = "imported-skill" } = {}) {
+    }),
+    importMarkdown(rawText, { fallbackName = "imported-skill" } = {}) {
       const p = parseMarkdownSkill(rawText, fallbackName);
-      return this.upsert({ name: p.name, description: p.description, enabled: true, disableModelInvocation: Boolean(p.disableModelInvocation), content: p.content });
+      return this.upsert({ name: p.name, description: p.description, stages: p.stages, enabled: true, disableModelInvocation: Boolean(p.disableModelInvocation), content: p.content });
     },
-    async toggle(id, enabled) {
+    toggle: (id, enabled) => withLock(async () => {
       const all = await loadAll(), target = all.find((x) => x.id === id);
       if (!target) throw new Error(`Skill not found: ${id}`);
       target.enabled = typeof enabled === "boolean" ? enabled : !target.enabled;
       target.updatedAt = Date.now();
       await saveAll(all);
       return structuredClone(target);
-    },
-    async remove(id) {
+    }),
+    remove: (id) => withLock(async () => {
       await saveAll((await loadAll()).filter((x) => x.id !== id));
       return { ok: true };
-    },
+    }),
     async getCatalog() {
       return (await loadAll()).filter((s) => s.enabled !== false && !s.disableModelInvocation).map((s) => ({
         id: s.id, name: s.name, description: s.description || "按需加载此技能的完整指令。", chars: s.chars || String(s.content || "").length,

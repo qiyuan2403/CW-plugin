@@ -8,14 +8,28 @@ export function createScheduler() {
     for (const tier of PRIORITY_ORDER) {
       if (tier === "background" && backgroundPauseDepth > 0) continue;
       const q = queues.get(tier);
-      if (q.length) return q.shift();
+      if (q.length) return { tier, task: q.shift() };
     }
     return null;
   };
 
   function pump() {
     pumpScheduled = false;
-    for (let task; (task = nextTask());) Promise.resolve().then(() => task.fn()).then(task.resolve, task.reject);
+    const item = nextTask();
+    if (!item) return;
+    Promise.resolve()
+      .then(() => {
+        if (item.tier === "background" && backgroundPauseDepth > 0) {
+          queues.get("background").unshift(item.task);
+          return;
+        }
+        return Promise.resolve().then(() => item.task.fn()).then(item.task.resolve, item.task.reject);
+      })
+      .finally(() => {
+        if (PRIORITY_ORDER.some((t) => !(t === "background" && backgroundPauseDepth > 0) && queues.get(t).length)) {
+          requestPump();
+        }
+      });
   }
 
   const requestPump = () => { if (!pumpScheduled) { pumpScheduled = true; queueMicrotask(pump); } };

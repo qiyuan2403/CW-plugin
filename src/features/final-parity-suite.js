@@ -25,8 +25,8 @@ export async function searchTavilyWeb({ kernel, query }) {
 export async function runTavilyActiveToolLoop({ kernel, messages, stream = true, signal, onChunk, onStatus }) {
   const { webOn, apiKey } = await getTavilyConfig(kernel);
   const convo = messages.map((m) => ({ ...m }));
-  if (webOn && apiKey) {
-    convo[0] = { ...convo[0], content: convo[0].content + "\n如需实时联网查阅资料或抓取网页，可输出 <tool_web_add:关键词或URL>（追加）或 <tool_web_cover:关键词或URL>（覆盖），系统将返回检索结果后继续生成。" };
+  if (webOn && apiKey && convo.length) {
+    convo[0] = { ...convo[0], content: String(convo[0].content || "") + "\n如需实时联网查阅资料或抓取网页，可输出 <tool_web_add:关键词或URL>（追加）或 <tool_web_cover:关键词或URL>（覆盖），系统将返回检索结果后继续生成。" };
   }
   let lastResp = null;
   for (let turn = 1; turn <= 4; turn++) {
@@ -46,6 +46,7 @@ export async function runTavilyActiveToolLoop({ kernel, messages, stream = true,
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify(isExtract ? { api_key: apiKey, urls: urls.slice(0, 6), extract_depth: "advanced" } : { api_key: apiKey, query: q, max_results: 6, search_depth: "advanced" }),
         });
+        if (!r.ok) throw new Error(`Tavily HTTP ${r.status}`);
         const d = await r.json();
         const txt = (d.results || []).map((x, i) => isExtract ? `[${x.url}]\n${String(x.raw_content || "").slice(0, 600)}` : `[${i + 1}] ${x.title} (${x.url})\n${String(x.content || "").slice(0, 300)}`).join("\n\n");
         results.push(`<active_tool_result mode="${mode}" status="ok">${txt || (isExtract ? "无正文" : "无结果")}</active_tool_result>`);

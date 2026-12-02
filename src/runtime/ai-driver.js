@@ -12,7 +12,7 @@ export function splitThinkOutput(raw, { streaming = false } = {}) {
     else {
       const tag = m[3].toLowerCase();
       if (!m[2]) { openTags.push(tag); if (cot) cot += "\n"; }
-      else if (openTags[openTags.length - 1] === tag) openTags.pop();
+      else if (openTags.length) openTags.pop();
     }
     cursor = m.index + m[0].length;
   }
@@ -30,7 +30,8 @@ function normalizeNativeToolCalls(rawList) {
   for (const tc of rawList) {
     const name = String(tc?.function?.name || tc?.name || "").trim();
     if (!name) continue;
-    const rawArgs = typeof tc?.function?.arguments === "string" ? tc.function.arguments : (tc?.arguments !== undefined ? JSON.stringify(tc.arguments) : "{}");
+    const fnArgs = tc?.function?.arguments;
+    const rawArgs = typeof fnArgs === "string" ? fnArgs : (fnArgs && typeof fnArgs === "object" ? JSON.stringify(fnArgs) : (tc?.arguments !== undefined ? JSON.stringify(tc.arguments) : "{}"));
     let args = {};
     try { const p = JSON.parse(rawArgs || "{}"); if (p && typeof p === "object") args = p; } catch { args = { __rawArguments: rawArgs }; }
     out.push({ id: String(tc?.id || ""), name, args, rawArguments: rawArgs });
@@ -82,7 +83,7 @@ export function createOpenAiDriver({ getConfig }) {
     }
 
     const reader = resp.body.getReader(), decoder = new TextDecoder(), streamToolMap = new Map();
-    let buf = "", thinkBuf = "", outBuf = "", sseError = null, lastEmit = 0, streamUsage = null;
+    let buf = "", thinkBuf = "", outBuf = "", sseError = null, lastEmit = 0, streamUsage = null, lastToolIdx = -1;
 
     const processLine = (line) => {
       const t = line.trim();
@@ -91,19 +92,26 @@ export function createOpenAiDriver({ getConfig }) {
       if (!payload || payload === "[DONE]") return;
       try {
         const parsed = JSON.parse(payload);
-        if (parsed?.error) { sseError = parsed.error.message || JSON.stringify(parsed.error); return; }
+        if (parsed?.error) { if (!sseError) sseError = parsed.error.message || JSON.stringify(parsed.error); return; }
         if (parsed.usage) streamUsage = normalizeApiUsage(parsed.usage) || streamUsage;
         const choice = parsed.choices?.[0] || {}, delta = choice.delta || {};
         thinkBuf += extractReasoningDelta(delta);
         outBuf += delta.content ?? choice.text ?? "";
         if (Array.isArray(delta.tool_calls)) {
           for (const tc of delta.tool_calls) {
-            const idx = Number.isInteger(tc?.index) ? tc.index : streamToolMap.size;
+            let idx;
+            if (Number.isInteger(tc?.index)) idx = tc.index;
+            else if (tc?.id || tc?.function?.name || lastToolIdx < 0) idx = streamToolMap.size;
+            else idx = lastToolIdx;
+            lastToolIdx = idx;
             let acc = streamToolMap.get(idx);
             if (!acc) { acc = { id: "", function: { name: "", arguments: "" } }; streamToolMap.set(idx, acc); }
             if (tc.id) acc.id = String(tc.id);
-            if (tc.function?.name) acc.function.name += String(tc.function.name);
-            if (tc.function?.arguments) acc.function.arguments += String(tc.function.arguments);
+            if (tc.function?.name) {
+              const nm = String(tc.function.name);
+              if (acc.function.name !== nm) acc.function.name += nm;
+            }
+            if (tc.function?.arguments) acc.function.arguments += typeof tc.function.arguments === "string" ? tc.function.arguments : JSON.stringify(tc.function.arguments);
           }
         }
         const now = Date.now();
@@ -122,7 +130,8 @@ export function createOpenAiDriver({ getConfig }) {
         buf += decoder.decode(value, { stream: true });
         const lines = buf.split("\n");
         buf = lines.pop() || "";
-        for (const l of lines) processLine(l);
+        for (const l of lines) { processLine(l); if (sseError) break; }
+        if (sseError) break;
       }
       buf += decoder.decode();
       if (buf.trim()) processLine(buf);

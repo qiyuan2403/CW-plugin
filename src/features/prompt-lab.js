@@ -9,29 +9,25 @@ const DEFAULT_SEGMENTS = [
 
 export function resolveMacros(input, card, userName = "旅行者") {
   const vars = Object.create(null), d = card?.data || {};
-  const map = { char: d.name || "角色", user: userName, description: d.description || "", personality: d.personality || "", scenario: d.scenario || "", first_mes: d.first_mes || "", original: "" };
-  let text = String(input || "").replace(/\\\{\\\{/g, "\uE000").replace(/\\\}\\\}/g, "\uE001");
-  for (let pass = 0; pass < 3; pass++) {
-    const next = text.replace(/\{\{([^{}]+)\}\}/g, (full, inner) => {
-      const expr = inner.trim(), lower = expr.toLowerCase();
-      if (lower in map) return map[lower];
-      const setM = expr.match(/^setvar\s*::\s*([^:]+?)\s*::\s*([\s\S]*)$/i);
-      if (setM) { vars[setM[1].trim()] = setM[2].trim(); return ""; }
-      const getM = expr.match(/^getvar\s*::\s*([^:]+?)$/i);
-      if (getM) return vars[getM[1].trim()] ?? "";
-      const rollM = expr.match(/^roll(?:\s+|::)(\d*)d(\d+)$/i);
-      if (rollM) {
-        const n = Math.min(20, Math.max(1, Number(rollM[1] || 1))), faces = Math.min(1000, Math.max(2, Number(rollM[2] || 20)));
-        let total = 0;
-        for (let i = 0; i < n; i++) total += 1 + Math.floor(Math.random() * faces);
-        return String(total);
-      }
-      return full;
-    });
-    if (next === text) break;
-    text = next;
-  }
-  return text.replaceAll("\uE000", "{{").replaceAll("\uE001", "}}");
+  const map = Object.assign(Object.create(null), { char: d.name || "角色", user: userName, description: d.description || "", personality: d.personality || "", scenario: d.scenario || "", first_mes: d.first_mes || "", original: "" });
+  const text = String(input || "").replace(/\\\{\\\{/g, "\uE000").replace(/\\\}\\\}/g, "\uE001");
+  const resolved = text.replace(/\{\{([^{}]+)\}\}/g, (full, inner) => {
+    const expr = inner.trim(), lower = expr.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(map, lower)) return map[lower];
+    const setM = expr.match(/^setvar\s*::\s*([^:]+?)\s*::\s*([\s\S]*)$/i);
+    if (setM) { vars[setM[1].trim()] = setM[2].trim(); return ""; }
+    const getM = expr.match(/^getvar\s*::\s*([^:]+?)$/i);
+    if (getM) return Object.prototype.hasOwnProperty.call(vars, getM[1].trim()) ? vars[getM[1].trim()] : "";
+    const rollM = expr.match(/^roll(?:\s+|::)(\d*)d(\d+)$/i);
+    if (rollM) {
+      const n = Math.min(20, Math.max(1, Number(rollM[1] || 1))), faces = Math.min(1000, Math.max(2, Number(rollM[2] || 20)));
+      let total = 0;
+      for (let i = 0; i < n; i++) total += 1 + Math.floor(Math.random() * faces);
+      return String(total);
+    }
+    return full;
+  });
+  return resolved.replaceAll("\uE000", "{{").replaceAll("\uE001", "}}");
 }
 
 export function mountPromptLab({ kernel, ui }) {

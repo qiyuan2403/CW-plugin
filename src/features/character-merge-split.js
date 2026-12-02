@@ -55,8 +55,8 @@ export function mountCharacterMergeSplit({ kernel, ui }) {
     const src = await kernel.cards.read(srcId);
     if (!src) return;
     const countAdd = (dst, srcArr, key, dedup) => {
-      const s = new Set((dst || []).map((x) => String(x[key] || "").trim()));
-      return dedup ? (srcArr || []).filter((x) => !s.has(String(x[key] || "").trim())).length : (srcArr || []).length;
+      const s = new Set((dst || []).map((x) => String(x[key] || "").trim()).filter(Boolean));
+      return dedup ? (srcArr || []).filter((x) => { const k = String(x[key] || "").trim(); return !k || !s.has(k); }).length : (srcArr || []).length;
     };
     pv.textContent = `预览：将从「${src.data.name || "未命名"}」合入 +${countAdd(cur.data.worldInfo, src.data.worldInfo, "comment", dedupWi)} 条世界书、+${countAdd(cur.data.regexScripts, src.data.regexScripts, "scriptName", dedupRx)} 条正则，按上方逐字段策略更新文本。`;
   }
@@ -72,14 +72,25 @@ export function mountCharacterMergeSplit({ kernel, ui }) {
       if (st === "replace" && sv) next[k] = sv;
       else if (st === "append" && sv) next[k] = tv ? `${tv}\n\n${sv}` : sv;
     }
-    const mergeArr = (dst, srcArr, key, dedup) => {
-      const set = new Set((dst || []).map((x) => String(x[key] || "").trim()));
+    const mergeArr = (dst, srcArr, key, dedup, isWi = false) => {
+      const set = new Set((dst || []).map((x) => String(x[key] || "").trim()).filter(Boolean));
+      const usedUids = isWi ? new Set((dst || []).map((x) => Number(x?.uid)).filter(Number.isFinite)) : null;
+      let nextUid = isWi ? (usedUids.size ? Math.max(...usedUids) + 1 : 0) : 0;
       for (const item of srcArr || []) {
         const k = String(item[key] || "").trim();
-        if (!dedup || !set.has(k)) { dst.push(structuredClone(item)); set.add(k); }
+        if (!dedup || !k || !set.has(k)) {
+          const clone = structuredClone(item);
+          if (isWi && (clone.uid == null || usedUids.has(Number(clone.uid)))) {
+            while (usedUids.has(nextUid)) nextUid++;
+            clone.uid = nextUid++;
+          }
+          if (isWi && Number.isFinite(Number(clone.uid))) usedUids.add(Number(clone.uid));
+          dst.push(clone);
+          if (k) set.add(k);
+        }
       }
     };
-    mergeArr(next.worldInfo, src.data.worldInfo, "comment", dedupWi);
+    mergeArr(next.worldInfo, src.data.worldInfo, "comment", dedupWi, true);
     mergeArr(next.regexScripts, src.data.regexScripts, "scriptName", dedupRx);
     ui.setActiveCard(await kernel.cards.commit(cur.id, cur.rev, next, { reason: `merge:${src.id}` }));
     modal.classList.remove("open");

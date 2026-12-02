@@ -10,8 +10,10 @@
       const s = String(text || "").toLowerCase(), tokens = [];
       for (const w of s.match(/[a-z0-9_]+/g) || []) tokens.push(w);
       for (const run of s.match(/[\u4e00-\u9fff]+/g) || []) {
-        if (run.length === 1) tokens.push(run);
-        else for (let i = 0; i < run.length - 1; i++) tokens.push(run.slice(i, i + 2));
+        for (let i = 0; i < run.length; i++) {
+          tokens.push(run[i]);
+          if (i < run.length - 1) tokens.push(run.slice(i, i + 2));
+        }
       }
       return tokens;
     }
@@ -27,8 +29,11 @@
 
     function cosine(a, b) {
       if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length || !a.length) return 0;
+      let maxA = 0, maxB = 0;
+      for (let i = 0; i < a.length; i++) { const aa = Math.abs(a[i]), bb = Math.abs(b[i]); if (aa > maxA) maxA = aa; if (bb > maxB) maxB = bb; }
+      if (!maxA || !maxB) return 0;
       let dot = 0, na = 0, nb = 0;
-      for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+      for (let i = 0; i < a.length; i++) { const va = a[i] / maxA, vb = b[i] / maxB; dot += va * vb; na += va * va; nb += vb * vb; }
       return na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
     }
 
@@ -135,6 +140,7 @@
       qEl("#vdb-cnt").textContent = String(docs.length);
       qEl("#vdb-st").textContent = cfg.model ? `混合 (${cfg.model})` : "离线 BM25+RRF";
       if (qEl("#vdb-url")) qEl("#vdb-url").value = cfg.url || "";
+      if (qEl("#vdb-key") && cfg.key && !qEl("#vdb-key").value) qEl("#vdb-key").value = cfg.key;
       if (qEl("#vdb-chunk")) qEl("#vdb-chunk").value = String(cfg.chunkSize || 900);
       const sel = qEl("#vdb-model");
       if (sel && cfg.models?.length) {
@@ -143,14 +149,15 @@
     }
 
     async function indexCurrentCard() {
+      await loadStatePromise;
       const metas = await ctx.cards.listMeta();
       const cid = document.querySelector("#char-list-m .sidebar-item.active, #char-list-d .sidebar-item.active")?.dataset?.cardId || metas[0]?.id;
       const card = cid ? await ctx.cards.read(cid) : null;
       if (!card) return 0;
-      const next = [], seen = new Set();
+      const preserved = docs.filter((d) => String(d.id || "").startsWith("imp_"));
+      const next = [], seen = new Set(preserved.map((d) => d.text));
       const pushChunk = (id, title, txt) => {
-        const fp = `${txt.slice(0, 120)}::${txt.length}`;
-        if (!seen.has(fp)) { seen.add(fp); next.push({ id, title, text: txt, tokens: tokenize(txt), vec: null }); }
+        if (!seen.has(txt)) { seen.add(txt); next.push({ id, title, text: txt, tokens: tokenize(txt), vec: null }); }
       };
       for (const [f, lbl] of [["name", "名称"], ["description", "描述"], ["personality", "性格"], ["scenario", "场景"], ["first_mes", "开场白"], ["mes_example", "对话示例"], ["creator_notes", "作者注释"], ["system_prompt", "系统提示"], ["post_history_instructions", "后续指令"]]) {
         for (const [ci, ch] of splitChunks(card.data[f], cfg.chunkSize).entries()) pushChunk(`${cid}:${f}:${ci}`, `${card.data.name || "角色"} · ${lbl}${ci ? `#${ci + 1}` : ""}`, ch);
@@ -163,14 +170,16 @@
       if (cfg.url && cfg.key && cfg.model && next.length) {
         try { const vecs = await fetchEmbedding(next.map((d) => d.text.slice(0, 1200))); if (vecs) next.forEach((d, i) => { d.vec = vecs[i] || null; }); } catch {}
       }
-      docs = next; await saveState(); syncUI();
+      docs = [...preserved, ...next]; await saveState(); syncUI();
       return docs.length;
     }
 
     const onClick = async (e) => {
+      await loadStatePromise;
       const id = e.target.id;
+      const readKey = () => { const v = qEl("#vdb-key")?.value?.trim(); return v || cfg.key || ""; };
       if (id === "vdb-fetch-models") {
-        cfg.url = qEl("#vdb-url")?.value?.trim() || ""; cfg.key = qEl("#vdb-key")?.value?.trim() || "";
+        cfg.url = qEl("#vdb-url")?.value?.trim() || ""; cfg.key = readKey();
         if (!cfg.url) return;
         try {
           const r = await fetch(`${cfg.url.replace(/\/+$/, "")}/models`, { headers: cfg.key ? { Authorization: `Bearer ${cfg.key}` } : {} });
@@ -179,7 +188,7 @@
           await saveState(); syncUI();
         } catch {}
       } else if (id === "vdb-idx-card") {
-        cfg.url = qEl("#vdb-url")?.value?.trim() || ""; cfg.key = qEl("#vdb-key")?.value?.trim() || "";
+        cfg.url = qEl("#vdb-url")?.value?.trim() || ""; cfg.key = readKey();
         cfg.model = qEl("#vdb-model")?.value || ""; cfg.chunkSize = Number(qEl("#vdb-chunk")?.value || 900);
         qEl("#vdb-res").innerHTML = `<div style="font-size:12px;color:var(--accent);">已完成 9 字段+世界书分块去重索引，共 ${await indexCurrentCard()} 个片段。</div>`;
       } else if (id === "vdb-bench") {
@@ -199,16 +208,23 @@
     };
 
     const onChange = async (e) => {
+      await loadStatePromise;
       if (e.target.id === "vdb-file" && e.target.files?.[0]) {
-        const f = e.target.files[0];
-        splitChunks(await f.text(), cfg.chunkSize).forEach((c, i) => docs.push({ id: `imp_${Date.now()}_${i}`, title: `${f.name} #${i + 1}`, text: c, tokens: tokenize(c), vec: null }));
+        const f = e.target.files[0], added = [];
+        splitChunks(await f.text(), cfg.chunkSize).forEach((c, i) => {
+          const rec = { id: `imp_${Date.now()}_${i}`, title: `${f.name} #${i + 1}`, text: c, tokens: tokenize(c), vec: null };
+          docs.push(rec); added.push(rec);
+        });
+        if (cfg.url && cfg.key && cfg.model && added.length) {
+          try { const vecs = await fetchEmbedding(added.map((d) => d.text.slice(0, 1200))); if (vecs) added.forEach((d, i) => { d.vec = vecs[i] || null; }); } catch {}
+        }
         await saveState(); syncUI(); e.target.value = "";
       }
     };
 
     pane.addEventListener("click", onClick);
     pane.addEventListener("change", onChange);
-    loadState().then(syncUI);
+    const loadStatePromise = loadState().then(syncUI);
     ctx.registerDisposable(() => { pane.removeEventListener("click", onClick); pane.removeEventListener("change", onChange); tab.remove(); pane.remove(); });
     return { hybridSearch, indexCurrentCard, runInt8PrecisionBenchmark };
   });

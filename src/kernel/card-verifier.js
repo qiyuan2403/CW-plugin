@@ -198,9 +198,9 @@ export function assembleCardPromptStack(cardData = {}, sampleText = "", opts = {
     cursor += b.chars;
     const band = midRatio < 0.25 ? "head" : midRatio > 0.75 ? "tail" : "middle";
     if (!prefixBroken && b.isStatic) staticPrefixChars += b.chars;
-    else if (!prefixBroken) {
-      prefixBroken = true;
-      if (b.source === "worldInfo:before_char" || b.source === "worldInfo:after_char") {
+    else {
+      if (!prefixBroken) prefixBroken = true;
+      if (!b.isStatic && (b.source === "worldInfo:before_char" || b.source === "worldInfo:after_char")) {
         cacheBustWarnings.push(`动态触发条目「${b.label}」位于 ${b.source}，会打断后续静态字段的 Prompt Cache 前缀复用`);
       }
     }

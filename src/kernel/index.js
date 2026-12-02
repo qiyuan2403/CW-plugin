@@ -38,8 +38,7 @@ function buildMeta(id, card, rev, avatarHash = "") {
 }
 
 export function createKernel({ storage = createMemoryStorageHAL(), vault = createSecretVault(), scheduler = createScheduler(), aiDriver = null } = {}) {
-  const bus = createEventBus();
-  const cardLocks = new Map();
+  const bus = createEventBus(), cardLocks = new Map(), inHookCards = new Set();
 
   const blobs = Object.freeze({
     put: (bytes, mime = "application/octet-stream") => storage.putBlob(bytes, mime),
@@ -48,9 +47,7 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
 
   function withCardLock(id, task) {
     const next = (cardLocks.get(id) || Promise.resolve()).catch(() => {}).then(task);
-    const cleanup = next.then(() => {}, () => {}).finally(() => {
-      if (cardLocks.get(id) === cleanup) cardLocks.delete(id);
-    });
+    const cleanup = next.then(() => {}, () => {}).finally(() => { if (cardLocks.get(id) === cleanup) cardLocks.delete(id); });
     cardLocks.set(id, cleanup);
     return next;
   }
@@ -66,7 +63,7 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     return meta && shard ? wrapCardRecord(id, meta, shard.data) : null;
   }
 
-  const readFullCard = (id) => withCardLock(id, () => readFullCardUnlocked(id));
+  const readFullCard = (id) => (inHookCards.has(id) ? readFullCardUnlocked(id) : withCardLock(id, () => readFullCardUnlocked(id)));
 
   async function requireCard(id) {
     const current = await readFullCard(id);
@@ -96,7 +93,13 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
       err.code = "REV_CONFLICT";
       throw err;
     }
-    const hookCtx = await bus.runHooks("beforeCommit", { id, prev: curShard.data, next: structuredClone(nextData), reason });
+    inHookCards.add(id);
+    let hookCtx;
+    try {
+      hookCtx = await bus.runHooks("beforeCommit", { id, prev: structuredClone(curShard.data), next: structuredClone(nextData), reason });
+    } finally {
+      inHookCards.delete(id);
+    }
     const finalAvatarHash = avatarHash !== undefined ? avatarHash : (curMeta.avatarHash || "");
     if (finalAvatarHash === (curMeta.avatarHash || "") && deepEqualCardData(curShard.data, hookCtx.next)) {
       return wrapCardRecord(id, curMeta, curShard.data);
@@ -124,8 +127,7 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     read: readFullCard,
     async create(initial = {}, { reason = "create" } = {}) {
       const { card, report } = normalizeRphubImport(initial, reason);
-      const id = makeId("card");
-      const meta = buildMeta(id, card, 1, "");
+      const id = makeId("card"), meta = buildMeta(id, card, 1, "");
       await storage.putCardAtomic(meta, { id, data: card, updatedAt: meta.updatedAt });
       for (const q of report.quarantined || []) {
         await storage.putQuarantine({ id: makeId("q"), cardId: id, status: "pending", detail: q, createdAt: Date.now() });
@@ -186,6 +188,11 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
       const res = await withCardLock(id, async () => {
         const current = await readFullCardUnlocked(id);
         if (!current) throw new Error(`Card not found: ${id}`);
+        if (expectedRev != null && current.rev !== expectedRev) {
+          const err = new Error(`Revision conflict on ${id}: expected ${expectedRev}, actual ${current.rev}`);
+          err.code = "REV_CONFLICT";
+          throw err;
+        }
         const next = structuredClone(current.data);
         for (const op of ops) {
           const field = String(op?.field || "");
@@ -234,9 +241,12 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     }),
     list: (cardId) => storage.listSnapshots(cardId),
     async rollback(cardId, snapId) {
-      const [current, snap] = await Promise.all([readFullCard(cardId), storage.getSnapshot(snapId)]);
-      if (!current || !snap || snap.cardId !== cardId) throw new Error("Snapshot not found");
-      return commitInternal(cardId, current.rev, snap.data, { reason: `rollback:${snapId}`, avatarHash: snap.avatarHash, skipSnapshot: true });
+      const res = await withCardLock(cardId, async () => {
+        const [current, snap] = await Promise.all([readFullCardUnlocked(cardId), storage.getSnapshot(snapId)]);
+        if (!current || !snap || snap.cardId !== cardId) throw new Error("Snapshot not found");
+        return commitInternalUnlocked(cardId, current.rev, snap.data, { reason: `rollback:${snapId}`, avatarHash: snap.avatarHash, skipSnapshot: true });
+      });
+      return finalizeCommit(cardId, res);
     },
     importLegacy: (cardId, s) => storage.putSnapshot({
       id: makeId("snap_legacy"), cardId, rev: 0, reason: s.reason || "legacy",

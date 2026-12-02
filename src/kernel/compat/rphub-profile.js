@@ -12,7 +12,7 @@ export function inspectRphubImport(rawPayload, source = "rphub-import") {
   const numericValidation = validateRawRphubNumericFields(root, { context: source });
   const quarantined = scanRawUnknownRphubFields(root, { source });
   const ext = root?.extensions && typeof root.extensions === "object" ? root.extensions : {};
-  const downgradedRegex = firstNonEmpty(ext.regex_scripts, root?.regexScripts, root?.regex_scripts, root?.scripts).filter(isDowngradedRphubRegex);
+  const downgradedRegex = firstNonEmpty(root?.regexScripts, ext.regex_scripts, root?.regex_scripts, root?.scripts).filter(isDowngradedRphubRegex);
   return { root, ok: numericValidation.ok !== false && !downgradedRegex.length, numericValidation, quarantined, downgradedRegex };
 }
 
@@ -25,10 +25,10 @@ export function normalizeRphubImport(rawPayload, source = "rphub-import") {
   const worldInfo = normalizeWorldbookEntries(firstNonEmpty(root.character_book?.entries, root.characterBook?.entries, root.worldInfo, root.world_info, root.entries, raw.character_book?.entries, raw.worldInfo))
     .filter((e) => e && (String(e.content || "").trim() || String(e.comment || "").trim() || e.keys?.length));
 
-  const regexScripts = firstNonEmpty(ext.regex_scripts, root.regexScripts, root.regex_scripts, root.scripts, raw.regexScripts)
+  const regexScripts = firstNonEmpty(root.regexScripts, ext.regex_scripts, root.regex_scripts, root.scripts, raw.regexScripts)
     .map(normalizeRegexScript).filter((s) => s && (String(s.scriptName || "").trim() || String(s.findRegex || "").trim()));
 
-  const uiTemplates = firstNonEmpty(ext.rp_hub_ui_templates, ext.ui_templates, root.uiTemplates, root.ui_templates, root.templates, raw.uiTemplates)
+  const uiTemplates = firstNonEmpty(root.uiTemplates, ext.rp_hub_ui_templates, ext.ui_templates, root.ui_templates, root.templates, raw.uiTemplates)
     .map((t) => {
       if (!t || typeof t !== "object") return null;
       const { changeLog, model, version, ...cleaned } = t;
@@ -52,7 +52,7 @@ export function normalizeRphubImport(rawPayload, source = "rphub-import") {
     extensions: { ...ext, ...(ext.rp_hub_watermark ? { rp_hub_watermark: ext.rp_hub_watermark } : {}) },
   };
 
-  const sanRes = sanitizeCharacterExtensions(card);
+  const sanRes = sanitizeCharacterExtensions(card, { source });
   if (sanRes?.character && typeof sanRes.character === "object") Object.assign(card, sanRes.character);
   if (sanRes?.quarantine?.length) report.quarantined = [...(report.quarantined || []), ...sanRes.quarantine];
   return { card, report };

@@ -1497,14 +1497,28 @@ function createScheduler() {
     for (const tier of PRIORITY_ORDER) {
       if (tier === "background" && backgroundPauseDepth > 0) continue;
       const q = queues.get(tier);
-      if (q.length) return q.shift();
+      if (q.length) return { tier, task: q.shift() };
     }
     return null;
   };
 
   function pump() {
     pumpScheduled = false;
-    for (let task; (task = nextTask());) Promise.resolve().then(() => task.fn()).then(task.resolve, task.reject);
+    const item = nextTask();
+    if (!item) return;
+    Promise.resolve()
+      .then(() => {
+        if (item.tier === "background" && backgroundPauseDepth > 0) {
+          queues.get("background").unshift(item.task);
+          return;
+        }
+        return Promise.resolve().then(() => item.task.fn()).then(item.task.resolve, item.task.reject);
+      })
+      .finally(() => {
+        if (PRIORITY_ORDER.some((t) => !(t === "background" && backgroundPauseDepth > 0) && queues.get(t).length)) {
+          requestPump();
+        }
+      });
   }
 
   const requestPump = () => { if (!pumpScheduled) { pumpScheduled = true; queueMicrotask(pump); } };
@@ -1524,8 +1538,8 @@ function createScheduler() {
 
 /* === src/kernel/secret-vault.js === */
 function createSecretVault(initial = {}) {
-  const store = new Map(Object.entries(initial));
-  return Object.freeze({
+  const store = new Map();
+  const api = Object.freeze({
     set(key, value) {
       if (key == null || key === "") return;
       if (value == null || value === "") store.delete(String(key));
@@ -1537,6 +1551,8 @@ function createSecretVault(initial = {}) {
     keys: () => [...store.keys()],
     clear: () => store.clear(),
   });
+  for (const [k, v] of Object.entries(initial || {})) api.set(k, v);
+  return api;
 }
 
 /* === src/kernel/compat/worldbook.js === */
@@ -1552,6 +1568,7 @@ const EXPORT_POSITIONS = {
   before_char: "before_char", after_char: "after_char", at_depth: "at_depth",
   system_top: "system_top", global_note: "global_note", user_top: "user_top", assistant_top: "assistant_top",
 };
+const wbHasOwnKey = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
 function toNumber(value, fallback) {
   if (value == null || value === "" || typeof value === "boolean" || Array.isArray(value)) return fallback;
@@ -1562,22 +1579,28 @@ function toNumber(value, fallback) {
 
 function toBool(value, fallback = false) {
   if (value == null || value === "") return fallback;
-  if (value === true || value === "true" || value === "1" || value === 1) return true;
-  if (value === false || value === "false" || value === "0" || value === 0) return false;
+  if (value === true || value === 1) return true;
+  if (value === false || value === 0) return false;
+  if (typeof value === "string") {
+    const s = value.trim().toLowerCase();
+    if (!s) return fallback;
+    if (s === "true" || s === "1") return true;
+    if (s === "false" || s === "0") return false;
+  }
   return !!value;
 }
 
 function normalizeWorldbookPosition(position, fallback = 1) {
   if (typeof position === "string") {
-    if (POSITION_ALIASES[position] !== undefined) return POSITION_ALIASES[position];
+    if (wbHasOwnKey(POSITION_ALIASES, position)) return POSITION_ALIASES[position];
     const norm = position.trim().toLowerCase().replace(/\s+/g, "_");
-    if (POSITION_ALIASES[norm] !== undefined) return POSITION_ALIASES[norm];
+    if (wbHasOwnKey(POSITION_ALIASES, norm)) return POSITION_ALIASES[norm];
   }
-  const n = Number(position);
+  const n = toNumber(position, NaN);
   return n === 0 || n === 1 || n === 4 ? n : n === 2 || n === 3 ? "global_note" : fallback;
 }
 
-const exportWorldbookPosition = (pos) => EXPORT_POSITIONS[pos] || "after_char";
+const exportWorldbookPosition = (pos) => (wbHasOwnKey(EXPORT_POSITIONS, pos) ? EXPORT_POSITIONS[pos] : "after_char");
 
 function parseWorldInfoKeysText(text, preserveRegex = false) {
   const raw = String(text || "");
@@ -1613,9 +1636,15 @@ const optionalExtras = (e) => ({
 
 function normalizeWorldbookEntry(entry = {}) {
   const useRx = toBool(entry.useRegex ?? entry.use_regex, false);
-  const parseList = (a, b, s, inp) => (Array.isArray(a) ? a : Array.isArray(b) ? b : typeof s === "string" ? parseWorldInfoKeysText(s, useRx) : typeof inp === "string" ? parseWorldInfoKeysText(inp, useRx) : []).map((k) => String(k).trim()).filter(Boolean);
-  const keys = parseList(entry.keys, entry.key, entry.keys, entry.keyInput);
-  const keysecondary = parseList(entry.keysecondary, entry.secondary_keys, entry.keysecondary, entry.keysecondaryInput);
+  const parseList = (a, b, inp) => (
+    Array.isArray(a) ? a
+      : Array.isArray(b) ? b
+      : typeof a === "string" ? parseWorldInfoKeysText(a, useRx)
+      : typeof b === "string" ? parseWorldInfoKeysText(b, useRx)
+      : typeof inp === "string" ? parseWorldInfoKeysText(inp, useRx) : []
+  ).map((k) => String(k).trim()).filter(Boolean);
+  const keys = parseList(entry.keys, entry.key, entry.keyInput);
+  const keysecondary = parseList(entry.keysecondary, entry.secondary_keys, entry.keysecondaryInput);
   const disabled = entry.disable === true || entry.disabled === true;
   return {
     uid: entry.uid != null ? toNumber(entry.uid, null) : null,
@@ -1642,7 +1671,7 @@ function normalizeWorldbookEntry(entry = {}) {
 function applyWorldbookSortPreference(entries, preference = "none") {
   const list = Array.isArray(entries) ? entries : [];
   if (preference === "order-to-idx") return list.map((entry, index) => ({ entry, index })).sort((a, b) => a.entry.order - b.entry.order || a.index - b.index).map((x) => x.entry);
-  if (preference === "idx-to-order") list.forEach((e, i) => { if (e) e.order = (i + 1) * 10; });
+  if (preference === "idx-to-order") return list.map((e, i) => (e ? { ...e, order: (i + 1) * 10 } : e));
   return list;
 }
 
@@ -1685,7 +1714,9 @@ function buildWorldbookData(entries = [], options = {}) {
 function extractWorldbookEntries(raw) {
   const root = raw?.data && typeof raw.data === "object" ? raw.data : raw;
   const book = root?.character_book && typeof root.character_book === "object" ? root.character_book : root;
-  const entries = Array.isArray(book?.entries) ? book.entries : Array.isArray(root?.worldInfo) ? root.worldInfo : Array.isArray(root?.world_info) ? root.world_info : [];
+  const entries = (book?.entries && (Array.isArray(book.entries) || typeof book.entries === "object"))
+    ? book.entries
+    : (root?.worldInfo || root?.world_info || []);
   return normalizeWorldbookEntries(entries);
 }
 
@@ -1697,15 +1728,25 @@ function countWorldbookText(entries = []) {
 }
 
 function simulateWorldbookTriggers(entries = [], text = "") {
-  const hay = String(text || "").toLowerCase();
-  const match = (keys = []) => keys.filter((k) => k && hay.includes(String(k).toLowerCase()));
+  const raw = String(text || ""), hay = raw.toLowerCase();
+  const match = (keys = [], useRx = false, cs = false) => keys.filter((k) => {
+    const s = String(k || "").trim();
+    if (!s) return false;
+    if (useRx) {
+      try {
+        const m = s.match(/^\/([\s\S]*)\/([gimsuy]*)$/);
+        return new RegExp(m ? m[1] : s, m ? m[2] : (cs ? "" : "i")).test(raw);
+      } catch { return false; }
+    }
+    return cs ? raw.includes(s) : hay.includes(s.toLowerCase());
+  });
   return (Array.isArray(entries) ? entries : []).map((e, index) => {
     const entry = normalizeWorldbookEntry(e);
     if (entry.enabled === false) return null;
     if (entry.constant) return { entry, index, matchedKeys: [], matchedSecondaryKeys: [], reason: "constant" };
-    const matchedKeys = match(entry.keys);
+    const matchedKeys = match(entry.keys, entry.useRegex, !!entry.caseSensitive);
     if (!matchedKeys.length) return null;
-    const matchedSecondaryKeys = match(entry.keysecondary);
+    const matchedSecondaryKeys = match(entry.keysecondary, entry.useRegex, !!entry.caseSensitive);
     if (entry.selective && entry.keysecondary.length && !matchedSecondaryKeys.length) return null;
     return { entry, index, matchedKeys, matchedSecondaryKeys, reason: "key" };
   }).filter(Boolean).sort((a, b) => a.entry.order - b.entry.order || a.index - b.index)
@@ -1757,16 +1798,16 @@ function normalizeRegexPlacement(value, fallback = [2]) {
 }
 
 function getRegexParts(findRegex) {
-  const text = String(findRegex || "");
+  const text = String(findRegex || "").trim();
   const lastSlash = text.startsWith("/") ? text.lastIndexOf("/") : -1;
   const flags = lastSlash > 0 ? text.slice(lastSlash + 1) : "";
-  return lastSlash > 0 && /^[gimsuy]*$/.test(flags) ? { pattern: text.slice(1, lastSlash), flags } : { pattern: text, flags: "" };
+  return lastSlash > 0 && /^[gimsuy]*$/.test(flags) ? { pattern: text.slice(1, lastSlash), flags } : { pattern: String(findRegex || ""), flags: "" };
 }
 
 function normalizeRegexScript(s = {}) {
   const rawFind = s.findRegex ?? s.find_regex ?? s.regex ?? "";
   const flags = s.flags ?? s.regexFlags;
-  const findRegex = flags && rawFind && String(rawFind)[0] !== "/" ? `/${rawFind}/${flags}` : String(rawFind || "");
+  const findRegex = flags && rawFind && String(rawFind).trim()[0] !== "/" ? `/${rawFind}/${flags}` : String(rawFind || "");
   const disabled = s.disabled !== undefined ? s.disabled : s.enabled !== undefined ? !toBool(s.enabled, true) : false;
   const replacementSource = s.rawReplacement != null ? "rawReplacement" : s.replacement != null ? "replacement" : s.replaceString != null ? "replaceString" : s.replace_string != null ? "replace_string" : "";
   const rawReplacement = s.rawReplacement ?? s.replacement ?? s.replaceString ?? s.replace_string ?? "";
@@ -1804,6 +1845,10 @@ function exportRegexScript(script) {
 function mergePreserveRegexScript(oldScript = {}, newScript = {}) {
   const merged = { ...oldScript, ...newScript };
   if (hasOwnProp(newScript, "enabled") && !hasOwnProp(newScript, "disabled")) merged.disabled = !toBool(newScript.enabled, true);
+  if (hasOwnProp(newScript, "findRegex") && !hasOwnProp(newScript, "flags") && !hasOwnProp(newScript, "regexFlags")) {
+    const trimmed = String(newScript.findRegex || "").trim();
+    if (/^\/[\s\S]*\/([gimsuy]*)$/.test(trimmed)) merged.flags = getRegexParts(trimmed).flags;
+  }
   const hasRaw = hasOwnProp(newScript, "rawReplacement") || hasOwnProp(newScript, "replacement");
   const hasEdit = hasOwnProp(newScript, "replaceString") || hasOwnProp(newScript, "replace_string");
   if (hasRaw && !hasEdit) merged.replaceString = newScript.rawReplacement ?? newScript.replacement;
@@ -1862,7 +1907,7 @@ function applySafeRegex(text, script) {
   const parsed = getRegexParts(rawFind);
   const hasLit = /^\/[\s\S]*\/([gimsuy]*)$/.test(String(rawFind).trim());
   const explicit = script.flags != null ? String(script.flags) : "";
-  const rawFlags = explicit || (hasLit ? parsed.flags : (script.flags != null ? "" : (parsed.flags || "g")));
+  const rawFlags = hasLit ? parsed.flags : (explicit || (script.flags != null ? "" : (parsed.flags || "g")));
   const mod = normalizeRegexModifiers(parsed.pattern, rawFlags);
   try {
     const re = new RegExp(mod.pattern, mod.flags), rep = script.replaceString ?? script.replacement ?? "";
@@ -1941,7 +1986,7 @@ function buildCardData(c = {}) {
   const extensions = {
     ...(c.extensions && typeof c.extensions === "object" ? c.extensions : {}),
     talkativeness: c.talkativeness, fav: c.fav, avatar_prompt: c.avatar_prompt, depth_prompt: c.depth_prompt,
-    regex_scripts: c.regexScripts?.length ? c.regexScripts.map(exportRegexScript) : undefined,
+    ...(c.regexScripts?.length ? { regex_scripts: c.regexScripts.map(exportRegexScript) } : {}),
     rp_hub_ui_templates: (c.uiTemplates || []).map(exportUiTemplate),
     rp_hub_watermark: c.extensions?.rp_hub_watermark || "rp-hub",
   };
@@ -1954,29 +1999,33 @@ function buildCardData(c = {}) {
       tags: c.tags, creator: "角色卡工坊", character_version: "1.0",
       ...(Array.isArray(c.alternate_greetings) && c.alternate_greetings.length ? { alternate_greetings: c.alternate_greetings.map((g) => String(g ?? "")) } : {}),
       extensions,
-      character_book: c.worldInfo?.length ? {
-        entries: c.worldInfo.map((e, id) => {
-          const order = toNumber(e.order, toNumber(e.insertion_order, toNumber(e.priority, 0)));
-          const scanDepth = toNumber(e.scanDepth, toNumber(e.scan_depth, 2));
-          const sec = Array.isArray(e.keysecondary) ? e.keysecondary : Array.isArray(e.secondary_keys) ? e.secondary_keys : [];
-          const useProb = e.useProbability !== false, useRx = !!e.useRegex;
-          return {
-            keys: e.keys, content: e.content, enabled: e.enabled !== false, insertion_order: order,
-            name: e.name || e.keys?.[0] || "Entry", priority: order, id, comment: e.comment,
-            selective: e.selective, secondary_keys: sec, constant: e.constant,
-            position: exportWorldbookPosition(e.position), depth: toNumber(e.depth, 0),
-            scanDepth, scan_depth: scanDepth, probability: toNumber(e.probability, 100),
-            useProbability: useProb, use_probability: useProb, useRegex: useRx, use_regex: useRx,
-            group: e.group, context_percent: e.contextPercent, budget_cap: e.budgetCap,
-            overflow_alert: e.overflowAlert, keysecondary: sec,
-            ...(e.caseSensitive !== undefined ? { case_sensitive: !!e.caseSensitive } : {}),
-            ...(e.preventRecursion !== undefined ? { prevent_recursion: !!e.preventRecursion } : {}),
-            ...(e.delayUntilRecursion !== undefined ? { delay_until_recursion: e.delayUntilRecursion } : {}),
-            ...(e.excludeRecursion !== undefined ? { exclude_recursion: !!e.excludeRecursion } : {}),
-            ...(e.extensions && typeof e.extensions === "object" ? { extensions: structuredClone(e.extensions) } : {}),
-          };
-        }),
-      } : undefined,
+      ...(c.worldInfo?.length ? {
+        character_book: {
+          entries: c.worldInfo.map((e, id) => {
+            const order = toNumber(e.order, toNumber(e.insertion_order, toNumber(e.priority, 0)));
+            const scanDepth = toNumber(e.scanDepth, toNumber(e.scan_depth, 2));
+            const sec = Array.isArray(e.keysecondary) ? e.keysecondary : Array.isArray(e.secondary_keys) ? e.secondary_keys : [];
+            const useProb = e.useProbability !== false, useRx = !!e.useRegex;
+            return {
+              ...(e.uid != null ? { uid: e.uid } : {}),
+              keys: e.keys, content: e.content, enabled: e.enabled !== false, insertion_order: order,
+              name: e.name || e.keys?.[0] || "Entry", priority: order, id, comment: e.comment,
+              selective: e.selective, secondary_keys: sec, constant: e.constant,
+              position: exportWorldbookPosition(e.position), depth: toNumber(e.depth, 0),
+              scanDepth, scan_depth: scanDepth, probability: toNumber(e.probability, 100),
+              useProbability: useProb, use_probability: useProb, useRegex: useRx, use_regex: useRx,
+              group: e.group, context_percent: e.contextPercent, budget_cap: e.budgetCap,
+              overflow_alert: e.overflowAlert, keysecondary: sec,
+              ...(e.scope ? { scope: e.scope } : {}),
+              ...(e.caseSensitive !== undefined ? { case_sensitive: !!e.caseSensitive } : {}),
+              ...(e.preventRecursion !== undefined ? { prevent_recursion: !!e.preventRecursion } : {}),
+              ...(e.delayUntilRecursion !== undefined ? { delay_until_recursion: e.delayUntilRecursion } : {}),
+              ...(e.excludeRecursion !== undefined ? { exclude_recursion: !!e.excludeRecursion } : {}),
+              ...(e.extensions && typeof e.extensions === "object" ? { extensions: structuredClone(e.extensions) } : {}),
+            };
+          }),
+        },
+      } : {}),
     },
   };
 }
@@ -1987,13 +2036,13 @@ const buildReadonlyExportCardData = (c = {}) => buildCardData(c || {});
 const toSet = (s) => Object.freeze(new Set(s.split(" ")));
 
 const DEFAULT_EXTENSION_ALLOWLIST = Object.freeze([
-  "extensions.regex_scripts", "extensions.rp_hub_ui_templates", "extensions.depth_prompt",
-  "extensions.talkativeness", "extensions.fav", "extensions.avatar_prompt",
-  "extensions.world", "extensions.rp_hub_watermark",
+  "extensions.regex_scripts", "extensions.rp_hub_ui_templates", "extensions.ui_templates",
+  "extensions.depth_prompt", "extensions.talkativeness", "extensions.fav",
+  "extensions.avatar_prompt", "extensions.world", "extensions.rp_hub_watermark",
 ]);
 
 const CANONICAL_CHARACTER_FIELDS = toSet("id name description personality scenario first_mes mes_example creator_notes system_prompt post_history_instructions alternate_greetings avatar_prompt talkativeness fav tags avatar extensions depth_prompt worldInfo regexScripts uiTemplates htmlPluginPages");
-const RAW_CARD_FIELDS = toSet("id name description personality scenario first_mes mes_example creator_notes system_prompt post_history_instructions alternate_greetings avatar_prompt talkativeness fav tags avatar extensions depth_prompt character_book characterBook worldInfo world_info regexScripts regex_scripts scripts uiTemplates ui_templates templates htmlPluginPages htmlPlugins creator character_version group_only_greetings");
+const RAW_CARD_FIELDS = toSet("id name description personality scenario first_mes mes_example creator_notes system_prompt post_history_instructions alternate_greetings avatar_prompt talkativeness fav tags avatar extensions depth_prompt character_book characterBook worldInfo world_info entries regexScripts regex_scripts scripts uiTemplates ui_templates templates htmlPluginPages htmlPlugins creator character_version group_only_greetings");
 const CHARACTER_BOOK_FIELDS = toSet("name entries");
 const WORLDBOOK_ENTRY_FIELDS = toSet("uid id key keys keyInput keysecondary keysecondaryInput secondary_keys name content comment enabled disable disabled constant selective order insertion_order priority position depth probability useProbability use_probability useRegex use_regex caseSensitive case_sensitive preventRecursion prevent_recursion delayUntilRecursion delay_until_recursion excludeRecursion exclude_recursion extensions secondaryKeys scanDepth scan_depth group contextPercent context_percent budgetCap budget_cap overflowAlert overflow_alert scope");
 const REGEX_SCRIPT_FIELDS = toSet("id scope scriptName script_name name findRegex find_regex regex flags regexFlags rawReplacement replacement replaceString replace_string placement enabled disabled markdownOnly markdown_only promptOnly trimStrings substituteRegex substitute_regex prompt_only runOnEdit run_on_edit minDepth min_depth maxDepth max_depth");
@@ -2079,7 +2128,7 @@ function validateUiTemplates(errors, path, templates) {
     checkFields(errors, p, t, ["enabled"], "boolean");
     checkFields(errors, p, t, UI_OBJ, "object");
     for (const f of ["variableSchema", "schema"]) {
-      if (hasOwn(t, f) && !!t[f] && typeof t[f] === "object" && !isPlainObject(t[f]) && !Array.isArray(t[f])) errors.push(`invalid object: ${p}.${f}`);
+      if (hasOwn(t, f) && t[f] != null && typeof t[f] !== "string" && !isPlainObject(t[f]) && !Array.isArray(t[f])) errors.push(`invalid object: ${p}.${f}`);
     }
     checkFields(errors, p, t, ["changeLog"], "array");
     checkFields(errors, p, t, ["order"], "number");
@@ -2160,12 +2209,13 @@ function scanRawUnknownRphubFields(root = {}, options = {}) {
   scanObjectFields(data, RAW_CARD_FIELDS, "data", "unknown-card-field", options, items);
   scanObjectFields(data.depth_prompt, DEPTH_PROMPT_FIELDS, "depth_prompt", "unknown-depth-prompt-field", options, items);
 
-  const book = isPlainObject(data.character_book) ? data.character_book : isPlainObject(data.characterBook) ? data.characterBook : null;
-  if (book) {
-    scanObjectFields(book, CHARACTER_BOOK_FIELDS, "character_book", "unknown-character-book-field", options, items);
-    scanObjectListFields(book.entries, WORLDBOOK_ENTRY_FIELDS, "character_book.entries", "unknown-worldbook-entry-field", options, items);
+  for (const [book, p] of [[data.character_book, "character_book"], [data.characterBook, "characterBook"]]) {
+    if (isPlainObject(book)) {
+      scanObjectFields(book, CHARACTER_BOOK_FIELDS, p, "unknown-character-book-field", options, items);
+      scanObjectListFields(book.entries, WORLDBOOK_ENTRY_FIELDS, `${p}.entries`, "unknown-worldbook-entry-field", options, items);
+    }
   }
-  for (const [val, p] of [[data.worldInfo, "worldInfo"], [data.world_info, "world_info"]]) {
+  for (const [val, p] of [[data.worldInfo, "worldInfo"], [data.world_info, "world_info"], [data.entries, "entries"]]) {
     scanObjectListFields(val, WORLDBOOK_ENTRY_FIELDS, p, "unknown-worldbook-entry-field", options, items);
   }
   for (const [val, p] of [[data.regexScripts, "regexScripts"], [data.regex_scripts, "regex_scripts"], [data.scripts, "scripts"]]) {
@@ -2178,6 +2228,7 @@ function scanRawUnknownRphubFields(root = {}, options = {}) {
     scanObjectFields(data.extensions.depth_prompt, DEPTH_PROMPT_FIELDS, "extensions.depth_prompt", "unknown-depth-prompt-field", options, items);
     scanObjectListFields(data.extensions.regex_scripts, REGEX_SCRIPT_FIELDS, "extensions.regex_scripts", "unknown-regex-script-field", options, items);
     scanObjectListFields(data.extensions.rp_hub_ui_templates, UI_TEMPLATE_FIELDS, "extensions.rp_hub_ui_templates", "unknown-ui-template-field", options, items);
+    scanObjectListFields(data.extensions.ui_templates, UI_TEMPLATE_FIELDS, "extensions.ui_templates", "unknown-ui-template-field", options, items);
   }
   return Object.freeze(items);
 }
@@ -2224,8 +2275,7 @@ function validateRawRphubNumericFields(root = {}, options = {}) {
     checkFields(errors, p, v, ["depth"], "number");
   }
 
-  const book = isPlainObject(data.character_book) ? data.character_book : isPlainObject(data.characterBook) ? data.characterBook : null;
-  for (const [p, v] of [["character_book.entries", book?.entries], ["worldInfo", data.worldInfo], ["world_info", data.world_info]]) {
+  for (const [p, v] of [["character_book.entries", data.character_book?.entries], ["characterBook.entries", data.characterBook?.entries], ["worldInfo", data.worldInfo], ["world_info", data.world_info], ["entries", data.entries]]) {
     validateCollectionShape(errors, p, v, true);
     validateWorldbookEntries(errors, p, v);
   }
@@ -2248,6 +2298,9 @@ function validateExportCandidate(character = {}, options = {}) {
   }
   validateCardFields(errors, "character", character);
   validateNumber(errors, "depth_prompt.depth", character?.depth_prompt?.depth);
+  validateCollectionShape(errors, "worldInfo", character?.worldInfo);
+  validateCollectionShape(errors, "regexScripts", character?.regexScripts);
+  validateCollectionShape(errors, "uiTemplates", character?.uiTemplates);
 
   (Array.isArray(character.worldInfo) ? character.worldInfo : []).forEach((e, i) => {
     const p = `worldInfo.${i}`;
@@ -2309,7 +2362,7 @@ function inspectRphubImport(rawPayload, source = "rphub-import") {
   const numericValidation = validateRawRphubNumericFields(root, { context: source });
   const quarantined = scanRawUnknownRphubFields(root, { source });
   const ext = root?.extensions && typeof root.extensions === "object" ? root.extensions : {};
-  const downgradedRegex = firstNonEmpty(ext.regex_scripts, root?.regexScripts, root?.regex_scripts, root?.scripts).filter(isDowngradedRphubRegex);
+  const downgradedRegex = firstNonEmpty(root?.regexScripts, ext.regex_scripts, root?.regex_scripts, root?.scripts).filter(isDowngradedRphubRegex);
   return { root, ok: numericValidation.ok !== false && !downgradedRegex.length, numericValidation, quarantined, downgradedRegex };
 }
 
@@ -2322,10 +2375,10 @@ function normalizeRphubImport(rawPayload, source = "rphub-import") {
   const worldInfo = normalizeWorldbookEntries(firstNonEmpty(root.character_book?.entries, root.characterBook?.entries, root.worldInfo, root.world_info, root.entries, raw.character_book?.entries, raw.worldInfo))
     .filter((e) => e && (String(e.content || "").trim() || String(e.comment || "").trim() || e.keys?.length));
 
-  const regexScripts = firstNonEmpty(ext.regex_scripts, root.regexScripts, root.regex_scripts, root.scripts, raw.regexScripts)
+  const regexScripts = firstNonEmpty(root.regexScripts, ext.regex_scripts, root.regex_scripts, root.scripts, raw.regexScripts)
     .map(normalizeRegexScript).filter((s) => s && (String(s.scriptName || "").trim() || String(s.findRegex || "").trim()));
 
-  const uiTemplates = firstNonEmpty(ext.rp_hub_ui_templates, ext.ui_templates, root.uiTemplates, root.ui_templates, root.templates, raw.uiTemplates)
+  const uiTemplates = firstNonEmpty(root.uiTemplates, ext.rp_hub_ui_templates, ext.ui_templates, root.ui_templates, root.templates, raw.uiTemplates)
     .map((t) => {
       if (!t || typeof t !== "object") return null;
       const { changeLog, model, version, ...cleaned } = t;
@@ -2349,7 +2402,7 @@ function normalizeRphubImport(rawPayload, source = "rphub-import") {
     extensions: { ...ext, ...(ext.rp_hub_watermark ? { rp_hub_watermark: ext.rp_hub_watermark } : {}) },
   };
 
-  const sanRes = sanitizeCharacterExtensions(card);
+  const sanRes = sanitizeCharacterExtensions(card, { source });
   if (sanRes?.character && typeof sanRes.character === "object") Object.assign(card, sanRes.character);
   if (sanRes?.quarantine?.length) report.quarantined = [...(report.quarantined || []), ...sanRes.quarantine];
   return { card, report };
@@ -2421,7 +2474,7 @@ function fixAndParse(value) {
 function replaceFirst(haystack, find, replacement) {
   const src = String(haystack || ""), needle = String(find || "");
   const idx = needle ? src.indexOf(needle) : -1;
-  return idx < 0 ? { ok: false, value: src } : { ok: true, value: src.slice(0, idx) + String(replacement || "") + src.slice(idx + needle.length) };
+  return idx < 0 ? { ok: false, value: src } : { ok: true, value: src.slice(0, idx) + String(replacement ?? "") + src.slice(idx + needle.length) };
 }
 
 function flexMatch(needle, haystack) {
@@ -2487,11 +2540,11 @@ function applyDiffsToCharacter(character = {}, pendingDiffs = []) {
     if (!diff?.selected || !diff.field || UNSAFE_DIFF_FIELDS.has(String(diff.field))) continue;
     try {
       if (diff.isFieldLevel) {
-        if (diff.itemIndex != null && Array.isArray(next[diff.field]) && diff.itemIndex >= 0 && diff.itemIndex < next[diff.field].length) {
+        if (Number.isInteger(diff.itemIndex) && Array.isArray(next[diff.field]) && diff.itemIndex >= 0 && diff.itemIndex < next[diff.field].length) {
           const parsed = fixAndParse(diff.replace);
           if (diff.field === "worldInfo") next.worldInfo[diff.itemIndex] = normalizeWorldbookEntry({ ...next.worldInfo[diff.itemIndex], ...parsed });
           else if (diff.field === "regexScripts") next.regexScripts[diff.itemIndex] = mergePreserveRegexScript(next.regexScripts[diff.itemIndex], parsed);
-          else if (diff.field === "uiTemplates") next.uiTemplates[diff.itemIndex] = normalizeUiTemplate(parsed);
+          else if (diff.field === "uiTemplates") next.uiTemplates[diff.itemIndex] = normalizeUiTemplate({ ...next.uiTemplates[diff.itemIndex], ...parsed });
           else continue;
           count++;
         } else if (TARGET_FIELDS.includes(diff.field)) {
@@ -2518,12 +2571,14 @@ function applyDiffsToCharacter(character = {}, pendingDiffs = []) {
 }
 
 function parseFindReplaceDiffs(rawText, cardData = {}) {
-  const re = /<{5,9}\s*FIND\s*\r?\n([\s\S]*?)\r?\n<{5,9}\s*END\s*\r?\n([\s\S]*?)\r?\n<{5,9}\s*REPLACE/g;
+  const re = /<{5,9}\s*FIND\s*\r?\n([\s\S]*?)\r?\n<{5,9}\s*END\s*\r?\n([\s\S]*?)(?:\r?\n)?<{5,9}\s*REPLACE/g;
   const ops = [];
   let m;
   while ((m = re.exec(String(rawText || ""))) !== null) {
+    const hdrMatch = m[1].match(/^###\s+([A-Za-z0-9_]+)\s*\r?\n/);
+    const explicitField = hdrMatch && FIND_REPLACE_FIELDS.find((f) => f.toLowerCase() === hdrMatch[1].toLowerCase());
     const findStr = m[1].replace(/^###\s+[^\n]+\n/, "");
-    const targetField = FIND_REPLACE_FIELDS.find((f) => cardData[f] && flexMatch(findStr, String(cardData[f])).ok) || "description";
+    const targetField = explicitField || FIND_REPLACE_FIELDS.find((f) => cardData[f] && flexMatch(findStr, String(cardData[f])).ok) || "description";
     ops.push({ op: "replace_text", field: targetField, find: findStr, replace: m[2] });
   }
   return ops;
@@ -2782,9 +2837,9 @@ function assembleCardPromptStack(cardData = {}, sampleText = "", opts = {}) {
     cursor += b.chars;
     const band = midRatio < 0.25 ? "head" : midRatio > 0.75 ? "tail" : "middle";
     if (!prefixBroken && b.isStatic) staticPrefixChars += b.chars;
-    else if (!prefixBroken) {
-      prefixBroken = true;
-      if (b.source === "worldInfo:before_char" || b.source === "worldInfo:after_char") {
+    else {
+      if (!prefixBroken) prefixBroken = true;
+      if (!b.isStatic && (b.source === "worldInfo:before_char" || b.source === "worldInfo:after_char")) {
         cacheBustWarnings.push(`动态触发条目「${b.label}」位于 ${b.source}，会打断后续静态字段的 Prompt Cache 前缀复用`);
       }
     }
@@ -2939,6 +2994,15 @@ const WS_NS_KV = "workspaces", WS_SKILLS_KV = "skills";
 const WS_ALLOWED_STAGES = new Set(["all", "worldbook", "regex", "ui", "agent"]);
 const wsUid = (p) => `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
+function makeSerialQueue() {
+  let tail = Promise.resolve();
+  return (fn) => {
+    const next = tail.catch(() => {}).then(fn);
+    tail = next.then(() => {}, () => {});
+    return next;
+  };
+}
+
 function parseMarkdownSkill(rawText, fallbackName = "未命名技能") {
   const text = String(rawText || "").replace(/^\uFEFF/, "").trim();
   let name = fallbackName, description = "", stages = ["all"], disableModelInvocation = false, body = text;
@@ -2960,6 +3024,7 @@ function parseMarkdownSkill(rawText, fallbackName = "未命名技能") {
 }
 
 function createWorkspaceNamespaceStore({ kv }) {
+  const withLock = makeSerialQueue();
   async function loadAll() {
     const list = await kv.get(WS_NS_KV, "list");
     if (Array.isArray(list) && list.length) return list;
@@ -2985,13 +3050,13 @@ function createWorkspaceNamespaceStore({ kv }) {
       const [id, all] = await Promise.all([this.getActiveId(), loadAll()]);
       return structuredClone(all.find((x) => x.id === id) || all[0]);
     },
-    async setActive(id) {
+    setActive: (id) => withLock(async () => {
       const all = await loadAll();
       if (!all.some((x) => x.id === id)) throw new Error(`Namespace not found: ${id}`);
       await kv.set(WS_NS_KV, "active", id);
-      return this.getActive();
-    },
-    async create(name) {
+      return structuredClone(all.find((x) => x.id === id));
+    }),
+    create: (name) => withLock(async () => {
       const label = String(name || "").trim();
       if (!label) throw new Error("命名空间名称不能为空");
       const all = await loadAll();
@@ -3000,15 +3065,17 @@ function createWorkspaceNamespaceStore({ kv }) {
       await saveAll(all);
       await kv.set(WS_NS_KV, "active", ns.id);
       return structuredClone(ns);
-    },
-    async remove(id) {
+    }),
+    remove: (id) => withLock(async () => {
       if (id === "default") throw new Error("默认工作区不可删除");
       await saveAll((await loadAll()).filter((x) => x.id !== id));
       if ((await kv.get(WS_NS_KV, "active")) === id) await kv.set(WS_NS_KV, "active", "default");
       return { ok: true };
-    },
-    async addRef(nsId, { name, kind = "text", content = "" } = {}) {
-      const all = await loadAll(), targetId = nsId || (await this.getActiveId());
+    }),
+    addRef: (nsId, { name, kind = "text", content = "" } = {}) => withLock(async () => {
+      const all = await loadAll();
+      const activeId = await kv.get(WS_NS_KV, "active");
+      const targetId = nsId || (activeId && all.some((x) => x.id === activeId) ? activeId : all[0].id);
       const ns = all.find((x) => x.id === targetId);
       if (!ns) throw new Error(`Namespace not found: ${targetId}`);
       const text = String(content || "");
@@ -3018,16 +3085,18 @@ function createWorkspaceNamespaceStore({ kv }) {
       ns.updatedAt = Date.now();
       await saveAll(all);
       return structuredClone(ref);
-    },
-    async removeRef(nsId, refId) {
-      const all = await loadAll(), targetId = nsId || (await this.getActiveId());
+    }),
+    removeRef: (nsId, refId) => withLock(async () => {
+      const all = await loadAll();
+      const activeId = await kv.get(WS_NS_KV, "active");
+      const targetId = nsId || (activeId && all.some((x) => x.id === activeId) ? activeId : all[0].id);
       const ns = all.find((x) => x.id === targetId);
       if (!ns) throw new Error(`Namespace not found: ${targetId}`);
       ns.refs = (ns.refs || []).filter((r) => r.id !== refId);
       ns.updatedAt = Date.now();
       await saveAll(all);
       return { ok: true };
-    },
+    }),
     async searchRefs(query, { nsId = null, maxHits = 10 } = {}) {
       const q = String(query || "").trim();
       if (!q) return { ok: false, error: "EMPTY_QUERY", hits: [] };
@@ -3046,37 +3115,49 @@ function createWorkspaceNamespaceStore({ kv }) {
 }
 
 function createMarkdownSkillsStore({ kv }) {
+  const withLock = makeSerialQueue();
   const loadAll = async () => { const list = await kv.get(WS_SKILLS_KV, "list"); return Array.isArray(list) ? list : []; };
   const saveAll = (list) => kv.set(WS_SKILLS_KV, "list", list);
 
   return Object.freeze({
     list: async () => structuredClone(await loadAll()),
-    async upsert({ id = "", name = "", description = "", enabled = true, disableModelInvocation = false, content = "" } = {}) {
+    upsert: ({ id = "", name = "", description = "", stages = ["all"], enabled = true, disableModelInvocation = false, content = "" } = {}) => withLock(async () => {
       const text = String(content || "").trim();
       if (!text) throw new Error("技能正文不能为空");
       const cleanName = String(name || "unnamed-skill").trim(), all = await loadAll(), skillId = id || wsUid("skill");
-      const entry = { id: skillId, name: cleanName, description: String(description || "").trim(), enabled: enabled !== false, disableModelInvocation: Boolean(disableModelInvocation), content: text, chars: text.length, updatedAt: Date.now() };
-      const idx = all.findIndex((x) => x.id === skillId || x.name.toLowerCase() === cleanName.toLowerCase());
-      if (idx >= 0) { entry.id = all[idx].id; all[idx] = entry; } else all.push(entry);
+      const normStages = Array.isArray(stages) && stages.length ? [...new Set(stages.filter((s) => WS_ALLOWED_STAGES.has(s)))] : ["all"];
+      const entry = { id: skillId, name: cleanName, description: String(description || "").trim(), stages: normStages.length ? normStages : ["all"], enabled: enabled !== false, disableModelInvocation: Boolean(disableModelInvocation), content: text, chars: text.length, updatedAt: Date.now() };
+      const byIdIdx = id ? all.findIndex((x) => x.id === id) : -1;
+      const byNameIdx = all.findIndex((x) => x.name.toLowerCase() === cleanName.toLowerCase());
+      if (byIdIdx >= 0) {
+        if (byNameIdx >= 0 && byNameIdx !== byIdIdx) all.splice(byNameIdx, 1);
+        const curIdx = all.findIndex((x) => x.id === id);
+        all[curIdx] = entry;
+      } else if (byNameIdx >= 0) {
+        entry.id = all[byNameIdx].id;
+        all[byNameIdx] = entry;
+      } else {
+        all.push(entry);
+      }
       await saveAll(all);
       return structuredClone(entry);
-    },
-    async importMarkdown(rawText, { fallbackName = "imported-skill" } = {}) {
+    }),
+    importMarkdown(rawText, { fallbackName = "imported-skill" } = {}) {
       const p = parseMarkdownSkill(rawText, fallbackName);
-      return this.upsert({ name: p.name, description: p.description, enabled: true, disableModelInvocation: Boolean(p.disableModelInvocation), content: p.content });
+      return this.upsert({ name: p.name, description: p.description, stages: p.stages, enabled: true, disableModelInvocation: Boolean(p.disableModelInvocation), content: p.content });
     },
-    async toggle(id, enabled) {
+    toggle: (id, enabled) => withLock(async () => {
       const all = await loadAll(), target = all.find((x) => x.id === id);
       if (!target) throw new Error(`Skill not found: ${id}`);
       target.enabled = typeof enabled === "boolean" ? enabled : !target.enabled;
       target.updatedAt = Date.now();
       await saveAll(all);
       return structuredClone(target);
-    },
-    async remove(id) {
+    }),
+    remove: (id) => withLock(async () => {
       await saveAll((await loadAll()).filter((x) => x.id !== id));
       return { ok: true };
-    },
+    }),
     async getCatalog() {
       return (await loadAll()).filter((s) => s.enabled !== false && !s.disableModelInvocation).map((s) => ({
         id: s.id, name: s.name, description: s.description || "按需加载此技能的完整指令。", chars: s.chars || String(s.content || "").length,
@@ -3106,7 +3187,9 @@ const CW_DEXIE_SCHEMA_V1 = {
 
 function encodeCompositeKvKey(ns, key) {
   const n = String(ns), k = String(key);
-  return (n.includes("::") || k.includes("::") || n.startsWith("\u0000")) ? `\u0000${JSON.stringify([n, k])}` : `${n}::${k}`;
+  return (n.includes("::") || k.includes("::") || n.endsWith(":") || k.startsWith(":") || n.startsWith("\u0000"))
+    ? `\u0000${JSON.stringify([n, k])}`
+    : `${n}::${k}`;
 }
 
 function createDexieDatabase(DexieClass, dbName = CW_DB_NAME) {
@@ -3195,29 +3278,39 @@ function createDexieStorageHAL(db) {
 
 function createMemoryStorageHAL() {
   const meta = new Map(), shards = new Map(), blobs = new Map(), snapshots = new Map(), quarantine = new Map(), kv = new Map();
+  const cloneVal = (v) => (v === undefined ? undefined : structuredClone(v));
   return Object.freeze({
-    listMeta: async () => [...meta.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)),
-    getMeta: async (id) => meta.get(id) || null,
-    getShard: async (id) => shards.get(id) || null,
-    putCardAtomic: async (m, s) => { meta.set(m.id, structuredClone(m)); shards.set(s.id, structuredClone(s)); },
+    listMeta: async () => [...meta.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(cloneVal),
+    getMeta: async (id) => (meta.has(id) ? cloneVal(meta.get(id)) : null),
+    getShard: async (id) => (shards.has(id) ? cloneVal(shards.get(id)) : null),
+    putCardAtomic: async (m, s) => {
+      const cm = cloneVal(m), cs = cloneVal(s);
+      meta.set(cm.id, cm); shards.set(cs.id, cs);
+    },
     deleteCardAtomic: async (id) => {
       meta.delete(id); shards.delete(id);
       for (const [sid, s] of snapshots) if (s.cardId === id) snapshots.delete(sid);
       for (const [qid, q] of quarantine) if (q.cardId === id) quarantine.delete(qid);
     },
     async putBlob(bytes, mime = "application/octet-stream") {
-      const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), hash = await sha256Hex(u8), deduplicated = blobs.has(hash);
+      const u8 = bytes instanceof Uint8Array
+        ? new Uint8Array(bytes)
+        : (typeof bytes?.arrayBuffer === "function" ? new Uint8Array(await bytes.arrayBuffer()) : new Uint8Array(bytes));
+      const hash = await sha256Hex(u8), deduplicated = blobs.has(hash);
       if (!deduplicated) blobs.set(hash, { hash, mime, size: u8.byteLength, data: u8, createdAt: Date.now() });
       return { hash, size: u8.byteLength, mime, deduplicated };
     },
-    getBlob: async (hash) => blobs.get(hash) || null,
-    putSnapshot: async (snap) => { snapshots.set(snap.id, structuredClone(snap)); return snap; },
-    listSnapshots: async (cardId) => sortSnaps([...snapshots.values()].filter((s) => s.cardId === cardId)),
-    getSnapshot: async (id) => snapshots.get(id) || null,
-    putQuarantine: async (item) => { quarantine.set(item.id, structuredClone(item)); return item; },
-    listQuarantine: async (cardId) => { const all = [...quarantine.values()]; return cardId ? all.filter((q) => q.cardId === cardId) : all; },
-    kvGet: async (ns, key) => kv.get(encodeCompositeKvKey(ns, key)),
-    kvSet: async (ns, key, value) => { kv.set(encodeCompositeKvKey(ns, key), structuredClone(value)); },
+    getBlob: async (hash) => {
+      const b = blobs.get(hash);
+      return b ? { ...b, data: new Uint8Array(b.data) } : null;
+    },
+    putSnapshot: async (snap) => { snapshots.set(snap.id, cloneVal(snap)); return cloneVal(snap); },
+    listSnapshots: async (cardId) => sortSnaps([...snapshots.values()].filter((s) => s.cardId === cardId)).map(cloneVal),
+    getSnapshot: async (id) => (snapshots.has(id) ? cloneVal(snapshots.get(id)) : null),
+    putQuarantine: async (item) => { quarantine.set(item.id, cloneVal(item)); return cloneVal(item); },
+    listQuarantine: async (cardId) => { const all = [...quarantine.values()]; return (cardId ? all.filter((q) => q.cardId === cardId) : all).map(cloneVal); },
+    kvGet: async (ns, key) => cloneVal(kv.get(encodeCompositeKvKey(ns, key))),
+    kvSet: async (ns, key, value) => { kv.set(encodeCompositeKvKey(ns, key), cloneVal(value)); },
     kvDelete: async (ns, key) => { kv.delete(encodeCompositeKvKey(ns, key)); },
   });
 }
@@ -3253,8 +3346,7 @@ function buildMeta(id, card, rev, avatarHash = "") {
 }
 
 function createKernel({ storage = createMemoryStorageHAL(), vault = createSecretVault(), scheduler = createScheduler(), aiDriver = null } = {}) {
-  const bus = createEventBus();
-  const cardLocks = new Map();
+  const bus = createEventBus(), cardLocks = new Map(), inHookCards = new Set();
 
   const blobs = Object.freeze({
     put: (bytes, mime = "application/octet-stream") => storage.putBlob(bytes, mime),
@@ -3263,9 +3355,7 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
 
   function withCardLock(id, task) {
     const next = (cardLocks.get(id) || Promise.resolve()).catch(() => {}).then(task);
-    const cleanup = next.then(() => {}, () => {}).finally(() => {
-      if (cardLocks.get(id) === cleanup) cardLocks.delete(id);
-    });
+    const cleanup = next.then(() => {}, () => {}).finally(() => { if (cardLocks.get(id) === cleanup) cardLocks.delete(id); });
     cardLocks.set(id, cleanup);
     return next;
   }
@@ -3281,7 +3371,7 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     return meta && shard ? wrapCardRecord(id, meta, shard.data) : null;
   }
 
-  const readFullCard = (id) => withCardLock(id, () => readFullCardUnlocked(id));
+  const readFullCard = (id) => (inHookCards.has(id) ? readFullCardUnlocked(id) : withCardLock(id, () => readFullCardUnlocked(id)));
 
   async function requireCard(id) {
     const current = await readFullCard(id);
@@ -3311,7 +3401,13 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
       err.code = "REV_CONFLICT";
       throw err;
     }
-    const hookCtx = await bus.runHooks("beforeCommit", { id, prev: curShard.data, next: structuredClone(nextData), reason });
+    inHookCards.add(id);
+    let hookCtx;
+    try {
+      hookCtx = await bus.runHooks("beforeCommit", { id, prev: structuredClone(curShard.data), next: structuredClone(nextData), reason });
+    } finally {
+      inHookCards.delete(id);
+    }
     const finalAvatarHash = avatarHash !== undefined ? avatarHash : (curMeta.avatarHash || "");
     if (finalAvatarHash === (curMeta.avatarHash || "") && deepEqualCardData(curShard.data, hookCtx.next)) {
       return wrapCardRecord(id, curMeta, curShard.data);
@@ -3339,8 +3435,7 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     read: readFullCard,
     async create(initial = {}, { reason = "create" } = {}) {
       const { card, report } = normalizeRphubImport(initial, reason);
-      const id = makeId("card");
-      const meta = buildMeta(id, card, 1, "");
+      const id = makeId("card"), meta = buildMeta(id, card, 1, "");
       await storage.putCardAtomic(meta, { id, data: card, updatedAt: meta.updatedAt });
       for (const q of report.quarantined || []) {
         await storage.putQuarantine({ id: makeId("q"), cardId: id, status: "pending", detail: q, createdAt: Date.now() });
@@ -3401,6 +3496,11 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
       const res = await withCardLock(id, async () => {
         const current = await readFullCardUnlocked(id);
         if (!current) throw new Error(`Card not found: ${id}`);
+        if (expectedRev != null && current.rev !== expectedRev) {
+          const err = new Error(`Revision conflict on ${id}: expected ${expectedRev}, actual ${current.rev}`);
+          err.code = "REV_CONFLICT";
+          throw err;
+        }
         const next = structuredClone(current.data);
         for (const op of ops) {
           const field = String(op?.field || "");
@@ -3449,9 +3549,12 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     }),
     list: (cardId) => storage.listSnapshots(cardId),
     async rollback(cardId, snapId) {
-      const [current, snap] = await Promise.all([readFullCard(cardId), storage.getSnapshot(snapId)]);
-      if (!current || !snap || snap.cardId !== cardId) throw new Error("Snapshot not found");
-      return commitInternal(cardId, current.rev, snap.data, { reason: `rollback:${snapId}`, avatarHash: snap.avatarHash, skipSnapshot: true });
+      const res = await withCardLock(cardId, async () => {
+        const [current, snap] = await Promise.all([readFullCardUnlocked(cardId), storage.getSnapshot(snapId)]);
+        if (!current || !snap || snap.cardId !== cardId) throw new Error("Snapshot not found");
+        return commitInternalUnlocked(cardId, current.rev, snap.data, { reason: `rollback:${snapId}`, avatarHash: snap.avatarHash, skipSnapshot: true });
+      });
+      return finalizeCommit(cardId, res);
     },
     importLegacy: (cardId, s) => storage.putSnapshot({
       id: makeId("snap_legacy"), cardId, rev: 0, reason: s.reason || "legacy",
@@ -3566,9 +3669,10 @@ function createBrowserIdbHAL(dbName = CW_DB_NAME) {
 const RESTRICTED_PLUGIN_KV_NAMESPACES = new Set(["secrets", "plugins", "ai", "system", "ext_api"]);
 
 function assertPluginKvAccess(pluginId, ns) {
-  const norm = String(ns || "").trim().toLowerCase();
+  const trimmed = String(ns || "").trim();
+  const norm = trimmed.toLowerCase();
   if (RESTRICTED_PLUGIN_KV_NAMESPACES.has(norm)) throw new Error(`KV_ACCESS_DENIED: ${norm} namespace is restricted`);
-  if (norm.startsWith("plugin:") && norm !== `plugin:${String(pluginId).toLowerCase()}`) throw new Error(`KV_ACCESS_DENIED: cross-plugin namespace ${norm} is restricted`);
+  if (norm.startsWith("plugin:") && trimmed !== `plugin:${String(pluginId)}`) throw new Error(`KV_ACCESS_DENIED: cross-plugin namespace ${trimmed} is restricted`);
 }
 
 const serializeCardForSandbox = (card) => card ? { id: card.id, rev: card.rev, avatarHash: card.avatarHash || "", meta: structuredClone(card.meta), data: structuredClone(card.data) } : null;
@@ -3584,6 +3688,8 @@ function createPluginHost(kernel) {
   };
 
   function switchWorkspace(wsId) {
+    if (wsId && activeWorkspaceId === wsId && workspaces.has(wsId)) return true;
+    const hadActive = !!activeWorkspaceId;
     if (activeWorkspaceId && activeWorkspaceId !== wsId) {
       const prev = workspaces.get(activeWorkspaceId);
       if (prev) {
@@ -3596,7 +3702,7 @@ function createPluginHost(kernel) {
     }
     if (!wsId) { setMainWrapVisible(true); kernel.events.emit("workspace:changed", { id: null }); return false; }
     const next = workspaces.get(wsId);
-    if (!next) { setMainWrapVisible(true); return false; }
+    if (!next) { setMainWrapVisible(true); if (hadActive) kernel.events.emit("workspace:changed", { id: null }); return false; }
     setMainWrapVisible(false);
     next.container.style.display = "flex";
     next.btn?.classList.add("active");
@@ -3636,15 +3742,19 @@ function createPluginHost(kernel) {
           modeBtn.parentNode.insertBefore(btn, modeBtn.nextSibling);
         }
 
-        workspaces.set(wsId, { id: wsId, pluginId, container, btn, onActivate: spec.onActivate, onDeactivate: spec.onDeactivate });
+        const wsRec = { id: wsId, pluginId, container, btn, onActivate: spec.onActivate, onDeactivate: spec.onDeactivate };
+        workspaces.set(wsId, wsRec);
         const onBtnClick = () => switchWorkspace(activeWorkspaceId === wsId ? null : wsId);
         btn?.addEventListener("click", onBtnClick);
         if (typeof spec.mount === "function") spec.mount(container);
 
         track(() => {
-          if (activeWorkspaceId === wsId) switchWorkspace(null);
+          if (workspaces.get(wsId) === wsRec) {
+            if (activeWorkspaceId === wsId) switchWorkspace(null);
+            workspaces.delete(wsId);
+          }
           btn?.removeEventListener("click", onBtnClick);
-          btn?.remove(); container.remove(); workspaces.delete(wsId);
+          btn?.remove(); container.remove();
         });
         if (spec.defaultActive) switchWorkspace(wsId);
         return Object.freeze({
@@ -3666,8 +3776,8 @@ function createPluginHost(kernel) {
       snapshots: kernel.snapshots, blobs: kernel.blobs, ai: kernel.ai,
       ui: createWorkspaceApi(pluginId, track),
       kv: Object.freeze({
-        get: (a, b) => b !== undefined ? (assertPluginKvAccess(pluginId, a), kernel.kv.get(a, b)) : kernel.kv.get(`plugin:${pluginId}`, a),
-        set: (a, b, c) => c !== undefined ? (assertPluginKvAccess(pluginId, a), kernel.kv.set(a, b, c)) : kernel.kv.set(`plugin:${pluginId}`, a, b),
+        get(a, b) { return arguments.length >= 2 ? (assertPluginKvAccess(pluginId, a), kernel.kv.get(String(a).trim(), b)) : kernel.kv.get(`plugin:${pluginId}`, a); },
+        set(a, b, c) { return arguments.length >= 3 ? (assertPluginKvAccess(pluginId, a), kernel.kv.set(String(a).trim(), b, c)) : kernel.kv.set(`plugin:${pluginId}`, a, b); },
       }),
       on: (ev, fn) => track(kernel.events.on(ev, fn)),
       events: Object.freeze({ on: (ev, fn) => track(kernel.events.on(ev, fn)), emit: (ev, payload) => kernel.events.emit(ev, payload) }),
@@ -3733,6 +3843,7 @@ function createPluginHost(kernel) {
           const [ns, m] = k.split(".");
           (api[ns] ||= {})[m] = fn;
         }
+        for (const k of Object.keys(api)) if (api[k] && typeof api[k] === "object") Object.freeze(api[k]);
         try { Promise.resolve(new Function("cw", wrappedSource)(Object.freeze(api))).then(() => resolve({ sandboxed: true, mode: "node-proxy" }), reject); }
         catch (err) { reject(err); }
         return;
@@ -3770,7 +3881,7 @@ function createPluginHost(kernel) {
       };
 
       window.addEventListener("message", onMsg);
-      ctx.registerDisposable(() => { clearTimeout(timer); window.removeEventListener("message", onMsg); try { iframe.remove(); } catch {} });
+      ctx.registerDisposable(() => { clearTimeout(timer); window.removeEventListener("message", onMsg); try { iframe.remove(); } catch {} finish(false, new Error(`Sandboxed plugin deactivated: ${pid}`)); });
 
       const escScript = (v) => JSON.stringify(v).replace(/<\/script/gi, "<\\/script");
       const methodsJson = escScript(Object.keys(rpc));
@@ -3795,6 +3906,7 @@ function createPluginHost(kernel) {
     p = (async () => {
       try {
         await Promise.resolve();
+        if (registry.get(id) !== entry || entry.gen !== myGen) { disposeHandles(localHandles); return null; }
         const exportsVal = (await entry.activateFn(ctx)) || null;
         if (registry.get(id) !== entry || entry.gen !== myGen) { disposeHandles(localHandles); return null; }
         entry.exports = exportsVal; entry.active = true;
@@ -3836,7 +3948,7 @@ function splitThinkOutput(raw, { streaming = false } = {}) {
     else {
       const tag = m[3].toLowerCase();
       if (!m[2]) { openTags.push(tag); if (cot) cot += "\n"; }
-      else if (openTags[openTags.length - 1] === tag) openTags.pop();
+      else if (openTags.length) openTags.pop();
     }
     cursor = m.index + m[0].length;
   }
@@ -3854,7 +3966,8 @@ function normalizeNativeToolCalls(rawList) {
   for (const tc of rawList) {
     const name = String(tc?.function?.name || tc?.name || "").trim();
     if (!name) continue;
-    const rawArgs = typeof tc?.function?.arguments === "string" ? tc.function.arguments : (tc?.arguments !== undefined ? JSON.stringify(tc.arguments) : "{}");
+    const fnArgs = tc?.function?.arguments;
+    const rawArgs = typeof fnArgs === "string" ? fnArgs : (fnArgs && typeof fnArgs === "object" ? JSON.stringify(fnArgs) : (tc?.arguments !== undefined ? JSON.stringify(tc.arguments) : "{}"));
     let args = {};
     try { const p = JSON.parse(rawArgs || "{}"); if (p && typeof p === "object") args = p; } catch { args = { __rawArguments: rawArgs }; }
     out.push({ id: String(tc?.id || ""), name, args, rawArguments: rawArgs });
@@ -3906,7 +4019,7 @@ function createOpenAiDriver({ getConfig }) {
     }
 
     const reader = resp.body.getReader(), decoder = new TextDecoder(), streamToolMap = new Map();
-    let buf = "", thinkBuf = "", outBuf = "", sseError = null, lastEmit = 0, streamUsage = null;
+    let buf = "", thinkBuf = "", outBuf = "", sseError = null, lastEmit = 0, streamUsage = null, lastToolIdx = -1;
 
     const processLine = (line) => {
       const t = line.trim();
@@ -3915,19 +4028,26 @@ function createOpenAiDriver({ getConfig }) {
       if (!payload || payload === "[DONE]") return;
       try {
         const parsed = JSON.parse(payload);
-        if (parsed?.error) { sseError = parsed.error.message || JSON.stringify(parsed.error); return; }
+        if (parsed?.error) { if (!sseError) sseError = parsed.error.message || JSON.stringify(parsed.error); return; }
         if (parsed.usage) streamUsage = normalizeApiUsage(parsed.usage) || streamUsage;
         const choice = parsed.choices?.[0] || {}, delta = choice.delta || {};
         thinkBuf += extractReasoningDelta(delta);
         outBuf += delta.content ?? choice.text ?? "";
         if (Array.isArray(delta.tool_calls)) {
           for (const tc of delta.tool_calls) {
-            const idx = Number.isInteger(tc?.index) ? tc.index : streamToolMap.size;
+            let idx;
+            if (Number.isInteger(tc?.index)) idx = tc.index;
+            else if (tc?.id || tc?.function?.name || lastToolIdx < 0) idx = streamToolMap.size;
+            else idx = lastToolIdx;
+            lastToolIdx = idx;
             let acc = streamToolMap.get(idx);
             if (!acc) { acc = { id: "", function: { name: "", arguments: "" } }; streamToolMap.set(idx, acc); }
             if (tc.id) acc.id = String(tc.id);
-            if (tc.function?.name) acc.function.name += String(tc.function.name);
-            if (tc.function?.arguments) acc.function.arguments += String(tc.function.arguments);
+            if (tc.function?.name) {
+              const nm = String(tc.function.name);
+              if (acc.function.name !== nm) acc.function.name += nm;
+            }
+            if (tc.function?.arguments) acc.function.arguments += typeof tc.function.arguments === "string" ? tc.function.arguments : JSON.stringify(tc.function.arguments);
           }
         }
         const now = Date.now();
@@ -3946,7 +4066,8 @@ function createOpenAiDriver({ getConfig }) {
         buf += decoder.decode(value, { stream: true });
         const lines = buf.split("\n");
         buf = lines.pop() || "";
-        for (const l of lines) processLine(l);
+        for (const l of lines) { processLine(l); if (sseError) break; }
+        if (sseError) break;
       }
       buf += decoder.decode();
       if (buf.trim()) processLine(buf);
@@ -4050,19 +4171,28 @@ function effect(fn) {
     },
   };
   const dispose = () => { obs.disposed = true; cleanupNode(obs); pendingEffects.delete(obs); };
-  try { obs.run(); } catch (err) { dispose(); throw err; }
+  try { batch(() => obs.run()); } catch (err) { dispose(); throw err; }
   return dispose;
 }
 
 function computed(fn) {
-  let value, hasValue = false, dirty = true, computing = false;
+  let value, hasValue = false, hasError = false, lastError = null, dirty = true, computing = false, checking = false;
   const subs = new Set();
   const node = {
     kind: "computed", version: 0, deps: new Set(), depVersions: new Map(), disposed: false,
     markDirty() { if (!dirty && !node.disposed) { dirty = true; notifySubscribers(subs); } },
     ensureFresh() {
-      if (!dirty || node.disposed) return value;
-      if (hasValue && !hasChangedDependency(node)) { dirty = false; return value; }
+      if (computing || checking) throw new Error("SIGNAL_CYCLE_DETECTED: circular computed dependency");
+      if (!dirty || node.disposed) {
+        if (hasError && !node.disposed) throw lastError;
+        return value;
+      }
+      if (hasValue && !hasError) {
+        checking = true;
+        let changed = true;
+        try { changed = hasChangedDependency(node); } finally { checking = false; }
+        if (!changed) { dirty = false; return value; }
+      }
       return node.recompute();
     },
     recompute() {
@@ -4073,19 +4203,33 @@ function computed(fn) {
       activeObserver = node;
       try {
         const nextVal = fn();
-        if (!hasValue || !Object.is(nextVal, value)) { value = nextVal; hasValue = true; node.version += 1; }
+        if (!hasValue || hasError || !Object.is(nextVal, value)) {
+          value = nextVal; hasValue = true; hasError = false; lastError = null; node.version += 1;
+        }
         dirty = false;
+      } catch (err) {
+        hasError = true; lastError = err; node.version += 1; dirty = false;
+        throw err;
       } finally { computing = false; activeObserver = prev; }
       return value;
     },
   };
   const read = () => {
     if (node.disposed) return value;
-    if (dirty) node.ensureFresh();
-    trackDep(subs, node);
+    try {
+      if (dirty) node.ensureFresh();
+      else if (hasError) throw lastError;
+    } finally {
+      trackDep(subs, node);
+    }
     return value;
   };
-  read.peek = () => (dirty && !node.disposed ? node.ensureFresh() : value);
+  read.peek = () => {
+    if (node.disposed) return value;
+    if (dirty) return node.ensureFresh();
+    if (hasError) throw lastError;
+    return value;
+  };
   read.dispose = () => { node.disposed = true; cleanupNode(node); subs.clear(); };
   return read;
 }
@@ -4339,6 +4483,21 @@ function decodeTextChunk(data) {
   return zero < 0 ? null : { keyword: textDecoder.decode(data.subarray(0, zero)), text: textDecoder.decode(data.subarray(zero + 1)) };
 }
 
+function decodeITxtChunk(sub) {
+  const z1 = sub.indexOf(0);
+  if (z1 <= 0 || z1 + 2 >= sub.length || sub[z1 + 1] !== 0) return null;
+  const z2 = sub.indexOf(0, z1 + 3), z3 = z2 >= 0 ? sub.indexOf(0, z2 + 1) : -1;
+  return z3 >= 0 ? { keyword: textDecoder.decode(sub.subarray(0, z1)), text: textDecoder.decode(sub.subarray(z3 + 1)) } : null;
+}
+
+function repairOrSliceChunk(bytes, off, typeOff, crcOff, end) {
+  const actualCrc = crc32(bytes.subarray(typeOff, crcOff));
+  if (readUint32(bytes, crcOff) === actualCrc) return bytes.subarray(off, end);
+  const rep = bytes.slice(off, end);
+  writeUint32(rep, rep.length - 4, actualCrc);
+  return rep;
+}
+
 function rewriteTextChunks(bytes, { set = {}, remove = [] } = {}) {
   assertPng(bytes);
   const removeSet = new Set(remove), setEntries = Object.entries(set);
@@ -4349,13 +4508,14 @@ function rewriteTextChunks(bytes, { set = {}, remove = [] } = {}) {
     const len = readUint32(bytes, off), typeOff = off + 4, dataOff = off + 8, crcOff = dataOff + len, end = crcOff + 4;
     if (end > bytes.length) throw new Error("PNG chunk exceeds file length");
     const type = readType(bytes, typeOff);
-    if (type === "IEND") { iendPart = bytes.subarray(off, end); break; }
-    const skip = type === "tEXt" && removeSet.has(decodeTextChunk(bytes.subarray(dataOff, crcOff))?.keyword);
-    if (!skip) {
-      const actualCrc = crc32(bytes.subarray(typeOff, crcOff));
-      if (readUint32(bytes, crcOff) === actualCrc) rawParts.push(bytes.subarray(off, end));
-      else { const rep = bytes.slice(off, end); writeUint32(rep, rep.length - 4, actualCrc); rawParts.push(rep); }
+    if (type === "IEND") { iendPart = repairOrSliceChunk(bytes, off, typeOff, crcOff, end); break; }
+    let skip = false;
+    if (type === "tEXt") skip = removeSet.has(decodeTextChunk(bytes.subarray(dataOff, crcOff))?.keyword);
+    else if (type === "iTXt") {
+      const sub = bytes.subarray(dataOff, crcOff), z1 = sub.indexOf(0);
+      if (z1 > 0) skip = removeSet.has(textDecoder.decode(sub.subarray(0, z1)));
     }
+    if (!skip) rawParts.push(repairOrSliceChunk(bytes, off, typeOff, crcOff, end));
     off = end;
   }
   for (const [kw, txt] of setEntries) rawParts.push(encodePngChunk("tEXt", encodeTextChunk(kw, txt)));
@@ -4375,16 +4535,8 @@ function findTextChunks(bytes, keywords = []) {
     const isText = b0 === 116 && b1 === 69 && b2 === 88 && b3 === 116;
     const isITxt = b0 === 105 && b1 === 84 && b2 === 88 && b3 === 116;
     if (isText || isITxt) {
-      let decoded = null;
       const sub = bytes.subarray(dataOff, crcOff);
-      if (isText) decoded = decodeTextChunk(sub);
-      else {
-        const z1 = sub.indexOf(0);
-        if (z1 > 0 && z1 + 2 < sub.length && sub[z1 + 1] === 0) {
-          const z2 = sub.indexOf(0, z1 + 3), z3 = z2 >= 0 ? sub.indexOf(0, z2 + 1) : -1;
-          if (z3 >= 0) decoded = { keyword: textDecoder.decode(sub.subarray(0, z1)), text: textDecoder.decode(sub.subarray(z3 + 1)) };
-        }
-      }
+      const decoded = isText ? decodeTextChunk(sub) : decodeITxtChunk(sub);
       if (decoded && wanted.has(decoded.keyword) && found[decoded.keyword] === undefined && readUint32(bytes, crcOff) === crc32(bytes.subarray(typeOff, crcOff))) {
         found[decoded.keyword] = decoded.text;
         if (--remaining === 0) break;
@@ -4440,19 +4592,20 @@ async function migrateLegacyPayload({ characters = [], snapshots = [], options =
   const report = { migratedCards: 0, migratedSnapshots: 0, quarantinedItems: 0, skipped: 0 }, idMap = new Map();
   for (const raw of characters) {
     if (!raw || typeof raw !== "object") { report.skipped++; continue; }
-    const { card, report: rphubReport } = normalizeRphubImport(raw, "legacy-migration");
-    const created = await kernel.cards.create(card, { reason: "legacy-migration" });
+    const created = await kernel.cards.create(raw, { reason: "legacy-migration" });
     if (raw.id) idMap.set(raw.id, created.id);
     if (typeof raw?.avatar === "string" && raw.avatar.startsWith("data:image")) {
       try {
+        const mimeMatch = raw.avatar.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/i);
+        const mime = mimeMatch ? mimeMatch[1].toLowerCase() : "image/png";
         const b64 = raw.avatar.split(",")[1] || "";
         const bin = typeof atob === "function" ? atob(b64) : Buffer.from(b64, "base64").toString("binary");
-        const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-        await kernel.cards.setAvatar(created.id, created.rev, bytes, "image/png");
+        await kernel.cards.setAvatar(created.id, created.rev, Uint8Array.from(bin, (c) => c.charCodeAt(0)), mime);
       } catch {}
     }
     report.migratedCards++;
-    if (rphubReport.quarantined?.length) report.quarantinedItems += rphubReport.quarantined.length;
+    const qItems = await kernel.quarantine.list(created.id);
+    if (qItems?.length) report.quarantinedItems += qItems.length;
   }
   for (const snap of snapshots) {
     if (!snap || typeof snap !== "object") continue;
@@ -4491,8 +4644,8 @@ async function searchTavilyWeb({ kernel, query }) {
 async function runTavilyActiveToolLoop({ kernel, messages, stream = true, signal, onChunk, onStatus }) {
   const { webOn, apiKey } = await getTavilyConfig(kernel);
   const convo = messages.map((m) => ({ ...m }));
-  if (webOn && apiKey) {
-    convo[0] = { ...convo[0], content: convo[0].content + "\n如需实时联网查阅资料或抓取网页，可输出 <tool_web_add:关键词或URL>（追加）或 <tool_web_cover:关键词或URL>（覆盖），系统将返回检索结果后继续生成。" };
+  if (webOn && apiKey && convo.length) {
+    convo[0] = { ...convo[0], content: String(convo[0].content || "") + "\n如需实时联网查阅资料或抓取网页，可输出 <tool_web_add:关键词或URL>（追加）或 <tool_web_cover:关键词或URL>（覆盖），系统将返回检索结果后继续生成。" };
   }
   let lastResp = null;
   for (let turn = 1; turn <= 4; turn++) {
@@ -4512,6 +4665,7 @@ async function runTavilyActiveToolLoop({ kernel, messages, stream = true, signal
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify(isExtract ? { api_key: apiKey, urls: urls.slice(0, 6), extract_depth: "advanced" } : { api_key: apiKey, query: q, max_results: 6, search_depth: "advanced" }),
         });
+        if (!r.ok) throw new Error(`Tavily HTTP ${r.status}`);
         const d = await r.json();
         const txt = (d.results || []).map((x, i) => isExtract ? `[${x.url}]\n${String(x.raw_content || "").slice(0, 600)}` : `[${i + 1}] ${x.title} (${x.url})\n${String(x.content || "").slice(0, 300)}`).join("\n\n");
         results.push(`<active_tool_result mode="${mode}" status="ok">${txt || (isExtract ? "无正文" : "无结果")}</active_tool_result>`);
@@ -4807,9 +4961,9 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent
     if (!targetId || !pendingFieldPatch.size) { pendingCardId = null; pendingFieldPatch.clear(); return; }
     const patchObj = Object.fromEntries(pendingFieldPatch.entries());
     pendingFieldPatch.clear(); pendingCardId = null;
-    try {
+    const attemptCommit = async () => {
       const latest = await kernel.cards.read(targetId);
-      if (!latest) return;
+      if (!latest) return null;
       const next = structuredClone(latest.data);
       for (const [k, v] of Object.entries(patchObj)) {
         if (k.startsWith("depth_prompt.")) {
@@ -4817,10 +4971,25 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent
           next.depth_prompt = { depth: 4, role: "system", prompt: "", ...(next.depth_prompt || {}), [sub]: sub === "depth" ? (Number(v) || 0) : v };
         } else next[k] = v;
       }
-      const updated = await kernel.cards.commit(targetId, latest.rev, next, { reason: "edit", skipSnapshot: true });
+      return kernel.cards.commit(targetId, latest.rev, next, { reason: "edit", skipSnapshot: true });
+    };
+    try {
+      let updated;
+      try { updated = await attemptCommit(); }
+      catch (err) {
+        if (err?.code === "REV_CONFLICT") updated = await attemptCommit();
+        else throw err;
+      }
+      if (!updated) return;
       if (activeId.peek() === targetId) activeCard.set(updated);
       metaList.set(await kernel.cards.listMeta());
-    } catch (e) { toast(e.message, "error"); }
+    } catch (e) {
+      if (!pendingCardId || pendingCardId === targetId) {
+        pendingCardId = targetId;
+        for (const [k, v] of Object.entries(patchObj)) if (!pendingFieldPatch.has(k)) pendingFieldPatch.set(k, v);
+      }
+      toast(e.message, "error");
+    }
   }
 
   function queueFieldCommit(field, value) {
@@ -4857,7 +5026,7 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent
       let row = existing.get(m.id);
       if (!row) {
         row = document.createElement("div"); row.className = "sidebar-item"; row.dataset.cardId = m.id; row.draggable = true;
-        row.innerHTML = `<div class="avatar"><span></span></div><div class="sidebar-item-name"></div><button class="btn btn-g btn-icon btn-xs" data-del-card="${m.id}" type="button" title="删除" style="opacity:.45">×</button>`;
+        row.innerHTML = `<div class="avatar"><span></span></div><div class="sidebar-item-name"></div><button class="btn btn-g btn-icon btn-xs" data-del-card="${esc(m.id)}" type="button" title="删除" style="opacity:.45">×</button>`;
       }
       row.classList.toggle("active", m.id === currentId);
       const avWrap = row.querySelector(".avatar"), av = row.querySelector(".avatar span"), nm = row.querySelector(".sidebar-item-name");
@@ -5346,7 +5515,8 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent
       renderPluginList(); openModal("modal-settings");
     },
     "close-settings": async (btn) => {
-      const nextSecs = { apiKey: $("s-key")?.value?.trim() || "", imgKey: $("s-img-key")?.value?.trim() || "", tavilyKey: $("s-tool-tavily-key")?.value?.trim() || "", extKey: $("s-ext-key")?.value?.trim() || "" };
+      const prevSecs = (await kernel.kv.get("secrets", "keys")) || {};
+      const nextSecs = { ...prevSecs, apiKey: $("s-key")?.value?.trim() || "", imgKey: $("s-img-key")?.value?.trim() || "", tavilyKey: $("s-tool-tavily-key")?.value?.trim() || "", extKey: $("s-ext-key")?.value?.trim() || "" };
       for (const [k, v] of Object.entries(nextSecs)) v ? kernel.vault.set(k, v) : kernel.vault.delete?.(k);
       await kernel.kv.set("secrets", "keys", nextSecs);
       const prev = aiConfigSignal.peek(), urlVal = $("s-url")?.value?.trim(), modelVal = $("s-mb")?.value?.trim();
@@ -5832,7 +6002,7 @@ function mountVersionHistory({ kernel, ui }) {
 }
 
 /* === src/features/fulltext-search.js === */
-const isDangerousRegex = (pat) => /(\([^)]*[+*][^)]*\)[+*]|(\.\*){3,})/.test(String(pat || ""));
+const isDangerousRegex = (pat) => /(\([^)]*(?:[+*]|\{\d+,\d*\})[^)]*\)(?:[+*]|\{\d+,\d*\})|\(\([^)]*\)[+*]\)[+*]|(\.\*){3,})/.test(String(pat || ""));
 
 function highlightSearchSnippet(text, re) {
   const raw = String(text || "");
@@ -5933,6 +6103,7 @@ function mountFulltextSearch({ kernel, ui }) {
     }
     const hits = [];
     const check = (c, txt, label, kind, idx, pad = 20) => {
+      if (hits.length >= 100) return;
       re.lastIndex = 0;
       const m = re.exec(String(txt || ""));
       if (m) hits.push({ cardId: c.id, cardName: c.data.name || "未命名", label, kind, idx, snippet: String(txt).slice(Math.max(0, m.index - pad), Math.max(0, m.index - pad) + 110) });
@@ -5940,7 +6111,7 @@ function mountFulltextSearch({ kernel, ui }) {
     for (const c of cards) {
       for (const [k, lbl, kind] of SEARCH_FIELDS) check(c, c.data[k], lbl, kind, -1, 24);
       (c.data.worldInfo || []).forEach((e, i) => check(c, `${e.comment || ""} ${(e.keys || []).join(",")} ${e.content || ""}`, `世界书 #${i + 1} ${e.comment || ""}`, "wi", i));
-      (c.data.regexScripts || []).forEach((r, i) => check(c, `${r.scriptName || ""} ${r.findRegex || ""} ${r.replaceString || ""}`, `正则 · ${r.scriptName || "#" + (i + 1)}`, "rx", i));
+      (c.data.regexScripts || []).forEach((r, i) => check(c, `${r.scriptName || r.name || ""} ${r.findRegex || r.regex || ""} ${r.replaceString ?? r.replacement ?? ""}`, `正则 · ${r.scriptName || r.name || "#" + (i + 1)}`, "rx", i));
       if (hits.length >= 100) break;
     }
     if (mySeq !== searchSeq) return;
@@ -6021,8 +6192,8 @@ function mountCharacterMergeSplit({ kernel, ui }) {
     const src = await kernel.cards.read(srcId);
     if (!src) return;
     const countAdd = (dst, srcArr, key, dedup) => {
-      const s = new Set((dst || []).map((x) => String(x[key] || "").trim()));
-      return dedup ? (srcArr || []).filter((x) => !s.has(String(x[key] || "").trim())).length : (srcArr || []).length;
+      const s = new Set((dst || []).map((x) => String(x[key] || "").trim()).filter(Boolean));
+      return dedup ? (srcArr || []).filter((x) => { const k = String(x[key] || "").trim(); return !k || !s.has(k); }).length : (srcArr || []).length;
     };
     pv.textContent = `预览：将从「${src.data.name || "未命名"}」合入 +${countAdd(cur.data.worldInfo, src.data.worldInfo, "comment", dedupWi)} 条世界书、+${countAdd(cur.data.regexScripts, src.data.regexScripts, "scriptName", dedupRx)} 条正则，按上方逐字段策略更新文本。`;
   }
@@ -6038,14 +6209,25 @@ function mountCharacterMergeSplit({ kernel, ui }) {
       if (st === "replace" && sv) next[k] = sv;
       else if (st === "append" && sv) next[k] = tv ? `${tv}\n\n${sv}` : sv;
     }
-    const mergeArr = (dst, srcArr, key, dedup) => {
-      const set = new Set((dst || []).map((x) => String(x[key] || "").trim()));
+    const mergeArr = (dst, srcArr, key, dedup, isWi = false) => {
+      const set = new Set((dst || []).map((x) => String(x[key] || "").trim()).filter(Boolean));
+      const usedUids = isWi ? new Set((dst || []).map((x) => Number(x?.uid)).filter(Number.isFinite)) : null;
+      let nextUid = isWi ? (usedUids.size ? Math.max(...usedUids) + 1 : 0) : 0;
       for (const item of srcArr || []) {
         const k = String(item[key] || "").trim();
-        if (!dedup || !set.has(k)) { dst.push(structuredClone(item)); set.add(k); }
+        if (!dedup || !k || !set.has(k)) {
+          const clone = structuredClone(item);
+          if (isWi && (clone.uid == null || usedUids.has(Number(clone.uid)))) {
+            while (usedUids.has(nextUid)) nextUid++;
+            clone.uid = nextUid++;
+          }
+          if (isWi && Number.isFinite(Number(clone.uid))) usedUids.add(Number(clone.uid));
+          dst.push(clone);
+          if (k) set.add(k);
+        }
       }
     };
-    mergeArr(next.worldInfo, src.data.worldInfo, "comment", dedupWi);
+    mergeArr(next.worldInfo, src.data.worldInfo, "comment", dedupWi, true);
     mergeArr(next.regexScripts, src.data.regexScripts, "scriptName", dedupRx);
     ui.setActiveCard(await kernel.cards.commit(cur.id, cur.rev, next, { reason: `merge:${src.id}` }));
     modal.classList.remove("open");
@@ -6376,12 +6558,12 @@ function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCommitted
     const ops = {
       "batch-enable": () => idxs.forEach((i) => { next[i].enabled = true; }),
       "batch-disable": () => idxs.forEach((i) => { next[i].enabled = false; }),
-      "batch-reorder": () => idxs.forEach((i, k) => { next[i].order = (k + 1) * 10; }),
+      "batch-reorder": () => idxs.forEach((i, k) => { next[i].order = next[i].insertion_order = (k + 1) * 10; }),
       "apply-pos": () => { const raw = String(q("#wb-v-pos")?.value ?? "1"), v = /^\d+$/.test(raw) ? Number(raw) : raw; idxs.forEach((i) => { next[i].position = v; }); },
-      "apply-prob": () => { const v = Math.min(100, Math.max(0, Number(q("#wb-v-prob")?.value ?? 100))); idxs.forEach((i) => { next[i].probability = v; next[i].useProbability = true; }); },
-      "apply-depth": () => { const v = Math.max(0, Number(q("#wb-v-depth")?.value ?? 4)); idxs.forEach((i) => { next[i].depth = v; }); },
-      "apply-scandepth": () => { const v = Math.max(0, Number(q("#wb-v-scandepth")?.value ?? 2)); idxs.forEach((i) => { next[i].scanDepth = v; }); },
-      "apply-order": () => { const v = Number(q("#wb-v-order")?.value ?? 100); idxs.forEach((i) => { next[i].order = v; }); },
+      "apply-prob": () => { const raw = String(q("#wb-v-prob")?.value ?? "").trim(), n = Number(raw); if (!raw || !Number.isFinite(n)) return toast("请输入有效的概率值 (0-100)", "err"), false; const v = Math.min(100, Math.max(0, n)); idxs.forEach((i) => { next[i].probability = v; next[i].useProbability = true; }); },
+      "apply-depth": () => { const raw = String(q("#wb-v-depth")?.value ?? "").trim(), n = Number(raw); if (!raw || !Number.isFinite(n)) return toast("请输入有效的深度值", "err"), false; const v = Math.max(0, n); idxs.forEach((i) => { next[i].depth = v; }); },
+      "apply-scandepth": () => { const raw = String(q("#wb-v-scandepth")?.value ?? "").trim(), n = Number(raw); if (!raw || !Number.isFinite(n)) return toast("请输入有效的扫描深度", "err"), false; const v = Math.max(0, n); idxs.forEach((i) => { next[i].scanDepth = v; }); },
+      "apply-order": () => { const raw = String(q("#wb-v-order")?.value ?? "").trim(), n = Number(raw); if (!raw || !Number.isFinite(n)) return toast("请输入有效的排序值", "err"), false; idxs.forEach((i) => { next[i].order = next[i].insertion_order = n; }); },
       "apply-akw": () => {
         const add = String(q("#wb-v-akw")?.value || "").split(/[,，]/).map((s) => s.trim()).filter(Boolean);
         if (!add.length) return toast("请输入要添加的关键词", "err"), false;
@@ -6436,29 +6618,25 @@ const DEFAULT_SEGMENTS = [
 
 function resolveMacros(input, card, userName = "旅行者") {
   const vars = Object.create(null), d = card?.data || {};
-  const map = { char: d.name || "角色", user: userName, description: d.description || "", personality: d.personality || "", scenario: d.scenario || "", first_mes: d.first_mes || "", original: "" };
-  let text = String(input || "").replace(/\\\{\\\{/g, "\uE000").replace(/\\\}\\\}/g, "\uE001");
-  for (let pass = 0; pass < 3; pass++) {
-    const next = text.replace(/\{\{([^{}]+)\}\}/g, (full, inner) => {
-      const expr = inner.trim(), lower = expr.toLowerCase();
-      if (lower in map) return map[lower];
-      const setM = expr.match(/^setvar\s*::\s*([^:]+?)\s*::\s*([\s\S]*)$/i);
-      if (setM) { vars[setM[1].trim()] = setM[2].trim(); return ""; }
-      const getM = expr.match(/^getvar\s*::\s*([^:]+?)$/i);
-      if (getM) return vars[getM[1].trim()] ?? "";
-      const rollM = expr.match(/^roll(?:\s+|::)(\d*)d(\d+)$/i);
-      if (rollM) {
-        const n = Math.min(20, Math.max(1, Number(rollM[1] || 1))), faces = Math.min(1000, Math.max(2, Number(rollM[2] || 20)));
-        let total = 0;
-        for (let i = 0; i < n; i++) total += 1 + Math.floor(Math.random() * faces);
-        return String(total);
-      }
-      return full;
-    });
-    if (next === text) break;
-    text = next;
-  }
-  return text.replaceAll("\uE000", "{{").replaceAll("\uE001", "}}");
+  const map = Object.assign(Object.create(null), { char: d.name || "角色", user: userName, description: d.description || "", personality: d.personality || "", scenario: d.scenario || "", first_mes: d.first_mes || "", original: "" });
+  const text = String(input || "").replace(/\\\{\\\{/g, "\uE000").replace(/\\\}\\\}/g, "\uE001");
+  const resolved = text.replace(/\{\{([^{}]+)\}\}/g, (full, inner) => {
+    const expr = inner.trim(), lower = expr.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(map, lower)) return map[lower];
+    const setM = expr.match(/^setvar\s*::\s*([^:]+?)\s*::\s*([\s\S]*)$/i);
+    if (setM) { vars[setM[1].trim()] = setM[2].trim(); return ""; }
+    const getM = expr.match(/^getvar\s*::\s*([^:]+?)$/i);
+    if (getM) return Object.prototype.hasOwnProperty.call(vars, getM[1].trim()) ? vars[getM[1].trim()] : "";
+    const rollM = expr.match(/^roll(?:\s+|::)(\d*)d(\d+)$/i);
+    if (rollM) {
+      const n = Math.min(20, Math.max(1, Number(rollM[1] || 1))), faces = Math.min(1000, Math.max(2, Number(rollM[2] || 20)));
+      let total = 0;
+      for (let i = 0; i < n; i++) total += 1 + Math.floor(Math.random() * faces);
+      return String(total);
+    }
+    return full;
+  });
+  return resolved.replaceAll("\uE000", "{{").replaceAll("\uE001", "}}");
 }
 
 function mountPromptLab({ kernel, ui }) {
@@ -6837,7 +7015,9 @@ async function computeNaiCacheKey(params = {}) {
     prompt: norm(params.prompt), negativePrompt: norm(params.negativePrompt),
     seed: String(params.seed ?? "").trim(),
     width: Number(params.width || 832), height: Number(params.height || 1216),
-    steps: Number(params.steps || 28), scale: Number(params.scale || 5),
+    steps: Number(params.steps || 28), scale: params.scale != null && params.scale !== "" ? Number(params.scale) : 5,
+    ...(params.size ? { size: String(params.size) } : {}),
+    ...(params.cfg != null && params.cfg !== "" ? { cfg: Number(params.cfg) } : {}),
     ...(params.sampler ? { sampler: String(params.sampler) } : {}),
     ...(params.noise_schedule ? { noise_schedule: String(params.noise_schedule) } : {}),
     ...(params.cfg_rescale != null ? { cfg_rescale: Number(params.cfg_rescale) } : {}),
@@ -6879,7 +7059,8 @@ function createNaiCache({ kernel, maxUnstarred = 80 }) {
     list: () => withIndexLock(loadIndex),
     readBytes,
     async lookup(params) {
-      if (!params?.seed || !String(params.seed).trim() || String(params.seed) === "-1") return null;
+      const seedStr = params?.seed == null ? "" : String(params.seed).trim();
+      if (!seedStr || seedStr === "-1") return null;
       const cacheKey = await computeNaiCacheKey(params);
       return withIndexLock(async () => {
         const list = await loadIndex(), hitIdx = list.findIndex((x) => x.cacheKey === cacheKey);
@@ -6919,7 +7100,7 @@ function createNaiCache({ kernel, maxUnstarred = 80 }) {
     },
     toggleFav: (id) => withIndexLock(async () => {
       const list = await loadIndex(), item = list.find((x) => x.id === id);
-      if (item) { item.fav = !item.fav; await saveIndex(list); }
+      if (item) { item.fav = !item.fav; await saveIndex(evictLru(list)); }
       return item;
     }),
     remove: (id) => withIndexLock(async () => saveIndex((await loadIndex()).filter((x) => x.id !== id))),
@@ -7156,9 +7337,15 @@ function getUiTemplateValue(expr, scopes) {
   const meta = { this: top.value, ".": top.value, "@index": top.index, "@number": typeof top.index === "number" ? top.index + 1 : undefined, "@first": top.first, "@last": top.last, "@key": top.key };
   if (hasOwnKey(meta, raw)) return meta[raw];
 
-  let scopeIdx = scopes.length - 1, pathStr = raw;
-  if (pathStr.startsWith("root.")) { scopeIdx = 0; pathStr = pathStr.slice(5); }
-  else while (pathStr.startsWith("../") && scopeIdx > 0) { scopeIdx--; pathStr = pathStr.slice(3); }
+  let scopeIdx = scopes.length - 1, pathStr = raw, explicitScope = false;
+  if (pathStr.startsWith("root.")) { scopeIdx = 0; pathStr = pathStr.slice(5); explicitScope = true; }
+  else if (pathStr.startsWith("../")) {
+    explicitScope = true;
+    while (pathStr.startsWith("../")) {
+      if (scopeIdx <= 0) return undefined;
+      scopeIdx--; pathStr = pathStr.slice(3);
+    }
+  }
 
   const segs = splitUiTemplatePath(pathStr);
   if (!segs.length) return scopes[scopeIdx]?.value;
@@ -7172,11 +7359,13 @@ function getUiTemplateValue(expr, scopes) {
     }
     return cur;
   };
-  for (let i = scopeIdx; i >= 0; i--) {
-    if (scopes[i]?.alias && segs[0] === scopes[i].alias) return walk(scopes[i].value, segs.slice(1));
+  if (!explicitScope) {
+    for (let i = scopeIdx; i >= 0; i--) {
+      if (scopes[i]?.alias && segs[0] === scopes[i].alias) return walk(scopes[i].value, segs.slice(1));
+    }
   }
   const val = walk(scopes[scopeIdx]?.value, segs);
-  return val !== undefined ? val : walk(scopes[0]?.value, segs);
+  return val !== undefined || explicitScope ? val : walk(scopes[0]?.value, segs);
 }
 
 function findMatchingClose(tpl, startPos) {
@@ -7232,8 +7421,9 @@ const renderUiTemplateString = (template, data = {}) => renderScopes(String(temp
 
 function wrapSandboxPreviewHtml(renderedHtml) {
   const bridge = `<script>window.triggerSlash=function(c){try{window.parent.postMessage({type:"cw-ui-trigger-slash",command:String(c||"")},"*");}catch(e){}};document.addEventListener("click",function(e){var el=e.target&&e.target.closest?e.target.closest("[data-slash],[data-trigger-slash],[data-command]"):null;var c=el&&(el.getAttribute("data-slash")||el.getAttribute("data-trigger-slash")||el.getAttribute("data-command"));if(c){e.preventDefault();window.triggerSlash(c);}});<\/script>`;
-  return /<\/body>/i.test(renderedHtml)
-    ? renderedHtml.replace(/<\/body>/i, `${bridge}</body>`)
+  const lastBodyIdx = renderedHtml.search(/<\/body>(?![\s\S]*<\/body>)/i);
+  return lastBodyIdx >= 0
+    ? `${renderedHtml.slice(0, lastBodyIdx)}${bridge}${renderedHtml.slice(lastBodyIdx)}`
     : `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:12px;font-family:system-ui,sans-serif;}</style></head><body>${renderedHtml}${bridge}</body></html>`;
 }
 
@@ -7648,11 +7838,20 @@ function mountNaiImageDriver({ kernel, ui, naiCache }) {
   const setQueueStatus = (text) => { if (byId("avatar-queue-status")) byId("avatar-queue-status").textContent = text || "头像生成中..."; };
   const setLoading = (on) => byId("avatar-loading")?.classList.toggle("hidden", !on);
 
+  const syncModeBtns = () => {
+    for (const [id, m] of [["s-nai-mode-canary", "canary"], ["s-nai-mode-rphub", "rphub"]]) {
+      const el = byId(id);
+      if (el) { el.classList.toggle("btn-p", naiMode === m); el.classList.toggle("btn-o", naiMode !== m); }
+    }
+  };
+  kernel.kv.get("image", "nai_mode").then((saved) => { if (saved === "canary" || saved === "rphub") { naiMode = saved; syncModeBtns(); } }).catch(() => {});
+
   async function getNaiToken() {
     const domVal = byId("s-img-key")?.value?.trim();
     if (domVal) return domVal;
     const secs = (await kernel.kv.get("secrets", "keys")) || {};
-    return String((naiMode === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || "").trim();
+    const vaultKey = kernel.vault?.getInternal?.("naiKey") || "";
+    return String((naiMode === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || vaultKey || "").trim();
   }
 
   function readNaiParams(promptText) {
@@ -7660,7 +7859,7 @@ function mountNaiImageDriver({ kernel, ui, naiCache }) {
       mode: naiMode, model: byId("s-nai-model")?.value || "nai-diffusion-4-5-full",
       prompt: String(promptText || "").trim(), negativePrompt: byId("s-nai-neg")?.value || "",
       size: byId("s-nai-size")?.value || "竖图", width: Number(byId("s-nai-w")?.value || 832), height: Number(byId("s-nai-h")?.value || 1216),
-      steps: clampNaiSteps(byId("s-nai-steps")?.value || 28), scale: Number(byId("s-nai-scale")?.value || 6),
+      steps: clampNaiSteps(byId("s-nai-steps")?.value || 28), scale: byId("s-nai-scale")?.value !== "" && byId("s-nai-scale")?.value != null ? Number(byId("s-nai-scale").value) : 6,
       cfg: Number(byId("s-nai-cfg")?.value || 0), sampler: byId("s-nai-sampler")?.value || "k_dpmpp_2m_sde",
       artist: byId("s-prof-artist")?.value || "", noise_schedule: byId("s-nai-noise")?.value || "karras",
       seed: String(byId("s-nai-seed")?.value || "").trim(), nocache: Number(byId("s-nai-nc")?.value || 0),
@@ -8101,7 +8300,7 @@ function mountRphubP1Parity({ kernel, ui, aiConfigSignal }) {
     sel.addEventListener("change", () => {
       const st = RPHUB_IMAGE_STYLES.find(([v]) => `rphub:${v}` === sel.value);
       if (!st) return;
-      const setAndEmit = (id, v) => { const el = byId(id); if (el) { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); } };
+      const setAndEmit = (id, v) => { const el = byId(id); if (el) { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); } };
       setAndEmit("s-prof-name", st[1]);
       if (st[0] !== "custom") setAndEmit("s-prof-artist", st[2]);
       ui.toast(`已应用画风：${st[1]}`, "info");

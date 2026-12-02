@@ -1,6 +1,6 @@
 export function createSecretVault(initial = {}) {
-  const store = new Map(Object.entries(initial));
-  return Object.freeze({
+  const store = new Map();
+  const api = Object.freeze({
     set(key, value) {
       if (key == null || key === "") return;
       if (value == null || value === "") store.delete(String(key));
@@ -12,4 +12,6 @@ export function createSecretVault(initial = {}) {
     keys: () => [...store.keys()],
     clear: () => store.clear(),
   });
+  for (const [k, v] of Object.entries(initial || {})) api.set(k, v);
+  return api;
 }

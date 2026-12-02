@@ -10,6 +10,7 @@ const EXPORT_POSITIONS = {
   before_char: "before_char", after_char: "after_char", at_depth: "at_depth",
   system_top: "system_top", global_note: "global_note", user_top: "user_top", assistant_top: "assistant_top",
 };
+const wbHasOwnKey = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
 export function toNumber(value, fallback) {
   if (value == null || value === "" || typeof value === "boolean" || Array.isArray(value)) return fallback;
@@ -20,22 +21,28 @@ export function toNumber(value, fallback) {
 
 export function toBool(value, fallback = false) {
   if (value == null || value === "") return fallback;
-  if (value === true || value === "true" || value === "1" || value === 1) return true;
-  if (value === false || value === "false" || value === "0" || value === 0) return false;
+  if (value === true || value === 1) return true;
+  if (value === false || value === 0) return false;
+  if (typeof value === "string") {
+    const s = value.trim().toLowerCase();
+    if (!s) return fallback;
+    if (s === "true" || s === "1") return true;
+    if (s === "false" || s === "0") return false;
+  }
   return !!value;
 }
 
 export function normalizeWorldbookPosition(position, fallback = 1) {
   if (typeof position === "string") {
-    if (POSITION_ALIASES[position] !== undefined) return POSITION_ALIASES[position];
+    if (wbHasOwnKey(POSITION_ALIASES, position)) return POSITION_ALIASES[position];
     const norm = position.trim().toLowerCase().replace(/\s+/g, "_");
-    if (POSITION_ALIASES[norm] !== undefined) return POSITION_ALIASES[norm];
+    if (wbHasOwnKey(POSITION_ALIASES, norm)) return POSITION_ALIASES[norm];
   }
-  const n = Number(position);
+  const n = toNumber(position, NaN);
   return n === 0 || n === 1 || n === 4 ? n : n === 2 || n === 3 ? "global_note" : fallback;
 }
 
-export const exportWorldbookPosition = (pos) => EXPORT_POSITIONS[pos] || "after_char";
+export const exportWorldbookPosition = (pos) => (wbHasOwnKey(EXPORT_POSITIONS, pos) ? EXPORT_POSITIONS[pos] : "after_char");
 
 export function parseWorldInfoKeysText(text, preserveRegex = false) {
   const raw = String(text || "");
@@ -71,9 +78,15 @@ const optionalExtras = (e) => ({
 
 export function normalizeWorldbookEntry(entry = {}) {
   const useRx = toBool(entry.useRegex ?? entry.use_regex, false);
-  const parseList = (a, b, s, inp) => (Array.isArray(a) ? a : Array.isArray(b) ? b : typeof s === "string" ? parseWorldInfoKeysText(s, useRx) : typeof inp === "string" ? parseWorldInfoKeysText(inp, useRx) : []).map((k) => String(k).trim()).filter(Boolean);
-  const keys = parseList(entry.keys, entry.key, entry.keys, entry.keyInput);
-  const keysecondary = parseList(entry.keysecondary, entry.secondary_keys, entry.keysecondary, entry.keysecondaryInput);
+  const parseList = (a, b, inp) => (
+    Array.isArray(a) ? a
+      : Array.isArray(b) ? b
+      : typeof a === "string" ? parseWorldInfoKeysText(a, useRx)
+      : typeof b === "string" ? parseWorldInfoKeysText(b, useRx)
+      : typeof inp === "string" ? parseWorldInfoKeysText(inp, useRx) : []
+  ).map((k) => String(k).trim()).filter(Boolean);
+  const keys = parseList(entry.keys, entry.key, entry.keyInput);
+  const keysecondary = parseList(entry.keysecondary, entry.secondary_keys, entry.keysecondaryInput);
   const disabled = entry.disable === true || entry.disabled === true;
   return {
     uid: entry.uid != null ? toNumber(entry.uid, null) : null,
@@ -100,7 +113,7 @@ export function normalizeWorldbookEntry(entry = {}) {
 export function applyWorldbookSortPreference(entries, preference = "none") {
   const list = Array.isArray(entries) ? entries : [];
   if (preference === "order-to-idx") return list.map((entry, index) => ({ entry, index })).sort((a, b) => a.entry.order - b.entry.order || a.index - b.index).map((x) => x.entry);
-  if (preference === "idx-to-order") list.forEach((e, i) => { if (e) e.order = (i + 1) * 10; });
+  if (preference === "idx-to-order") return list.map((e, i) => (e ? { ...e, order: (i + 1) * 10 } : e));
   return list;
 }
 
@@ -143,7 +156,9 @@ export function buildWorldbookData(entries = [], options = {}) {
 export function extractWorldbookEntries(raw) {
   const root = raw?.data && typeof raw.data === "object" ? raw.data : raw;
   const book = root?.character_book && typeof root.character_book === "object" ? root.character_book : root;
-  const entries = Array.isArray(book?.entries) ? book.entries : Array.isArray(root?.worldInfo) ? root.worldInfo : Array.isArray(root?.world_info) ? root.world_info : [];
+  const entries = (book?.entries && (Array.isArray(book.entries) || typeof book.entries === "object"))
+    ? book.entries
+    : (root?.worldInfo || root?.world_info || []);
   return normalizeWorldbookEntries(entries);
 }
 
@@ -155,15 +170,25 @@ export function countWorldbookText(entries = []) {
 }
 
 export function simulateWorldbookTriggers(entries = [], text = "") {
-  const hay = String(text || "").toLowerCase();
-  const match = (keys = []) => keys.filter((k) => k && hay.includes(String(k).toLowerCase()));
+  const raw = String(text || ""), hay = raw.toLowerCase();
+  const match = (keys = [], useRx = false, cs = false) => keys.filter((k) => {
+    const s = String(k || "").trim();
+    if (!s) return false;
+    if (useRx) {
+      try {
+        const m = s.match(/^\/([\s\S]*)\/([gimsuy]*)$/);
+        return new RegExp(m ? m[1] : s, m ? m[2] : (cs ? "" : "i")).test(raw);
+      } catch { return false; }
+    }
+    return cs ? raw.includes(s) : hay.includes(s.toLowerCase());
+  });
   return (Array.isArray(entries) ? entries : []).map((e, index) => {
     const entry = normalizeWorldbookEntry(e);
     if (entry.enabled === false) return null;
     if (entry.constant) return { entry, index, matchedKeys: [], matchedSecondaryKeys: [], reason: "constant" };
-    const matchedKeys = match(entry.keys);
+    const matchedKeys = match(entry.keys, entry.useRegex, !!entry.caseSensitive);
     if (!matchedKeys.length) return null;
-    const matchedSecondaryKeys = match(entry.keysecondary);
+    const matchedSecondaryKeys = match(entry.keysecondary, entry.useRegex, !!entry.caseSensitive);
     if (entry.selective && entry.keysecondary.length && !matchedSecondaryKeys.length) return null;
     return { entry, index, matchedKeys, matchedSecondaryKeys, reason: "key" };
   }).filter(Boolean).sort((a, b) => a.entry.order - b.entry.order || a.index - b.index)

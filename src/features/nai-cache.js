@@ -8,7 +8,9 @@ export async function computeNaiCacheKey(params = {}) {
     prompt: norm(params.prompt), negativePrompt: norm(params.negativePrompt),
     seed: String(params.seed ?? "").trim(),
     width: Number(params.width || 832), height: Number(params.height || 1216),
-    steps: Number(params.steps || 28), scale: Number(params.scale || 5),
+    steps: Number(params.steps || 28), scale: params.scale != null && params.scale !== "" ? Number(params.scale) : 5,
+    ...(params.size ? { size: String(params.size) } : {}),
+    ...(params.cfg != null && params.cfg !== "" ? { cfg: Number(params.cfg) } : {}),
     ...(params.sampler ? { sampler: String(params.sampler) } : {}),
     ...(params.noise_schedule ? { noise_schedule: String(params.noise_schedule) } : {}),
     ...(params.cfg_rescale != null ? { cfg_rescale: Number(params.cfg_rescale) } : {}),
@@ -50,7 +52,8 @@ export function createNaiCache({ kernel, maxUnstarred = 80 }) {
     list: () => withIndexLock(loadIndex),
     readBytes,
     async lookup(params) {
-      if (!params?.seed || !String(params.seed).trim() || String(params.seed) === "-1") return null;
+      const seedStr = params?.seed == null ? "" : String(params.seed).trim();
+      if (!seedStr || seedStr === "-1") return null;
       const cacheKey = await computeNaiCacheKey(params);
       return withIndexLock(async () => {
         const list = await loadIndex(), hitIdx = list.findIndex((x) => x.cacheKey === cacheKey);
@@ -90,7 +93,7 @@ export function createNaiCache({ kernel, maxUnstarred = 80 }) {
     },
     toggleFav: (id) => withIndexLock(async () => {
       const list = await loadIndex(), item = list.find((x) => x.id === id);
-      if (item) { item.fav = !item.fav; await saveIndex(list); }
+      if (item) { item.fav = !item.fav; await saveIndex(evictLru(list)); }
       return item;
     }),
     remove: (id) => withIndexLock(async () => saveIndex((await loadIndex()).filter((x) => x.id !== id))),

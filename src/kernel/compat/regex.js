@@ -12,16 +12,16 @@ export function normalizeRegexPlacement(value, fallback = [2]) {
 }
 
 export function getRegexParts(findRegex) {
-  const text = String(findRegex || "");
+  const text = String(findRegex || "").trim();
   const lastSlash = text.startsWith("/") ? text.lastIndexOf("/") : -1;
   const flags = lastSlash > 0 ? text.slice(lastSlash + 1) : "";
-  return lastSlash > 0 && /^[gimsuy]*$/.test(flags) ? { pattern: text.slice(1, lastSlash), flags } : { pattern: text, flags: "" };
+  return lastSlash > 0 && /^[gimsuy]*$/.test(flags) ? { pattern: text.slice(1, lastSlash), flags } : { pattern: String(findRegex || ""), flags: "" };
 }
 
 export function normalizeRegexScript(s = {}) {
   const rawFind = s.findRegex ?? s.find_regex ?? s.regex ?? "";
   const flags = s.flags ?? s.regexFlags;
-  const findRegex = flags && rawFind && String(rawFind)[0] !== "/" ? `/${rawFind}/${flags}` : String(rawFind || "");
+  const findRegex = flags && rawFind && String(rawFind).trim()[0] !== "/" ? `/${rawFind}/${flags}` : String(rawFind || "");
   const disabled = s.disabled !== undefined ? s.disabled : s.enabled !== undefined ? !toBool(s.enabled, true) : false;
   const replacementSource = s.rawReplacement != null ? "rawReplacement" : s.replacement != null ? "replacement" : s.replaceString != null ? "replaceString" : s.replace_string != null ? "replace_string" : "";
   const rawReplacement = s.rawReplacement ?? s.replacement ?? s.replaceString ?? s.replace_string ?? "";
@@ -59,6 +59,10 @@ export function exportRegexScript(script) {
 export function mergePreserveRegexScript(oldScript = {}, newScript = {}) {
   const merged = { ...oldScript, ...newScript };
   if (hasOwnProp(newScript, "enabled") && !hasOwnProp(newScript, "disabled")) merged.disabled = !toBool(newScript.enabled, true);
+  if (hasOwnProp(newScript, "findRegex") && !hasOwnProp(newScript, "flags") && !hasOwnProp(newScript, "regexFlags")) {
+    const trimmed = String(newScript.findRegex || "").trim();
+    if (/^\/[\s\S]*\/([gimsuy]*)$/.test(trimmed)) merged.flags = getRegexParts(trimmed).flags;
+  }
   const hasRaw = hasOwnProp(newScript, "rawReplacement") || hasOwnProp(newScript, "replacement");
   const hasEdit = hasOwnProp(newScript, "replaceString") || hasOwnProp(newScript, "replace_string");
   if (hasRaw && !hasEdit) merged.replaceString = newScript.rawReplacement ?? newScript.replacement;
@@ -117,7 +121,7 @@ export function applySafeRegex(text, script) {
   const parsed = getRegexParts(rawFind);
   const hasLit = /^\/[\s\S]*\/([gimsuy]*)$/.test(String(rawFind).trim());
   const explicit = script.flags != null ? String(script.flags) : "";
-  const rawFlags = explicit || (hasLit ? parsed.flags : (script.flags != null ? "" : (parsed.flags || "g")));
+  const rawFlags = hasLit ? parsed.flags : (explicit || (script.flags != null ? "" : (parsed.flags || "g")));
   const mod = normalizeRegexModifiers(parsed.pattern, rawFlags);
   try {
     const re = new RegExp(mod.pattern, mod.flags), rep = script.replaceString ?? script.replacement ?? "";

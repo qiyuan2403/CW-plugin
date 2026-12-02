@@ -1,6 +1,6 @@
 import { esc } from "../kernel/esc.js";
 
-const isDangerousRegex = (pat) => /(\([^)]*[+*][^)]*\)[+*]|(\.\*){3,})/.test(String(pat || ""));
+const isDangerousRegex = (pat) => /(\([^)]*(?:[+*]|\{\d+,\d*\})[^)]*\)(?:[+*]|\{\d+,\d*\})|\(\([^)]*\)[+*]\)[+*]|(\.\*){3,})/.test(String(pat || ""));
 
 export function highlightSearchSnippet(text, re) {
   const raw = String(text || "");
@@ -101,6 +101,7 @@ export function mountFulltextSearch({ kernel, ui }) {
     }
     const hits = [];
     const check = (c, txt, label, kind, idx, pad = 20) => {
+      if (hits.length >= 100) return;
       re.lastIndex = 0;
       const m = re.exec(String(txt || ""));
       if (m) hits.push({ cardId: c.id, cardName: c.data.name || "未命名", label, kind, idx, snippet: String(txt).slice(Math.max(0, m.index - pad), Math.max(0, m.index - pad) + 110) });
@@ -108,7 +109,7 @@ export function mountFulltextSearch({ kernel, ui }) {
     for (const c of cards) {
       for (const [k, lbl, kind] of SEARCH_FIELDS) check(c, c.data[k], lbl, kind, -1, 24);
       (c.data.worldInfo || []).forEach((e, i) => check(c, `${e.comment || ""} ${(e.keys || []).join(",")} ${e.content || ""}`, `世界书 #${i + 1} ${e.comment || ""}`, "wi", i));
-      (c.data.regexScripts || []).forEach((r, i) => check(c, `${r.scriptName || ""} ${r.findRegex || ""} ${r.replaceString || ""}`, `正则 · ${r.scriptName || "#" + (i + 1)}`, "rx", i));
+      (c.data.regexScripts || []).forEach((r, i) => check(c, `${r.scriptName || r.name || ""} ${r.findRegex || r.regex || ""} ${r.replaceString ?? r.replacement ?? ""}`, `正则 · ${r.scriptName || r.name || "#" + (i + 1)}`, "rx", i));
       if (hits.length >= 100) break;
     }
     if (mySeq !== searchSeq) return;

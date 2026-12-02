@@ -104,17 +104,17 @@ export function createPiHarnessEngine({
   const steer = (msg) => { const s = String(msg || "").trim(); if (s) steeringQueue.push(s); };
   const drainSteering = () => !steeringQueue.length ? [] : qMode === "one-at-a-time" ? [steeringQueue.shift()] : steeringQueue.splice(0, steeringQueue.length);
 
+  const isReadOnlyCall = (c) => {
+    if (c.tool === "update_plan") return true;
+    if (!Object.prototype.hasOwnProperty.call(tools, c.tool)) return false;
+    const sp = tools[c.tool];
+    return typeof sp === "object" && sp !== null && !!sp.readOnly;
+  };
+
   async function executeSingleCall(call) {
-    if (call.tool === "update_plan") {
-      plan = (Array.isArray(call.args?.steps) ? call.args.steps : []).map((s) => ({
-        step: String(s?.step || s?.title || "").trim(),
-        status: ["pending", "in_progress", "completed"].includes(s?.status) ? s.status : "pending",
-      })).filter((s) => s.step);
-      emit({ type: "plan_updated", plan: [...plan] });
-      return { result: { ok: true, planCount: plan.length, summary: `已更新计划 (${plan.length} 步)` }, terminate: false, retainAcrossWindows: true };
-    }
-    const spec = tools[call.tool];
-    if (!spec) return { result: { ok: false, error: `UNKNOWN_TOOL: ${call.tool}. Available: ${Object.keys(tools).join(", ")}, update_plan, done` }, terminate: false };
+    const isPlan = call.tool === "update_plan";
+    const spec = isPlan ? null : (Object.prototype.hasOwnProperty.call(tools, call.tool) ? tools[call.tool] : null);
+    if (!isPlan && !spec) return { result: { ok: false, error: `UNKNOWN_TOOL: ${call.tool}. Available: ${Object.keys(tools).join(", ")}, update_plan, done` }, terminate: false };
 
     if (typeof beforeToolCall === "function") {
       try {
@@ -123,6 +123,14 @@ export function createPiHarnessEngine({
       } catch (err) {
         return { result: { ok: false, error: `HOOK_ERROR: ${String(err?.message || err)}` }, terminate: false };
       }
+    }
+    if (isPlan) {
+      plan = (Array.isArray(call.args?.steps) ? call.args.steps : []).map((s) => ({
+        step: String(s?.step || s?.title || "").trim(),
+        status: ["pending", "in_progress", "completed"].includes(s?.status) ? s.status : "pending",
+      })).filter((s) => s.step);
+      emit({ type: "plan_updated", plan: [...plan] });
+      return { result: { ok: true, planCount: plan.length, summary: `已更新计划 (${plan.length} 步)` }, terminate: false, retainAcrossWindows: true };
     }
     const isReadOnly = typeof spec !== "function" && !!spec.readOnly;
     const execFn = typeof spec === "function" ? spec : spec.execute;
@@ -146,21 +154,35 @@ export function createPiHarnessEngine({
   }
 
   async function executeBatch(calls) {
-    const results = new Array(calls.length);
-    const runIndexed = async (c, idx, parallel) => {
+    const results = [];
+    const runOne = async (c, parallel) => {
       emit({ type: "tool_execution_start", tool: c.tool, args: c.args, parallel });
       const t0 = Date.now(), outcome = await executeSingleCall(c), ms = Date.now() - t0;
       emit({ type: "tool_execution_end", tool: c.tool, args: c.args, result: outcome.result, ms, terminate: outcome.terminate });
-      results[idx] = { call: c, result: outcome.result, ms, terminate: outcome.terminate, retainAcrossWindows: !!outcome.retainAcrossWindows };
+      return { call: c, result: outcome.result, ms, terminate: outcome.terminate, retainAcrossWindows: !!outcome.retainAcrossWindows };
     };
     if (execMode === "sequential") {
-      for (let i = 0; i < calls.length; i++) await runIndexed(calls[i], i, false);
+      for (let i = 0; i < calls.length; i++) {
+        const r = await runOne(calls[i], false);
+        results.push(r);
+        if (r.terminate) break;
+      }
       return results;
     }
-    const ro = [], mut = [];
-    calls.forEach((c, idx) => ((c.tool === "update_plan" || (tools[c.tool] && typeof tools[c.tool] === "object" && !!tools[c.tool].readOnly)) ? ro : mut).push({ c, idx }));
-    if (ro.length) await Promise.all(ro.map(({ c, idx }) => runIndexed(c, idx, ro.length > 1)));
-    for (const { c, idx } of mut) await runIndexed(c, idx, false);
+    let i = 0;
+    while (i < calls.length) {
+      if (isReadOnlyCall(calls[i])) {
+        const seg = [];
+        while (i < calls.length && isReadOnlyCall(calls[i])) seg.push(calls[i++]);
+        const segRes = await Promise.all(seg.map((c) => runOne(c, seg.length > 1)));
+        results.push(...segRes);
+        if (segRes.some((r) => r.terminate)) break;
+      } else {
+        const r = await runOne(calls[i++], false);
+        results.push(r);
+        if (r.terminate) break;
+      }
+    }
     return results;
   }
 
@@ -177,7 +199,7 @@ export function createPiHarnessEngine({
     emit({ type: "turn_start", mode });
     try {
       for (let step = 1; step <= maxSteps; step++) {
-        if (signal?.aborted) { emit({ type: "turn_aborted", step }); emit({ type: "agent_end", status: "aborted" }); return { status: "aborted", stepsRun, plan: [...plan], history }; }
+        if (signal?.aborted) { emit({ type: "turn_aborted", step }); return finish("aborted", { step }); }
         stepsRun = step;
         emit({ type: "step_start", step, maxSteps });
         const resp = await aiInvoke({ messages: history, signal, step });
@@ -197,17 +219,24 @@ export function createPiHarnessEngine({
             role: "user",
             content: `[LOOP_GUARD] 你刚刚重复调用了完全相同的工具参数（第 ${repeats} 次）。请勿原地打转，基于已有结果推进下一步或直接输出 {"tool":"done","args":{"summary":"..."}}。`,
           });
+          const steeredOnStall = drainSteering();
+          if (steeredOnStall.length) {
+            const sText = steeredOnStall.join("；");
+            emit({ type: "steering_injected", text: sText, queueMode: qMode });
+            history.push({ role: "user", content: `[⚡ Steering 纠偏] ${sText}`, retainAcrossWindows: true });
+          }
           continue;
         }
 
         history.push({ role: "assistant", content: parsed.stripped });
         const batchResults = await executeBatch(parsed.calls);
+        if (parsed.calls.some((c) => !isReadOnlyCall(c))) seenFp.clear();
         const obsPayload = batchResults.length === 1
           ? `[TOOL_RESULT ${batchResults[0].call.tool}]\n${JSON.stringify(batchResults[0].result)}`
           : `[TOOL_BATCH_RESULTS (${batchResults.length})]\n${batchResults.map((r) => `- ${r.call.tool}: ${JSON.stringify(r.result)}`).join("\n")}`;
         history.push({ role: "user", content: obsPayload, retainAcrossWindows: batchResults.some((r) => r.retainAcrossWindows) });
 
-        if (batchResults.length && batchResults.every((r) => r.terminate === true)) return finish("terminated_by_hook");
+        if (batchResults.some((r) => r.terminate === true)) return finish("terminated_by_hook");
         const steered = drainSteering();
         if (steered.length) {
           const sText = steered.join("；");

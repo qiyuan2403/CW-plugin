@@ -194,7 +194,7 @@ export function mountRphubP1Parity({ kernel, ui, aiConfigSignal }) {
     sel.addEventListener("change", () => {
       const st = RPHUB_IMAGE_STYLES.find(([v]) => `rphub:${v}` === sel.value);
       if (!st) return;
-      const setAndEmit = (id, v) => { const el = byId(id); if (el) { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); } };
+      const setAndEmit = (id, v) => { const el = byId(id); if (el) { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); } };
       setAndEmit("s-prof-name", st[1]);
       if (st[0] !== "custom") setAndEmit("s-prof-artist", st[2]);
       ui.toast(`已应用画风：${st[1]}`, "info");

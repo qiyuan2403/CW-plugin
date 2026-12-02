@@ -22,9 +22,15 @@ export function getUiTemplateValue(expr, scopes) {
   const meta = { this: top.value, ".": top.value, "@index": top.index, "@number": typeof top.index === "number" ? top.index + 1 : undefined, "@first": top.first, "@last": top.last, "@key": top.key };
   if (hasOwnKey(meta, raw)) return meta[raw];
 
-  let scopeIdx = scopes.length - 1, pathStr = raw;
-  if (pathStr.startsWith("root.")) { scopeIdx = 0; pathStr = pathStr.slice(5); }
-  else while (pathStr.startsWith("../") && scopeIdx > 0) { scopeIdx--; pathStr = pathStr.slice(3); }
+  let scopeIdx = scopes.length - 1, pathStr = raw, explicitScope = false;
+  if (pathStr.startsWith("root.")) { scopeIdx = 0; pathStr = pathStr.slice(5); explicitScope = true; }
+  else if (pathStr.startsWith("../")) {
+    explicitScope = true;
+    while (pathStr.startsWith("../")) {
+      if (scopeIdx <= 0) return undefined;
+      scopeIdx--; pathStr = pathStr.slice(3);
+    }
+  }
 
   const segs = splitUiTemplatePath(pathStr);
   if (!segs.length) return scopes[scopeIdx]?.value;
@@ -38,11 +44,13 @@ export function getUiTemplateValue(expr, scopes) {
     }
     return cur;
   };
-  for (let i = scopeIdx; i >= 0; i--) {
-    if (scopes[i]?.alias && segs[0] === scopes[i].alias) return walk(scopes[i].value, segs.slice(1));
+  if (!explicitScope) {
+    for (let i = scopeIdx; i >= 0; i--) {
+      if (scopes[i]?.alias && segs[0] === scopes[i].alias) return walk(scopes[i].value, segs.slice(1));
+    }
   }
   const val = walk(scopes[scopeIdx]?.value, segs);
-  return val !== undefined ? val : walk(scopes[0]?.value, segs);
+  return val !== undefined || explicitScope ? val : walk(scopes[0]?.value, segs);
 }
 
 function findMatchingClose(tpl, startPos) {
@@ -98,7 +106,8 @@ export const renderUiTemplateString = (template, data = {}) => renderScopes(Stri
 
 export function wrapSandboxPreviewHtml(renderedHtml) {
   const bridge = `<script>window.triggerSlash=function(c){try{window.parent.postMessage({type:"cw-ui-trigger-slash",command:String(c||"")},"*");}catch(e){}};document.addEventListener("click",function(e){var el=e.target&&e.target.closest?e.target.closest("[data-slash],[data-trigger-slash],[data-command]"):null;var c=el&&(el.getAttribute("data-slash")||el.getAttribute("data-trigger-slash")||el.getAttribute("data-command"));if(c){e.preventDefault();window.triggerSlash(c);}});<\/script>`;
-  return /<\/body>/i.test(renderedHtml)
-    ? renderedHtml.replace(/<\/body>/i, `${bridge}</body>`)
+  const lastBodyIdx = renderedHtml.search(/<\/body>(?![\s\S]*<\/body>)/i);
+  return lastBodyIdx >= 0
+    ? `${renderedHtml.slice(0, lastBodyIdx)}${bridge}${renderedHtml.slice(lastBodyIdx)}`
     : `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:12px;font-family:system-ui,sans-serif;}</style></head><body>${renderedHtml}${bridge}</body></html>`;
 }

@@ -62,7 +62,7 @@ export function fixAndParse(value) {
 export function replaceFirst(haystack, find, replacement) {
   const src = String(haystack || ""), needle = String(find || "");
   const idx = needle ? src.indexOf(needle) : -1;
-  return idx < 0 ? { ok: false, value: src } : { ok: true, value: src.slice(0, idx) + String(replacement || "") + src.slice(idx + needle.length) };
+  return idx < 0 ? { ok: false, value: src } : { ok: true, value: src.slice(0, idx) + String(replacement ?? "") + src.slice(idx + needle.length) };
 }
 
 export function flexMatch(needle, haystack) {
@@ -128,11 +128,11 @@ export function applyDiffsToCharacter(character = {}, pendingDiffs = []) {
     if (!diff?.selected || !diff.field || UNSAFE_DIFF_FIELDS.has(String(diff.field))) continue;
     try {
       if (diff.isFieldLevel) {
-        if (diff.itemIndex != null && Array.isArray(next[diff.field]) && diff.itemIndex >= 0 && diff.itemIndex < next[diff.field].length) {
+        if (Number.isInteger(diff.itemIndex) && Array.isArray(next[diff.field]) && diff.itemIndex >= 0 && diff.itemIndex < next[diff.field].length) {
           const parsed = fixAndParse(diff.replace);
           if (diff.field === "worldInfo") next.worldInfo[diff.itemIndex] = normalizeWorldbookEntry({ ...next.worldInfo[diff.itemIndex], ...parsed });
           else if (diff.field === "regexScripts") next.regexScripts[diff.itemIndex] = mergePreserveRegexScript(next.regexScripts[diff.itemIndex], parsed);
-          else if (diff.field === "uiTemplates") next.uiTemplates[diff.itemIndex] = normalizeUiTemplate(parsed);
+          else if (diff.field === "uiTemplates") next.uiTemplates[diff.itemIndex] = normalizeUiTemplate({ ...next.uiTemplates[diff.itemIndex], ...parsed });
           else continue;
           count++;
         } else if (TARGET_FIELDS.includes(diff.field)) {
@@ -159,12 +159,14 @@ export function applyDiffsToCharacter(character = {}, pendingDiffs = []) {
 }
 
 export function parseFindReplaceDiffs(rawText, cardData = {}) {
-  const re = /<{5,9}\s*FIND\s*\r?\n([\s\S]*?)\r?\n<{5,9}\s*END\s*\r?\n([\s\S]*?)\r?\n<{5,9}\s*REPLACE/g;
+  const re = /<{5,9}\s*FIND\s*\r?\n([\s\S]*?)\r?\n<{5,9}\s*END\s*\r?\n([\s\S]*?)(?:\r?\n)?<{5,9}\s*REPLACE/g;
   const ops = [];
   let m;
   while ((m = re.exec(String(rawText || ""))) !== null) {
+    const hdrMatch = m[1].match(/^###\s+([A-Za-z0-9_]+)\s*\r?\n/);
+    const explicitField = hdrMatch && FIND_REPLACE_FIELDS.find((f) => f.toLowerCase() === hdrMatch[1].toLowerCase());
     const findStr = m[1].replace(/^###\s+[^\n]+\n/, "");
-    const targetField = FIND_REPLACE_FIELDS.find((f) => cardData[f] && flexMatch(findStr, String(cardData[f])).ok) || "description";
+    const targetField = explicitField || FIND_REPLACE_FIELDS.find((f) => cardData[f] && flexMatch(findStr, String(cardData[f])).ok) || "description";
     ops.push({ op: "replace_text", field: targetField, find: findStr, replace: m[2] });
   }
   return ops;
