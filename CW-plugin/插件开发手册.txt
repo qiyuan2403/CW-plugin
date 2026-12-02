@@ -68,6 +68,9 @@ await cw.ui.toast("已读取：" + (card?.data?.name || "无"));
   ctx.verify.card(id)                      -> Promise<{ ok, errorCount, warningCount, issues, regexPreview, budget }>
   ctx.verify.regex(id, sampleText?)        -> Promise<{ scriptCount, appliedCount, matchedScripts, wipedOut, unclosedTags, renderedHtml }>
   ctx.verify.promptStack(id, text?, opts?) -> Promise<{ blockCount, totalApproxTokens, staticPrefixRatio, cacheBustWarnings, blocks }>
+  ctx.rphubSource.status() / probeUpdate() / sync() / importLocal(name, text) / search(q, opts?)
+  ctx.workspaces.list() / getActive() / create(name) / addRef(nsId, ref) / searchRefs(q, opts?)
+  ctx.skills.list() / getCatalog() / load(name) / upsert(sk) / importMarkdown(md) / toggle(id) / remove(id)
   ctx.snapshots.create(cardId, reason?)
   ctx.snapshots.list(cardId)
   ctx.snapshots.rollback(cardId, snapId)
@@ -113,6 +116,9 @@ await cw.ui.toast("已读取：" + (card?.data?.name || "无"));
   cw.cards.listMeta() / cw.cards.read(id)
   cw.worldbook.query(id, keyword?) / cw.worldbook.simulate(id, text, opts?)
   cw.verify.card(id) / cw.verify.regex(id, text?) / cw.verify.promptStack(id, text?, opts?)
+  cw.rphubSource.status() / cw.rphubSource.search(q, opts?)
+  cw.workspaces.list() / cw.workspaces.getActive() / cw.workspaces.searchRefs(q, opts?)
+  cw.skills.list() / cw.skills.getCatalog() / cw.skills.load(name)
   cw.kv.get(key) / cw.kv.set(key, value)
   cw.ui.toast(msg, type?)
 

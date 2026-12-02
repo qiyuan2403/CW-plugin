@@ -169,6 +169,9 @@ export function createPluginHost(kernel) {
       patch: kernel.patch,
       worldbook: kernel.worldbook,
       verify: kernel.verify,
+      rphubSource: kernel.rphubSource,
+      workspaces: kernel.workspaces,
+      skills: kernel.skills,
       snapshots: kernel.snapshots,
       blobs: kernel.blobs,
       ai: kernel.ai,
@@ -244,6 +247,9 @@ export function createPluginHost(kernel) {
           },
           worldbook: { query: (cid, kw) => ctx.worldbook.query(cid, kw), simulate: (cid, txt, opts) => ctx.worldbook.simulate(cid, txt, opts) },
           verify: { card: (cid) => ctx.verify.card(cid), regex: (cid, txt) => ctx.verify.regex(cid, txt), promptStack: (cid, txt, opts) => ctx.verify.promptStack(cid, txt, opts) },
+          rphubSource: { status: () => ctx.rphubSource.status(), search: (q, opts) => ctx.rphubSource.search(q, opts) },
+          workspaces: { list: () => ctx.workspaces.list(), getActive: () => ctx.workspaces.getActive(), searchRefs: (q, opts) => ctx.workspaces.searchRefs(q, opts) },
+          skills: { list: () => ctx.skills.list(), getCatalog: () => ctx.skills.getCatalog(), load: (name) => ctx.skills.load(name) },
           kv: { get: (k) => ctx.kv.get(k), set: (k, v) => ctx.kv.set(k, v) },
           ui: { toast: (m, t) => ctx.ui.toast(m, t) },
         });
@@ -297,6 +303,14 @@ export function createPluginHost(kernel) {
             else if (method === "verify.card") result = await ctx.verify.card(args[0]);
             else if (method === "verify.regex") result = await ctx.verify.regex(args[0], args[1]);
             else if (method === "verify.promptStack") result = await ctx.verify.promptStack(args[0], args[1], args[2]);
+            else if (method === "rphubSource.status") result = await ctx.rphubSource.status();
+            else if (method === "rphubSource.search") result = await ctx.rphubSource.search(args[0], args[1]);
+            else if (method === "workspaces.list") result = await ctx.workspaces.list();
+            else if (method === "workspaces.getActive") result = await ctx.workspaces.getActive();
+            else if (method === "workspaces.searchRefs") result = await ctx.workspaces.searchRefs(args[0], args[1]);
+            else if (method === "skills.list") result = await ctx.skills.list();
+            else if (method === "skills.getCatalog") result = await ctx.skills.getCatalog();
+            else if (method === "skills.load") result = await ctx.skills.load(args[0]);
             else if (method === "kv.get") result = await ctx.kv.get(args[0]);
             else if (method === "kv.set") result = await ctx.kv.set(args[0], args[1]);
             else if (method === "ui.toast") { ctx.ui.toast(args[0], args[1]); result = true; }
@@ -343,6 +357,9 @@ export function createPluginHost(kernel) {
             cards: Object.freeze({ listMeta: () => call("cards.listMeta"), read: (id) => call("cards.read", id) }),
             worldbook: Object.freeze({ query: (id, kw) => call("worldbook.query", id, kw), simulate: (id, txt, opts) => call("worldbook.simulate", id, txt, opts) }),
             verify: Object.freeze({ card: (id) => call("verify.card", id), regex: (id, txt) => call("verify.regex", id, txt), promptStack: (id, txt, opts) => call("verify.promptStack", id, txt, opts) }),
+            rphubSource: Object.freeze({ status: () => call("rphubSource.status"), search: (q, opts) => call("rphubSource.search", q, opts) }),
+            workspaces: Object.freeze({ list: () => call("workspaces.list"), getActive: () => call("workspaces.getActive"), searchRefs: (q, opts) => call("workspaces.searchRefs", q, opts) }),
+            skills: Object.freeze({ list: () => call("skills.list"), getCatalog: () => call("skills.getCatalog"), load: (name) => call("skills.load", name) }),
             kv: Object.freeze({ get: (k) => call("kv.get", k), set: (k, v) => call("kv.set", k, v) }),
             ui: Object.freeze({ toast: (m, t) => call("ui.toast", m, t) }),
           });

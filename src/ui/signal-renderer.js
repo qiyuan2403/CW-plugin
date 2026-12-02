@@ -1960,38 +1960,10 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
       $("f-plugin-js")?.click();
     }
     else if (act === "install-plugin-code") {
-      const normalizePluginCode = (raw) => String(raw || "").replace(/^\uFEFF/, "").trim().replace(/^<script[^>]*>\s*/i, "").replace(/\s*<\/script>$/i, "").trim();
-      const code = normalizePluginCode($("plugin-code-input")?.value);
-      if (!code) return;
+      const raw = $("plugin-code-input")?.value;
+      if (!String(raw || "").trim()) return;
       try {
-        const beforeIds = new Set(plugins.list().map((p) => p.id));
-        const useSandbox = !!$("plugin-sandbox-mode")?.checked;
-        const isHostShellPlugin = /\bCWPluginHost\s*\.\s*register\s*\(/.test(code);
-        if (useSandbox && isHostShellPlugin) {
-          toast("沙盒模式已开启，已拦截请求主壳权限的 CWPluginHost 插件；如确认信任，请取消勾选沙盒模式后重试", "error");
-          return;
-        }
-        const runSandboxed = Boolean(useSandbox && plugins.registerSandboxed);
-        if (runSandboxed) {
-          const pid = `sandbox_${Date.now().toString(36)}`;
-          plugins.registerSandboxed(pid, code);
-          await plugins.activate(pid);
-        } else {
-          const fn = new Function(code);
-          fn();
-        }
-        const newlyAdded = [];
-        for (const p of plugins.list()) {
-          if (!beforeIds.has(p.id)) {
-            if (!p.active) await plugins.activate(p.id);
-            newlyAdded.push(p.id);
-          }
-        }
-        const saved = (await kernel.kv.get("plugins", "installed")) || [];
-        const byId = new Map(saved.map((x) => [x.id, x]));
-        for (const id of newlyAdded) byId.set(id, { id, code, active: true, sandboxed: runSandboxed, savedAt: Date.now() });
-        await kernel.kv.set("plugins", "installed", [...byId.values()]);
-        renderPluginList();
+        await installAndPersistPluginCode(raw, { useSandbox: !!$("plugin-sandbox-mode")?.checked });
         toast("外部插件已安装、启用并持久化保存", "success");
       } catch (err) {
         toast(`插件执行失败: ${err.message}`, "error");
@@ -2178,34 +2150,11 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
       const code = await file.text();
       if ($("plugin-code-input")) $("plugin-code-input").value = code;
       try {
-        const beforeIds = new Set(plugins.list().map((p) => p.id));
         const useSandbox = !!$("plugin-sandbox-mode")?.checked;
-        const isHostShellPlugin = /\bCWPluginHost\s*\.\s*register\s*\(/.test(code);
-        if (useSandbox && isHostShellPlugin) {
-          toast("沙盒模式已开启，已拦截请求主壳权限的 CWPluginHost 插件；如确认信任，请取消勾选沙盒模式后重试", "error");
-          e.target.value = "";
-          return;
-        }
-        if (useSandbox && plugins.registerSandboxed) {
-          const pid = file.name.replace(/\.[^.]+$/, "");
-          plugins.registerSandboxed(pid, code);
-          await plugins.activate(pid);
-        } else {
-          new Function(code)();
-        }
-        const addedIds = [];
-        for (const p of plugins.list()) {
-          if (!beforeIds.has(p.id)) {
-            if (!p.active) await plugins.activate(p.id);
-            addedIds.push(p.id);
-          }
-        }
-        const saved = (await kernel.kv.get("plugins", "installed")) || [];
-        const byId = new Map(saved.map((x) => [x.id, x]));
-        const isSandboxed = Boolean(useSandbox && !isHostShellPlugin && plugins.registerSandboxed);
-        for (const pid of addedIds) byId.set(pid, { id: pid, code, active: true, sandboxed: isSandboxed, savedAt: Date.now() });
-        await kernel.kv.set("plugins", "installed", [...byId.values()]);
-        renderPluginList();
+        await installAndPersistPluginCode(code, {
+          useSandbox,
+          forcedId: useSandbox ? file.name.replace(/\.[^.]+$/, "") : "",
+        });
         toast(`已导入、启用并持久化插件：${file.name}`, "success");
       } catch (err) {
         toast(`插件导入失败: ${err.message}`, "error");

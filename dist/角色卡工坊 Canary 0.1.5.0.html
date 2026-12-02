@@ -138,7 +138,6 @@ button { cursor: pointer }
 @keyframes boxOut { to { opacity: 0; transform: translateY(8px) scale(0.97) } }
 
 .hidden { display: none !important }
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0 }
 
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { animation-duration: .01ms !important; transition-duration: .01ms !important }
@@ -323,9 +322,6 @@ button { cursor: pointer }
   border: 1px solid var(--bd);
   transition: transform .1s, background .12s, border-color .12s;
 }
-.chip-ok { color: var(--ok); background: var(--ok-s); border-color: transparent }
-.chip-err { color: var(--err); background: var(--err-s); border-color: transparent }
-.chip-ac { color: var(--accent); background: var(--accent-soft); border-color: transparent }
 
 .toggle {
   -webkit-appearance: none;
@@ -430,7 +426,6 @@ button { cursor: pointer }
 }
 .modal-body { padding: 16px 24px }
 .modal-foot { padding: 12px 24px 20px; display: flex; justify-content: flex-end; gap: 8px }
-.modal-box-lg { max-width: 900px }
 .modal-box-full { max-width: calc(100vw - 32px); height: calc(100vh - 32px); height: calc(100svh - 32px) }
 .maintainer-notice-head { align-items: flex-start; gap: 10px }
 .maintainer-notice-logo { width: 44px; height: 44px; flex-shrink: 0; margin-top: -4px }
@@ -503,7 +498,6 @@ button { cursor: pointer }
 .tab-item:hover { color: var(--tx) }
 .tab-item:active { transform: scale(0.96) }
 .tab-item.active { color: var(--accent); font-weight: 800 }
-.html-plugin-tab { flex: none; max-width: 240px; overflow: hidden; text-overflow: ellipsis }
 .tab-glider {
   position: absolute;
   top: 4px;
@@ -685,7 +679,6 @@ button { cursor: pointer }
 .form-row-h { display: flex; align-items: center; justify-content: space-between; gap: 12px }
 .form-grid-2 { display: grid; grid-template-columns: repeat(2,1fr); gap: 12px }
 .form-grid-3 { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px }
-.form-grid-4 { display: grid; grid-template-columns: repeat(4,1fr); gap: 12px }
 
 .summary-card {
   background: linear-gradient(135deg, var(--accent-soft), transparent);
@@ -714,93 +707,12 @@ button { cursor: pointer }
 .summary-kv b { color: var(--tx3); font-weight: 800; white-space: nowrap }
 .summary-kv span { color: var(--tx); font-weight: 700; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
-.cv-topology-graph {
-  position: relative;
-  min-height: 260px;
-  border: 1px solid var(--bd);
-  border-radius: var(--r-sm);
-  background: radial-gradient(circle at 15% 20%, var(--accent-soft), transparent 30%), var(--bg-soft);
-  overflow: hidden;
-  margin: 10px 0;
-}
-.cv-topology-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
-.cv-topology-edge { stroke: var(--accent); stroke-width: 2; stroke-linecap: round; opacity: .52; fill: none }
-.cv-topology-node {
-  position: absolute;
-  transform: translate(-50%,-50%);
-  min-width: 128px;
-  max-width: 180px;
-  padding: 10px 12px;
-  border: 1px solid var(--bd2);
-  border-radius: var(--r-sm);
-  background: var(--bg-card);
-  box-shadow: var(--sh1);
-  text-align: center;
-}
-.cv-topology-node strong { display: block; font-size: 12px; color: var(--tx); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.cv-topology-node span { display: block; margin-top: 3px; font-size: 10px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.cv-topology-node-root { border-color: var(--accent); color: var(--accent) }
-.cv-topology-node-active { border-color: var(--accent); background: var(--accent-soft) }
-.cv-topology-node-current { border-style: dashed }
-
-.drag-dots {
-  width: 16px;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: grab;
-  opacity: .4;
-  flex-shrink: 0;
-  border-radius: var(--r-xs);
-  transition: opacity .16s, background .16s;
-  touch-action: none;
-}
-.drag-dots:hover { opacity: .9; background: var(--bg-hover) }
-.drag-dots:active { cursor: grabbing; opacity: 1 }
-.drag-dots::before {
-  content: "";
-  width: 2.5px;
-  height: 2.5px;
-  border-radius: var(--r-full);
-  background: var(--tx3);
-  box-shadow: 4px 0 0 var(--tx3), 0 4px 0 var(--tx3), 4px 4px 0 var(--tx3), 0 8px 0 var(--tx3), 4px 8px 0 var(--tx3);
-}
-
-.drag-source { opacity: 0.18 !important; background: var(--accent-soft) !important; transition: opacity .15s ease !important }
-.drag-ghost {
-  position: fixed;
-  z-index: 10000;
-  pointer-events: none;
-  border: 1.5px solid var(--accent);
-  background: var(--bg-card);
-  border-radius: var(--r-sm);
-  box-shadow: 0 14px 42px rgba(0,0,0,0.13), 0 2px 8px rgba(0,0,0,0.07);
-  opacity: 0.94;
-  will-change: transform;
-}
-.drag-line {
-  position: fixed;
-  z-index: 9999;
-  pointer-events: none;
-  height: 2px;
-  background: var(--accent);
-  border-radius: 1px;
-  box-shadow: 0 0 8px var(--accent-mid);
-  opacity: 0;
-  transition: opacity .12s;
-  will-change: transform;
-}
-.drag-line.vis { opacity: 1 }
-
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.line-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
 .mono { font-family: ui-monospace, "SF Mono", Monaco, Consolas, monospace }
 .gap-4 { gap: 4px }
 .gap-6 { gap: 6px }
 .gap-8 { gap: 8px }
 .gap-12 { gap: 12px }
-.gap-16 { gap: 16px }
 .flex { display: flex }
 .flex-col { flex-direction: column }
 .items-c { align-items: center }
@@ -809,7 +721,6 @@ button { cursor: pointer }
 .flex-wrap { flex-wrap: wrap }
 .shrink-0 { flex-shrink: 0 }
 .w-full { width: 100% }
-.text-c { text-align: center }
 
 .app { display: flex; flex-direction: column; height: 100vh;height: 100dvh; height: 100svh; overflow: hidden }
 
@@ -853,7 +764,6 @@ button { cursor: pointer }
 .header-logo-svg-dark { display: none }
 [data-theme="dark"] .header-logo-svg-light { display: none }
 [data-theme="dark"] .header-logo-svg-dark { display: block }
-.header-logo-text { font-size: 15px; font-weight: 700; color: var(--tx) }
 .header-center { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; overflow: visible }
 .header-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0 }
 .header-center > .dropdown { flex: 1; min-width: 0 }
@@ -896,7 +806,6 @@ button { cursor: pointer }
 }
 .mode-pill:active { transform: scale(.96) }
 .mode-pill:hover { box-shadow: var(--sh1) }
-.mode-pill.is-diff { color: var(--accent); background: var(--accent-mid); border-color: var(--accent-str) }
 
 .main-wrap { flex: 1; display: flex; overflow: hidden; position: relative }
 
@@ -1159,11 +1068,6 @@ button { cursor: pointer }
 .entry-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1.5px }
 .entry-title { font-size: 12px; font-weight: 800; color: var(--tx); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2 }
 .entry-sub { font-size: 9.5px; color: var(--tx3); font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2 }
-.entry-preview { font-size: 10px; color: var(--tx2); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; line-height: 1.25 }
-.entry-meta { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 0 }
-.entry-meta .chip { height: 15px; line-height: 15px; font-size: 8.8px; padding: 0 4.5px; border-radius: 4px }
-.entry-idx { display: inline-flex; flex-direction: column; align-items: center; gap: 1px; flex-shrink: 0; min-width: 26px; align-self: flex-start }
-.entry-idx .badge { font-size: 9px; height: 15px; line-height: 15px; padding: 0 4px; max-width: 32px }
 
 .empty-state {
   display: flex;
@@ -1251,62 +1155,6 @@ button { cursor: pointer }
 .st-preset-select select:hover { border-color: var(--accent) }
 .st-preset-select select:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px var(--accent-soft) }
 
-.pm-item {
-  position: relative;
-  margin-bottom: 6px;
-  padding: 8px 10px;
-  background: var(--bg-card);
-  border: 1px solid var(--bd);
-  border-radius: var(--r-sm);
-  transition: border-color .18s, box-shadow .18s, transform .15s, opacity .15s;
-  cursor: default;
-}
-.pm-item:hover { border-color: var(--bd2); box-shadow: var(--sh1) }
-.pm-item.dragging {
-  opacity: 0.4;
-  border-color: var(--accent);
-  box-shadow: 0 4px 16px rgba(0,0,0,.15);
-  transform: scale(0.97);
-}
-.pm-item.drag-over-top { border-top: 2px solid var(--accent); padding-top: 6px }
-.pm-item.drag-over-bottom { border-bottom: 2px solid var(--accent); padding-bottom: 6px }
-.pm-drag-handle {
-  cursor: grab; display: flex; align-items: center; padding: 2px 4px;
-  color: var(--tx3); transition: color .15s; flex-shrink: 0; user-select: none;
-}
-.pm-drag-handle:hover { color: var(--accent) }
-.pm-drag-handle:active { cursor: grabbing }
-.pm-drag-handle svg { pointer-events: none }
-.pm-role-badge {
-  display: inline-flex; align-items: center; height: 18px; padding: 0 6px;
-  border-radius: var(--r-full); font-size: 9px; font-weight: 800;
-  text-transform: uppercase; letter-spacing: .3px; white-space: nowrap;
-}
-.pm-role-system { background: #e8f5e9; color: #2e7d32 }
-.pm-role-user { background: #e3f2fd; color: #1565c0 }
-.pm-role-assistant { background: #fce4ec; color: #c62828 }
-.pm-role-gen { background: var(--accent-soft); color: var(--accent) }
-.pm-role-diff { background: #fff3e0; color: #e65100 }
-.pm-role-both { background: #f3e5f5; color: #7b1fa2 }
-[data-theme="dark"] .pm-role-system { background: #1b5e2033; color: #66bb6a }
-[data-theme="dark"] .pm-role-user { background: #1565c033; color: #64b5f6 }
-[data-theme="dark"] .pm-role-assistant { background: #c6282833; color: #ef9a9a }
-[data-theme="dark"] .pm-role-gen { background: var(--accent-soft); color: var(--accent) }
-[data-theme="dark"] .pm-role-diff { background: #e6510033; color: #ffb74d }
-[data-theme="dark"] .pm-role-both { background: #7b1fa233; color: #ce93d8 }
-.pm-header {
-  display: flex; align-items: center; gap: 6px;
-}
-.pm-body {
-  margin-top: 6px;
-}
-.pm-expand-btn {
-  background: none; border: none; cursor: pointer; color: var(--tx3);
-  padding: 2px; display: flex; align-items: center; transition: color .15s, transform .2s;
-}
-.pm-expand-btn:hover { color: var(--accent) }
-.pm-expand-btn.expanded { transform: rotate(90deg) }
-
 .tags-wrap {
   display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; min-height: 36px;
   border: 1px solid var(--bd); border-radius: var(--r-sm); background: var(--bg-card);
@@ -1364,7 +1212,6 @@ button { cursor: pointer }
   animation: cardIn .25s cubic-bezier(.4,0,.2,1) both;
 }
 .diff-card.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 5px var(--accent-mid) }
-.diff-card.unsel { opacity: .55 }
 .diff-head {
   display: flex;
   align-items: center;
@@ -1409,10 +1256,6 @@ button { cursor: pointer }
   user-select: text;
 }
 .diff-col-body::-webkit-scrollbar { display: none }
-.diff-col.is-old .diff-col-body { opacity: .65; background: rgba(198,40,40,.03) }
-.diff-col.is-new .diff-col-body { background: rgba(46,125,50,.03) }
-[data-theme="dark"] .diff-col.is-old .diff-col-body { background: rgba(232,200,160,.03) }
-[data-theme="dark"] .diff-col.is-new .diff-col-body { background: rgba(232,200,160,.05) }
 .diff-join { display: none; border: 1px solid var(--bd2); border-radius: var(--r-sm); overflow: hidden; height: 24px }
 .diff-join-btn {
   padding: 0 10px;
@@ -1494,33 +1337,22 @@ button { cursor: pointer }
   .wi-sidebar::-webkit-scrollbar-track { background: transparent }
   .wi-sidebar::-webkit-scrollbar-thumb { background: var(--bd2); border-radius: 3px }
   .wi-sidebar::-webkit-scrollbar-thumb:hover { background: var(--tx3) }
-  .wi-sidebar .entry-preview { display: none }
-  .wi-sidebar .entry-meta { display: flex; flex-wrap: wrap }
   .wi-sidebar .entry-sub { font-size: 10px; max-height: 16px; overflow: hidden }
-  .wi-sidebar .entry-row.wi-active { background: var(--accent-soft); border-left: 3px solid var(--accent) }
   .wi-sidebar #wi-card { flex: 1; overflow-y: auto; scrollbar-width: none }
   .wi-sidebar #wi-card::-webkit-scrollbar { display: none }
   .wi-detail { display: flex; flex: 1; flex-direction: column; overflow-y: auto; padding: 16px 20px; scrollbar-width: none; min-width: 0 }
   .wi-detail::-webkit-scrollbar { display: none }
-  .wi-classic .wi-split { display: block; height: auto }
-  .wi-classic .wi-sidebar { width: 100%; min-width: 0; border-right: none }
-  .wi-classic .wi-sidebar .entry-preview { display: block }
-  .wi-classic .wi-sidebar .entry-meta { display: flex }
-  .wi-classic .wi-sidebar .entry-sub { font-size: inherit; max-height: none; overflow: visible }
-  .wi-classic .wi-detail { display: none }
 }
 
 @media (max-width: 767px) {
   .header-logo { display: none !important }
   .sidebar { display: none !important }
   .two-col { grid-template-columns: 1fr }
-  .form-grid-4 { grid-template-columns: repeat(2,1fr) }
   .summary-grid { grid-template-columns: 1fr }
   .card-body { padding: 16px }
   .modal-box { border-radius: var(--r-lg) }
   .avatar-lg { width: 160px; height: 220px; font-size: 42px }
   .diff-cols { grid-template-columns: 1fr }
-  .diff-col.mob-hide { display: none !important }
   .diff-col + .diff-col { border-left: 0; border-top: 1px solid var(--bd) }
   .diff-join { display: inline-flex }
 }
@@ -1539,18 +1371,11 @@ button { cursor: pointer }
   .form-grid-3 { grid-template-columns: repeat(2,1fr) }
 }
 
-.core2-sidebar-filter-focus{color:var(--accent)}
-
 .core2-progress-expand-row{display:flex;justify-content:flex-end;margin-top:6px}.core2-progress-panel{margin-top:8px;display:flex;flex-direction:column;gap:8px;max-height:min(40vh,320px);overflow:auto;border:1px solid var(--bd);border-radius:var(--r-md);padding:8px;background:var(--bg-card)}.core2-progress-pane .lbl{font-size:11px;font-weight:800;color:var(--tx3);margin-bottom:4px}.core2-progress-pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:11px;line-height:1.5;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--tx2);max-height:18vh;overflow:auto}
 
-.core2-sidebar-filter-wrap{padding:10px 12px 8px}.core2-sidebar-filter-wrap .form-input{width:100%;height:36px;padding:7px 10px;background:var(--bg-card);color:var(--tx);border:1px solid var(--bd);border-radius:var(--r-md);box-sizing:border-box}.content-scroll:has(#pane-world.active),.content-scroll:has(#pane-regex.active){overflow:hidden}.content-inner:has(#pane-world.active),.content-inner:has(#pane-regex.active){height:100%;min-height:0}#pane-world.active,#pane-regex.active{height:100%;min-height:0;overflow:hidden}#pane-world.active{display:flex;flex-direction:column}#pane-world .wi-split{display:flex;flex:1;height:100%;min-height:0;overflow:hidden}#pane-world .wi-sidebar{display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden!important}#pane-world .wi-sidebar>div:first-child,#wi-group-bar,#pane-regex>div:first-child,.core2-pagination{flex:none}#wi-card,#rx-card{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden!important}#wi-list,#rx-list{flex:1;min-height:0;overflow:hidden}#pane-regex.active{display:grid;grid-template-rows:auto minmax(0,1fr) auto}#wi-list.core2-pagination-overflow,#rx-list.core2-pagination-overflow{overflow-y:auto!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y}.core2-pagination{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin:8px 0}.core2-page-input{width:64px}.core2-page-status{min-width:64px;text-align:center;color:var(--tx3);font-size:12px}#wi-list .entry-row,#rx-list .entry-row{box-sizing:border-box;content-visibility:visible}#wi-list.core2-pagination-overflow .entry-row,#rx-list.core2-pagination-overflow .entry-row{min-height:var(--core2-readable-row-height)}#char-list-d,#char-list-m,#ui-list,.core2-pagination-overflow{-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y}.core2-pagination-probe{display:block}@media(max-width:767px){.core2-pagination{justify-content:center;margin-top:8px}#pane-world .wi-sidebar{width:100%;min-width:0;border-right:0}.content-scroll:has(#pane-world.active),.content-scroll:has(#pane-regex.active){padding-top:12px;padding-bottom:12px}}.core2-sidebar-empty{padding:24px 12px;text-align:center;color:var(--tx3);font-size:13px}.sidebar-item{touch-action:pan-y}.core2-reorder-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.core2-reorder-indicator{position:absolute;left:12px;right:12px;height:3px;background:var(--accent);z-index:8;pointer-events:none}.core2-reorder-ghost{position:fixed;z-index:10000;opacity:.86;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.28);background:var(--bg-card)}.core2-reordering{touch-action:none}.core2-reordering .sidebar-item[aria-grabbed="true"]{opacity:.42}
+.core2-sidebar-filter-wrap{padding:10px 12px 8px}.core2-sidebar-filter-wrap .form-input{width:100%;height:36px;padding:7px 10px;background:var(--bg-card);color:var(--tx);border:1px solid var(--bd);border-radius:var(--r-md);box-sizing:border-box}.content-scroll:has(#pane-world.active),.content-scroll:has(#pane-regex.active){overflow:hidden}.content-inner:has(#pane-world.active),.content-inner:has(#pane-regex.active){height:100%;min-height:0}#pane-world.active,#pane-regex.active{height:100%;min-height:0;overflow:hidden}#pane-world.active{display:flex;flex-direction:column}#pane-world .wi-split{display:flex;flex:1;height:100%;min-height:0;overflow:hidden}#pane-world .wi-sidebar{display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden!important}#pane-world .wi-sidebar>div:first-child,#wi-group-bar,#pane-regex>div:first-child,.core2-pagination{flex:none}#wi-card,#rx-card{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden!important}#wi-list,#rx-list{flex:1;min-height:0;overflow:hidden}#pane-regex.active{display:grid;grid-template-rows:auto minmax(0,1fr) auto}.core2-pagination{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin:8px 0}#wi-list .entry-row,#rx-list .entry-row{box-sizing:border-box;content-visibility:visible}#char-list-d,#char-list-m,#ui-list,.core2-pagination-overflow{-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y}@media(max-width:767px){.core2-pagination{justify-content:center;margin-top:8px}#pane-world .wi-sidebar{width:100%;min-width:0;border-right:0}.content-scroll:has(#pane-world.active),.content-scroll:has(#pane-regex.active){padding-top:12px;padding-bottom:12px}}.sidebar-item{touch-action:pan-y}
 
 @media(max-width:767px){.core2-pagination{min-height:54px;box-sizing:border-box}}
-
-#wi-list.core2-pagination-temporary-overflow{flex:none;overflow-y:auto!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y}
-
-.core2-reentry.tab-pane.active,.core2-reentry.s-pane.active,.modal-backdrop.core2-reentry .modal-box,.core2-reentry .entry-row,.modal-backdrop.core2-reentry .diff-card{animation-name:none!important}
-
 
 .s-tabs { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; gap: 4px; }
 .s-tabs::-webkit-scrollbar { display: none; }
@@ -1563,12 +1388,6 @@ button { cursor: pointer }
 
 #modal-preview { z-index: 1200 !important; }
 #modal-confirm { z-index: 1250 !important; }
-
-
-
-
-
-
 
 /* Pure 1-Screen-Per-Page Pagination (Zero inner scroll, fixed 52px row height) */
 .content-scroll:has(#pane-world.active), .content-scroll:has(#pane-regex.active) { overflow: hidden !important; }
@@ -5257,6 +5076,558 @@ function assembleCardPromptStack(cardData = {}, sampleText = "", { allowRecursio
   };
 }
 
+/* === src/kernel/rphub-source-index.js === */
+const RPHUB_SRC_KV_NS = "rphub_source";
+const RPHUB_SRC_DEFAULT_REPO = "STA1N156/RP-Hub";
+const RPHUB_SRC_DEFAULT_BRANCH = "main";
+const RPHUB_SRC_FILES = [
+  "character/index.html",
+  "assets/js/built-in-content.js",
+];
+
+function rphubSrcShortHash(str) {
+  let h = 2166136261 >>> 0;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+function rphubSrcExtractVersion(html) {
+  const m = String(html || "").match(/\bv?(\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?)\b/);
+  return m ? m[1] : "";
+}
+
+function rphubSrcChunkText(filename, text, maxChunkChars = 1400) {
+  const raw = String(text || "");
+  if (!raw.trim()) return [];
+  const lines = raw.split(/\r?\n/);
+  const chunks = [];
+  let buf = [];
+  let bufLen = 0;
+  let startLine = 1;
+
+  const flush = (endLine) => {
+    if (!buf.length) return;
+    const body = buf.join("\n").trim();
+    if (body) {
+      chunks.push({
+        file: filename,
+        startLine,
+        endLine,
+        text: body,
+        lower: body.toLowerCase(),
+      });
+    }
+    buf = [];
+    bufLen = 0;
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const isBoundary = /^(?:export\s+)?(?:async\s+)?function\s+|^(?:const|let|var)\s+[A-Z0-9_]{3,}\s*=|^<!--|^##+\s+/.test(line.trim());
+    if (bufLen > 400 && (isBoundary || bufLen + line.length > maxChunkChars)) {
+      flush(i);
+      startLine = i + 1;
+    }
+    buf.push(line);
+    bufLen += line.length + 1;
+  }
+  flush(lines.length);
+  return chunks;
+}
+
+async function rphubSrcFetchWithMirror(repo, branch, relPath) {
+  const urls = [
+    `https://cdn.jsdelivr.net/gh/${repo}@${branch}/${relPath}`,
+    `https://raw.githubusercontent.com/${repo}/${branch}/${relPath}`,
+  ];
+  let lastErr = null;
+  for (const url of urls) {
+    try {
+      const resp = await fetch(url, { cache: "no-cache" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return { text: await resp.text(), url, etag: resp.headers?.get?.("etag") || "" };
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error(`Failed to fetch ${relPath}`);
+}
+
+function createRphubSourceIndex({ kv }) {
+  async function loadMeta() {
+    return (await kv.get(RPHUB_SRC_KV_NS, "meta")) || null;
+  }
+
+  async function loadChunks() {
+    const list = await kv.get(RPHUB_SRC_KV_NS, "chunks");
+    return Array.isArray(list) ? list : [];
+  }
+
+  return Object.freeze({
+    async status() {
+      const meta = await loadMeta();
+      const chunks = await loadChunks();
+      return {
+        cached: Boolean(meta && chunks.length > 0),
+        repo: meta?.repo || RPHUB_SRC_DEFAULT_REPO,
+        branch: meta?.branch || RPHUB_SRC_DEFAULT_BRANCH,
+        sha: meta?.sha || "",
+        version: meta?.version || "",
+        updatedAt: meta?.updatedAt || null,
+        files: meta?.files || [],
+        chunkCount: chunks.length,
+        totalChars: meta?.totalChars || 0,
+      };
+    },
+
+    async probeUpdate({ repo = RPHUB_SRC_DEFAULT_REPO, branch = RPHUB_SRC_DEFAULT_BRANCH } = {}) {
+      const meta = await loadMeta();
+      // Primary: jsDelivr CDN (no 60 req/hr anonymous IP 403 rate limit)
+      let remoteTag = "";
+      let remoteDate = "";
+      let remoteMsg = "";
+      let via = "jsdelivr";
+
+      try {
+        const cdnUrl = `https://cdn.jsdelivr.net/gh/${repo}@${branch}/${RPHUB_SRC_FILES[0]}`;
+        const resp = await fetch(cdnUrl, { method: "HEAD", cache: "no-cache" });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const etag = String(resp.headers?.get?.("etag") || "").replace(/["W/]/g, "");
+        const lm = String(resp.headers?.get?.("last-modified") || "");
+        const cl = String(resp.headers?.get?.("content-length") || "");
+        remoteTag = etag || rphubSrcShortHash(`${lm}:${cl}`);
+        remoteDate = lm;
+        remoteMsg = cl ? `CDN 校验成功 (${Math.round(Number(cl) / 1024)} KB)` : "CDN 校验成功";
+      } catch {
+        // Fallback: GitHub API
+        via = "github-api";
+        const url = `https://api.github.com/repos/${repo}/commits/${branch}`;
+        const resp = await fetch(url, {
+          cache: "no-cache",
+          headers: { Accept: "application/vnd.github+json" },
+        });
+        if (!resp.ok) throw new Error(`版本探针失败: HTTP ${resp.status}`);
+        const data = await resp.json();
+        remoteTag = String(data?.sha || "");
+        remoteDate = data?.commit?.committer?.date || data?.commit?.author?.date || "";
+        remoteMsg = String(data?.commit?.message || "").split("\n")[0].slice(0, 120);
+      }
+
+      const localTag = meta?.remoteTag || meta?.sha || "";
+      return {
+        repo,
+        branch,
+        via,
+        localSha: localTag,
+        remoteSha: remoteTag,
+        remoteShortSha: remoteTag.slice(0, 8),
+        remoteDate,
+        remoteMsg,
+        hasUpdate: Boolean(remoteTag && remoteTag !== localTag),
+      };
+    },
+
+    async sync({ repo = RPHUB_SRC_DEFAULT_REPO, branch = RPHUB_SRC_DEFAULT_BRANCH, files = RPHUB_SRC_FILES } = {}) {
+      const allChunks = [];
+      const fetchedFiles = [];
+      let totalChars = 0;
+      let primaryEtag = "";
+      let detectedVersion = "";
+      let combinedHashSeed = "";
+
+      for (const rel of files) {
+        const { text, url, etag } = await rphubSrcFetchWithMirror(repo, branch, rel);
+        totalChars += text.length;
+        if (!primaryEtag && etag) primaryEtag = String(etag).replace(/["W/]/g, "");
+        if (!detectedVersion && rel.endsWith(".html")) detectedVersion = rphubSrcExtractVersion(text);
+        combinedHashSeed += `${rel}:${text.length}:${rphubSrcShortHash(text.slice(0, 4096))}|`;
+        fetchedFiles.push({ path: rel, chars: text.length, url });
+        allChunks.push(...rphubSrcChunkText(rel, text));
+      }
+
+      const contentHash = rphubSrcShortHash(combinedHashSeed);
+      const remoteTag = primaryEtag || contentHash;
+      const meta = {
+        repo,
+        branch,
+        sha: contentHash,
+        remoteTag,
+        version: detectedVersion,
+        updatedAt: Date.now(),
+        files: fetchedFiles,
+        totalChars,
+      };
+      await kv.set(RPHUB_SRC_KV_NS, "meta", meta);
+      await kv.set(RPHUB_SRC_KV_NS, "chunks", allChunks);
+      return {
+        ok: true,
+        sha: contentHash,
+        shortSha: contentHash.slice(0, 8),
+        version: detectedVersion,
+        fileCount: fetchedFiles.length,
+        chunkCount: allChunks.length,
+        totalChars,
+      };
+    },
+
+    async importLocal(filename, rawText) {
+      const name = String(filename || "local-rphub.html").trim();
+      const text = String(rawText || "");
+      if (!text.trim()) throw new Error("导入的源码内容为空");
+      const existingChunks = await loadChunks();
+      const kept = existingChunks.filter((c) => c.file !== name);
+      const added = rphubSrcChunkText(name, text);
+      const merged = [...kept, ...added];
+      const prevMeta = (await loadMeta()) || { repo: "local", branch: "local", files: [] };
+      const nextFiles = [
+        ...(prevMeta.files || []).filter((f) => f.path !== name),
+        { path: name, chars: text.length, url: "local" },
+      ];
+      const totalChars = nextFiles.reduce((s, f) => s + (f.chars || 0), 0);
+      const localHash = rphubSrcShortHash(`${name}:${text.length}:${text.slice(0, 2048)}`);
+      await kv.set(RPHUB_SRC_KV_NS, "meta", {
+        ...prevMeta,
+        sha: localHash,
+        remoteTag: localHash,
+        version: prevMeta.version || rphubSrcExtractVersion(text),
+        updatedAt: Date.now(),
+        files: nextFiles,
+        totalChars,
+      });
+      await kv.set(RPHUB_SRC_KV_NS, "chunks", merged);
+      return { ok: true, filename: name, addedChunks: added.length, totalChunks: merged.length };
+    },
+
+    async search(query, { maxHits = 6 } = {}) {
+      const q = String(query || "").trim();
+      if (!q) return { ok: false, error: "EMPTY_QUERY", hits: [] };
+      const chunks = await loadChunks();
+      if (!chunks.length) {
+        return { ok: false, error: "RPHUB_SOURCE_NOT_CACHED", hits: [] };
+      }
+      const tokens = q.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
+      const qLow = q.toLowerCase();
+      const scored = [];
+      for (const ch of chunks) {
+        const hay = ch.lower || String(ch.text || "").toLowerCase();
+        let score = 0;
+        if (hay.includes(qLow)) score += 10;
+        for (const tk of tokens) {
+          if (hay.includes(tk)) score += 3;
+        }
+        if (score > 0) {
+          scored.push({
+            file: ch.file,
+            startLine: ch.startLine,
+            endLine: ch.endLine,
+            score,
+            snippet: String(ch.text || "").slice(0, 700),
+          });
+        }
+      }
+      scored.sort((a, b) => b.score - a.score);
+      const limit = Math.max(1, Math.min(12, Number(maxHits) || 6));
+      return {
+        ok: true,
+        query: q,
+        totalMatches: scored.length,
+        hits: scored.slice(0, limit),
+      };
+    },
+
+    async clear() {
+      await kv.set(RPHUB_SRC_KV_NS, "meta", null);
+      await kv.set(RPHUB_SRC_KV_NS, "chunks", []);
+      return { ok: true };
+    },
+  });
+}
+
+/* === src/kernel/workspace-ns.js === */
+const WS_NS_KV = "workspaces";
+const WS_SKILLS_KV = "skills";
+const WS_ALLOWED_STAGES = new Set(["all", "worldbook", "regex", "ui", "agent"]);
+
+function wsUid(prefix) {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function parseMarkdownSkill(rawText, fallbackName = "未命名技能") {
+  const text = String(rawText || "").replace(/^\uFEFF/, "").trim();
+  let name = fallbackName;
+  let description = "";
+  let stages = ["all"];
+  let disableModelInvocation = false;
+  let body = text;
+
+  const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (fm) {
+    const header = fm[1];
+    body = fm[2].trim();
+    const nm = header.match(/^\s*name\s*:\s*(.+)$/m);
+    const ds = header.match(/^\s*description\s*:\s*(.+)$/m);
+    const st = header.match(/^\s*stages?\s*:\s*(.+)$/m);
+    const dmi = header.match(/^\s*disable-model-invocation\s*:\s*(true|false)\s*$/mi);
+    if (dmi) disableModelInvocation = dmi[1].toLowerCase() === "true";
+    if (nm) name = nm[1].trim().replace(/^["']|["']$/g, "");
+    if (ds) description = ds[1].trim().replace(/^["']|["']$/g, "");
+    if (st) {
+      const parsedStages = st[1]
+        .replace(/[\[\]]/g, "")
+        .split(/[,，\s]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => WS_ALLOWED_STAGES.has(s));
+      if (parsedStages.length) stages = [...new Set(parsedStages)];
+    }
+  }
+  return { name, description, stages, disableModelInvocation, content: body };
+}
+
+function createWorkspaceNamespaceStore({ kv }) {
+  async function loadAll() {
+    const list = await kv.get(WS_NS_KV, "list");
+    if (Array.isArray(list) && list.length > 0) return list;
+    const def = [{
+      id: "default",
+      name: "默认工作区",
+      cardIds: [],
+      refs: [],
+      skillIds: [],
+      updatedAt: Date.now(),
+    }];
+    await kv.set(WS_NS_KV, "list", def);
+    await kv.set(WS_NS_KV, "active", "default");
+    return def;
+  }
+
+  async function saveAll(list) {
+    await kv.set(WS_NS_KV, "list", list);
+  }
+
+  return Object.freeze({
+    async list() {
+      const all = await loadAll();
+      return all.map((ns) => ({
+        id: ns.id,
+        name: ns.name,
+        cardCount: (ns.cardIds || []).length,
+        refCount: (ns.refs || []).length,
+        skillCount: (ns.skillIds || []).length,
+        updatedAt: ns.updatedAt,
+      }));
+    },
+
+    async getActiveId() {
+      const id = await kv.get(WS_NS_KV, "active");
+      const all = await loadAll();
+      if (id && all.some((x) => x.id === id)) return id;
+      return all[0].id;
+    },
+
+    async getActive() {
+      const id = await this.getActiveId();
+      const all = await loadAll();
+      return structuredClone(all.find((x) => x.id === id) || all[0]);
+    },
+
+    async setActive(id) {
+      const all = await loadAll();
+      if (!all.some((x) => x.id === id)) throw new Error(`Namespace not found: ${id}`);
+      await kv.set(WS_NS_KV, "active", id);
+      return this.getActive();
+    },
+
+    async create(name) {
+      const label = String(name || "").trim();
+      if (!label) throw new Error("命名空间名称不能为空");
+      const all = await loadAll();
+      const ns = {
+        id: wsUid("ns"),
+        name: label,
+        cardIds: [],
+        refs: [],
+        skillIds: [],
+        updatedAt: Date.now(),
+      };
+      all.push(ns);
+      await saveAll(all);
+      await kv.set(WS_NS_KV, "active", ns.id);
+      return structuredClone(ns);
+    },
+
+    async remove(id) {
+      if (id === "default") throw new Error("默认工作区不可删除");
+      const all = await loadAll();
+      const next = all.filter((x) => x.id !== id);
+      await saveAll(next);
+      const activeId = await kv.get(WS_NS_KV, "active");
+      if (activeId === id) await kv.set(WS_NS_KV, "active", "default");
+      return { ok: true };
+    },
+
+    async addRef(nsId, { name, kind = "text", content = "" } = {}) {
+      const all = await loadAll();
+      const targetId = nsId || (await this.getActiveId());
+      const ns = all.find((x) => x.id === targetId);
+      if (!ns) throw new Error(`Namespace not found: ${targetId}`);
+      const text = String(content || "");
+      if (!text.trim()) throw new Error("参考资料内容不能为空");
+      const ref = {
+        id: wsUid("ref"),
+        name: String(name || "未命名参考资料").trim(),
+        kind: ["text", "card", "source"].includes(kind) ? kind : "text",
+        content: text,
+        chars: text.length,
+        addedAt: Date.now(),
+      };
+      ns.refs = [...(ns.refs || []), ref];
+      ns.updatedAt = Date.now();
+      await saveAll(all);
+      return structuredClone(ref);
+    },
+
+    async removeRef(nsId, refId) {
+      const all = await loadAll();
+      const targetId = nsId || (await this.getActiveId());
+      const ns = all.find((x) => x.id === targetId);
+      if (!ns) throw new Error(`Namespace not found: ${targetId}`);
+      ns.refs = (ns.refs || []).filter((r) => r.id !== refId);
+      ns.updatedAt = Date.now();
+      await saveAll(all);
+      return { ok: true };
+    },
+
+    async searchRefs(query, { nsId = null, maxHits = 10 } = {}) {
+      const q = String(query || "").trim();
+      if (!q) return { ok: false, error: "EMPTY_QUERY", hits: [] };
+      const all = await loadAll();
+      const targetId = nsId || (await this.getActiveId());
+      const ns = all.find((x) => x.id === targetId);
+      if (!ns || !ns.refs?.length) return { ok: true, namespace: ns?.name || targetId, totalHits: 0, hits: [] };
+
+      const qLow = q.toLowerCase();
+      const limit = Math.max(1, Math.min(20, Number(maxHits) || 10));
+      const hits = [];
+      for (const ref of ns.refs) {
+        if (hits.length >= limit) break;
+        const text = String(ref.content || "");
+        const idx = text.toLowerCase().indexOf(qLow);
+        if (idx >= 0) {
+          const start = Math.max(0, idx - 60);
+          const end = Math.min(text.length, idx + q.length + 180);
+          hits.push({
+            refId: ref.id,
+            name: ref.name,
+            kind: ref.kind,
+            offset: idx,
+            snippet: text.slice(start, end),
+          });
+        }
+      }
+      return { ok: true, namespace: ns.name, totalHits: hits.length, hits };
+    },
+  });
+}
+
+function createMarkdownSkillsStore({ kv }) {
+  async function loadAll() {
+    const list = await kv.get(WS_SKILLS_KV, "list");
+    return Array.isArray(list) ? list : [];
+  }
+
+  async function saveAll(list) {
+    await kv.set(WS_SKILLS_KV, "list", list);
+  }
+
+  return Object.freeze({
+    async list() {
+      return structuredClone(await loadAll());
+    },
+
+    async upsert({ id = "", name = "", description = "", enabled = true, disableModelInvocation = false, content = "" } = {}) {
+      const text = String(content || "").trim();
+      if (!text) throw new Error("技能正文不能为空");
+      const cleanName = String(name || "unnamed-skill").trim();
+      const all = await loadAll();
+      const skillId = id || wsUid("skill");
+      const entry = {
+        id: skillId,
+        name: cleanName,
+        description: String(description || "").trim(),
+        enabled: enabled !== false,
+        disableModelInvocation: Boolean(disableModelInvocation),
+        content: text,
+        chars: text.length,
+        updatedAt: Date.now(),
+      };
+      const existingIdx = all.findIndex((x) => x.id === skillId || x.name.toLowerCase() === cleanName.toLowerCase());
+      if (existingIdx >= 0) {
+        entry.id = all[existingIdx].id;
+        all[existingIdx] = entry;
+      } else {
+        all.push(entry);
+      }
+      await saveAll(all);
+      return structuredClone(entry);
+    },
+
+    async importMarkdown(rawText, { fallbackName = "imported-skill" } = {}) {
+      const parsed = parseMarkdownSkill(rawText, fallbackName);
+      return this.upsert({
+        name: parsed.name,
+        description: parsed.description,
+        enabled: true,
+        disableModelInvocation: Boolean(parsed.disableModelInvocation),
+        content: parsed.content,
+      });
+    },
+
+    async toggle(id, enabled) {
+      const all = await loadAll();
+      const target = all.find((x) => x.id === id);
+      if (!target) throw new Error(`Skill not found: ${id}`);
+      target.enabled = typeof enabled === "boolean" ? enabled : !target.enabled;
+      target.updatedAt = Date.now();
+      await saveAll(all);
+      return structuredClone(target);
+    },
+
+    async remove(id) {
+      const all = await loadAll();
+      await saveAll(all.filter((x) => x.id !== id));
+      return { ok: true };
+    },
+
+    // Progressive disclosure Layer 1: ultra-lightweight catalog (name + description only, zero body bloat)
+    async getCatalog() {
+      const all = await loadAll();
+      return all
+        .filter((s) => s.enabled !== false && !s.disableModelInvocation)
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          description: s.description || "按需加载此技能的完整指令。",
+          chars: s.chars || String(s.content || "").length,
+        }));
+    },
+
+    // Progressive disclosure Layer 2: on-demand full body load by exact or case-insensitive name
+    async load(nameOrId) {
+      const q = String(nameOrId || "").trim().toLowerCase();
+      if (!q) return null;
+      const all = await loadAll();
+      const hit =
+        all.find((s) => s.enabled !== false && (s.name.toLowerCase() === q || s.id === nameOrId)) ||
+        all.find((s) => s.enabled !== false && s.name.toLowerCase().includes(q));
+      return hit ? structuredClone(hit) : null;
+    },
+  });
+}
+
 /* === src/storage/dexie-schema.js === */
 const CW_DB_NAME = "CW_OS_V2";
 
@@ -5873,12 +6244,19 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     delete: (ns, key) => storage.kvDelete(ns, key),
   });
 
+  const rphubSource = createRphubSourceIndex({ kv });
+  const workspaces = createWorkspaceNamespaceStore({ kv });
+  const skills = createMarkdownSkillsStore({ kv });
+
   return Object.freeze({
     blobs,
     cards,
     patch,
     worldbook,
     verify,
+    rphubSource,
+    workspaces,
+    skills,
     snapshots,
     ai,
     kv,
@@ -6230,6 +6608,9 @@ function createPluginHost(kernel) {
       patch: kernel.patch,
       worldbook: kernel.worldbook,
       verify: kernel.verify,
+      rphubSource: kernel.rphubSource,
+      workspaces: kernel.workspaces,
+      skills: kernel.skills,
       snapshots: kernel.snapshots,
       blobs: kernel.blobs,
       ai: kernel.ai,
@@ -6305,6 +6686,9 @@ function createPluginHost(kernel) {
           },
           worldbook: { query: (cid, kw) => ctx.worldbook.query(cid, kw), simulate: (cid, txt, opts) => ctx.worldbook.simulate(cid, txt, opts) },
           verify: { card: (cid) => ctx.verify.card(cid), regex: (cid, txt) => ctx.verify.regex(cid, txt), promptStack: (cid, txt, opts) => ctx.verify.promptStack(cid, txt, opts) },
+          rphubSource: { status: () => ctx.rphubSource.status(), search: (q, opts) => ctx.rphubSource.search(q, opts) },
+          workspaces: { list: () => ctx.workspaces.list(), getActive: () => ctx.workspaces.getActive(), searchRefs: (q, opts) => ctx.workspaces.searchRefs(q, opts) },
+          skills: { list: () => ctx.skills.list(), getCatalog: () => ctx.skills.getCatalog(), load: (name) => ctx.skills.load(name) },
           kv: { get: (k) => ctx.kv.get(k), set: (k, v) => ctx.kv.set(k, v) },
           ui: { toast: (m, t) => ctx.ui.toast(m, t) },
         });
@@ -6358,6 +6742,14 @@ function createPluginHost(kernel) {
             else if (method === "verify.card") result = await ctx.verify.card(args[0]);
             else if (method === "verify.regex") result = await ctx.verify.regex(args[0], args[1]);
             else if (method === "verify.promptStack") result = await ctx.verify.promptStack(args[0], args[1], args[2]);
+            else if (method === "rphubSource.status") result = await ctx.rphubSource.status();
+            else if (method === "rphubSource.search") result = await ctx.rphubSource.search(args[0], args[1]);
+            else if (method === "workspaces.list") result = await ctx.workspaces.list();
+            else if (method === "workspaces.getActive") result = await ctx.workspaces.getActive();
+            else if (method === "workspaces.searchRefs") result = await ctx.workspaces.searchRefs(args[0], args[1]);
+            else if (method === "skills.list") result = await ctx.skills.list();
+            else if (method === "skills.getCatalog") result = await ctx.skills.getCatalog();
+            else if (method === "skills.load") result = await ctx.skills.load(args[0]);
             else if (method === "kv.get") result = await ctx.kv.get(args[0]);
             else if (method === "kv.set") result = await ctx.kv.set(args[0], args[1]);
             else if (method === "ui.toast") { ctx.ui.toast(args[0], args[1]); result = true; }
@@ -6404,6 +6796,9 @@ function createPluginHost(kernel) {
             cards: Object.freeze({ listMeta: () => call("cards.listMeta"), read: (id) => call("cards.read", id) }),
             worldbook: Object.freeze({ query: (id, kw) => call("worldbook.query", id, kw), simulate: (id, txt, opts) => call("worldbook.simulate", id, txt, opts) }),
             verify: Object.freeze({ card: (id) => call("verify.card", id), regex: (id, txt) => call("verify.regex", id, txt), promptStack: (id, txt, opts) => call("verify.promptStack", id, txt, opts) }),
+            rphubSource: Object.freeze({ status: () => call("rphubSource.status"), search: (q, opts) => call("rphubSource.search", q, opts) }),
+            workspaces: Object.freeze({ list: () => call("workspaces.list"), getActive: () => call("workspaces.getActive"), searchRefs: (q, opts) => call("workspaces.searchRefs", q, opts) }),
+            skills: Object.freeze({ list: () => call("skills.list"), getCatalog: () => call("skills.getCatalog"), load: (name) => call("skills.load", name) }),
             kv: Object.freeze({ get: (k) => call("kv.get", k), set: (k, v) => call("kv.set", k, v) }),
             ui: Object.freeze({ toast: (m, t) => call("ui.toast", m, t) }),
           });
@@ -6558,6 +6953,24 @@ function normalizeNativeToolCalls(rawList) {
   return out;
 }
 
+function normalizeApiUsage(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const input = Number(raw.prompt_tokens ?? raw.input_tokens ?? 0) || 0;
+  const output = Number(raw.completion_tokens ?? raw.output_tokens ?? 0) || 0;
+  const cacheRead = Number(
+    raw.prompt_tokens_details?.cached_tokens ??
+    raw.prompt_cache_hit_tokens ??
+    raw.cache_read_input_tokens ??
+    0
+  ) || 0;
+  const cacheWrite = Number(
+    raw.cache_creation_input_tokens ??
+    0
+  ) || 0;
+  if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) return null;
+  return { input, output, cacheRead, cacheWrite, total: Number(raw.total_tokens || (input + output)) || 0 };
+}
+
 function createOpenAiDriver({ getConfig }) {
   return async function aiDriver(req, { getSecret }) {
     const cfg = getConfig();
@@ -6576,6 +6989,9 @@ function createOpenAiDriver({ getConfig }) {
     if (Array.isArray(req.tools) && req.tools.length > 0) {
       bodyObj.tools = req.tools;
       if (req.tool_choice !== undefined) bodyObj.tool_choice = req.tool_choice;
+    }
+    if (req.stream !== false && req.includeUsage) {
+      bodyObj.stream_options = { include_usage: true };
     }
 
     const resp = await fetch(`${baseUrl}/chat/completions`, {
@@ -6603,7 +7019,7 @@ function createOpenAiDriver({ getConfig }) {
       if (!split.output && think && toolCalls.length === 0) {
         throw new Error("模型仅返回了思考内容而未输出正文，请重试或切换模型");
       }
-      return { text: rawText, think, output: split.output, toolCalls };
+      return { text: rawText, think, output: split.output, toolCalls, usage: normalizeApiUsage(data.usage) };
     }
 
     const reader = resp.body.getReader();
@@ -6614,6 +7030,7 @@ function createOpenAiDriver({ getConfig }) {
     let sseError = null;
     let lastEmit = 0;
     const streamToolMap = new Map();
+    let streamUsage = null;
 
     function processLine(line) {
       const trimmed = line.trim();
@@ -6626,6 +7043,7 @@ function createOpenAiDriver({ getConfig }) {
           sseError = parsed.error.message || JSON.stringify(parsed.error);
           return;
         }
+        if (parsed.usage) streamUsage = normalizeApiUsage(parsed.usage) || streamUsage;
         const choice = parsed.choices?.[0] || {};
         const delta = choice.delta || {};
         const reasonDelta = extractReasoningDelta(delta);
@@ -6685,7 +7103,7 @@ function createOpenAiDriver({ getConfig }) {
     if (!finalSplit.output && finalThink && toolCalls.length === 0) {
       throw new Error("模型仅返回了思考内容而未输出正文，请重试或切换模型");
     }
-    const res = { text: outBuf, think: finalThink, output: finalSplit.output, toolCalls };
+    const res = { text: outBuf, think: finalThink, output: finalSplit.output, toolCalls, usage: streamUsage };
     if (req.onChunk) req.onChunk(res);
     return res;
   };
@@ -9591,38 +10009,10 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent
       $("f-plugin-js")?.click();
     }
     else if (act === "install-plugin-code") {
-      const normalizePluginCode = (raw) => String(raw || "").replace(/^\uFEFF/, "").trim().replace(/^<script[^>]*>\s*/i, "").replace(/\s*<\/script>$/i, "").trim();
-      const code = normalizePluginCode($("plugin-code-input")?.value);
-      if (!code) return;
+      const raw = $("plugin-code-input")?.value;
+      if (!String(raw || "").trim()) return;
       try {
-        const beforeIds = new Set(plugins.list().map((p) => p.id));
-        const useSandbox = !!$("plugin-sandbox-mode")?.checked;
-        const isHostShellPlugin = /\bCWPluginHost\s*\.\s*register\s*\(/.test(code);
-        if (useSandbox && isHostShellPlugin) {
-          toast("沙盒模式已开启，已拦截请求主壳权限的 CWPluginHost 插件；如确认信任，请取消勾选沙盒模式后重试", "error");
-          return;
-        }
-        const runSandboxed = Boolean(useSandbox && plugins.registerSandboxed);
-        if (runSandboxed) {
-          const pid = `sandbox_${Date.now().toString(36)}`;
-          plugins.registerSandboxed(pid, code);
-          await plugins.activate(pid);
-        } else {
-          const fn = new Function(code);
-          fn();
-        }
-        const newlyAdded = [];
-        for (const p of plugins.list()) {
-          if (!beforeIds.has(p.id)) {
-            if (!p.active) await plugins.activate(p.id);
-            newlyAdded.push(p.id);
-          }
-        }
-        const saved = (await kernel.kv.get("plugins", "installed")) || [];
-        const byId = new Map(saved.map((x) => [x.id, x]));
-        for (const id of newlyAdded) byId.set(id, { id, code, active: true, sandboxed: runSandboxed, savedAt: Date.now() });
-        await kernel.kv.set("plugins", "installed", [...byId.values()]);
-        renderPluginList();
+        await installAndPersistPluginCode(raw, { useSandbox: !!$("plugin-sandbox-mode")?.checked });
         toast("外部插件已安装、启用并持久化保存", "success");
       } catch (err) {
         toast(`插件执行失败: ${err.message}`, "error");
@@ -9809,34 +10199,11 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent
       const code = await file.text();
       if ($("plugin-code-input")) $("plugin-code-input").value = code;
       try {
-        const beforeIds = new Set(plugins.list().map((p) => p.id));
         const useSandbox = !!$("plugin-sandbox-mode")?.checked;
-        const isHostShellPlugin = /\bCWPluginHost\s*\.\s*register\s*\(/.test(code);
-        if (useSandbox && isHostShellPlugin) {
-          toast("沙盒模式已开启，已拦截请求主壳权限的 CWPluginHost 插件；如确认信任，请取消勾选沙盒模式后重试", "error");
-          e.target.value = "";
-          return;
-        }
-        if (useSandbox && plugins.registerSandboxed) {
-          const pid = file.name.replace(/\.[^.]+$/, "");
-          plugins.registerSandboxed(pid, code);
-          await plugins.activate(pid);
-        } else {
-          new Function(code)();
-        }
-        const addedIds = [];
-        for (const p of plugins.list()) {
-          if (!beforeIds.has(p.id)) {
-            if (!p.active) await plugins.activate(p.id);
-            addedIds.push(p.id);
-          }
-        }
-        const saved = (await kernel.kv.get("plugins", "installed")) || [];
-        const byId = new Map(saved.map((x) => [x.id, x]));
-        const isSandboxed = Boolean(useSandbox && !isHostShellPlugin && plugins.registerSandboxed);
-        for (const pid of addedIds) byId.set(pid, { id: pid, code, active: true, sandboxed: isSandboxed, savedAt: Date.now() });
-        await kernel.kv.set("plugins", "installed", [...byId.values()]);
-        renderPluginList();
+        await installAndPersistPluginCode(code, {
+          useSandbox,
+          forcedId: useSandbox ? file.name.replace(/\.[^.]+$/, "") : "",
+        });
         toast(`已导入、启用并持久化插件：${file.name}`, "success");
       } catch (err) {
         toast(`插件导入失败: ${err.message}`, "error");

@@ -4,6 +4,8 @@ import { createSecretVault } from "./secret-vault.js";
 import { exportRphubCard, normalizeRphubImport } from "./compat/rphub-profile.js";
 import { TARGET_FIELDS, flexMatch, replaceFirst } from "./patch-engine.js";
 import { simulateCardWorldbook, verifyCardDomain, simulateRegexPipeline, assembleCardPromptStack } from "./card-verifier.js";
+import { createRphubSourceIndex } from "./rphub-source-index.js";
+import { createWorkspaceNamespaceStore, createMarkdownSkillsStore } from "./workspace-ns.js";
 import { createMemoryStorageHAL } from "../storage/dexie-schema.js";
 
 const ALLOWED_CARD_PATCH_FIELDS = new Set(TARGET_FIELDS);
@@ -378,12 +380,19 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     delete: (ns, key) => storage.kvDelete(ns, key),
   });
 
+  const rphubSource = createRphubSourceIndex({ kv });
+  const workspaces = createWorkspaceNamespaceStore({ kv });
+  const skills = createMarkdownSkillsStore({ kv });
+
   return Object.freeze({
     blobs,
     cards,
     patch,
     worldbook,
     verify,
+    rphubSource,
+    workspaces,
+    skills,
     snapshots,
     ai,
     kv,

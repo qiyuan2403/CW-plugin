@@ -72,6 +72,24 @@ function normalizeNativeToolCalls(rawList) {
   return out;
 }
 
+function normalizeApiUsage(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const input = Number(raw.prompt_tokens ?? raw.input_tokens ?? 0) || 0;
+  const output = Number(raw.completion_tokens ?? raw.output_tokens ?? 0) || 0;
+  const cacheRead = Number(
+    raw.prompt_tokens_details?.cached_tokens ??
+    raw.prompt_cache_hit_tokens ??
+    raw.cache_read_input_tokens ??
+    0
+  ) || 0;
+  const cacheWrite = Number(
+    raw.cache_creation_input_tokens ??
+    0
+  ) || 0;
+  if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) return null;
+  return { input, output, cacheRead, cacheWrite, total: Number(raw.total_tokens || (input + output)) || 0 };
+}
+
 export function createOpenAiDriver({ getConfig }) {
   return async function aiDriver(req, { getSecret }) {
     const cfg = getConfig();
@@ -90,6 +108,9 @@ export function createOpenAiDriver({ getConfig }) {
     if (Array.isArray(req.tools) && req.tools.length > 0) {
       bodyObj.tools = req.tools;
       if (req.tool_choice !== undefined) bodyObj.tool_choice = req.tool_choice;
+    }
+    if (req.stream !== false && req.includeUsage) {
+      bodyObj.stream_options = { include_usage: true };
     }
 
     const resp = await fetch(`${baseUrl}/chat/completions`, {
@@ -117,7 +138,7 @@ export function createOpenAiDriver({ getConfig }) {
       if (!split.output && think && toolCalls.length === 0) {
         throw new Error("模型仅返回了思考内容而未输出正文，请重试或切换模型");
       }
-      return { text: rawText, think, output: split.output, toolCalls };
+      return { text: rawText, think, output: split.output, toolCalls, usage: normalizeApiUsage(data.usage) };
     }
 
     const reader = resp.body.getReader();
@@ -128,6 +149,7 @@ export function createOpenAiDriver({ getConfig }) {
     let sseError = null;
     let lastEmit = 0;
     const streamToolMap = new Map();
+    let streamUsage = null;
 
     function processLine(line) {
       const trimmed = line.trim();
@@ -140,6 +162,7 @@ export function createOpenAiDriver({ getConfig }) {
           sseError = parsed.error.message || JSON.stringify(parsed.error);
           return;
         }
+        if (parsed.usage) streamUsage = normalizeApiUsage(parsed.usage) || streamUsage;
         const choice = parsed.choices?.[0] || {};
         const delta = choice.delta || {};
         const reasonDelta = extractReasoningDelta(delta);
@@ -199,7 +222,7 @@ export function createOpenAiDriver({ getConfig }) {
     if (!finalSplit.output && finalThink && toolCalls.length === 0) {
       throw new Error("模型仅返回了思考内容而未输出正文，请重试或切换模型");
     }
-    const res = { text: outBuf, think: finalThink, output: finalSplit.output, toolCalls };
+    const res = { text: outBuf, think: finalThink, output: finalSplit.output, toolCalls, usage: streamUsage };
     if (req.onChunk) req.onChunk(res);
     return res;
   };
