@@ -804,12 +804,12 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
       return;
     }
     box.innerHTML = ids.map((st) => `
-      <div class="entry-row">
-        <div class="entry-main">
-          <div class="entry-title">${esc(st.id)}</div>
-          <div class="entry-sub">${st.active ? `运行中 · 句柄 ${st.handles}` : "已停用"}${st.sandboxed ? " · 沙箱隔离" : " · 主上下文"}</div>
+      <div class="entry-row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:default;">
+        <div class="entry-main" style="flex:1;min-width:0;">
+          <div class="entry-title" style="white-space:normal;word-break:break-word;line-height:1.35;">${esc(st.id)}</div>
+          <div class="entry-sub" style="white-space:normal;word-break:break-word;line-height:1.4;margin-top:2px;">${st.active ? `运行中 · 句柄 ${st.handles}` : "已停用"}${st.sandboxed ? " · 沙箱隔离" : " · 主上下文"}</div>
         </div>
-        <div style="display:flex;gap:6px;"><button class="btn btn-o btn-sm" data-toggle-plugin="${esc(st.id)}">${st.active ? "停用" : "启用"}</button><button class="btn btn-o btn-sm" data-remove-plugin="${esc(st.id)}" style="color:var(--err);">卸载</button></div>
+        <div style="display:flex;gap:6px;flex-shrink:0;"><button class="btn btn-o btn-sm" data-toggle-plugin="${esc(st.id)}">${st.active ? "停用" : "启用"}</button><button class="btn btn-o btn-sm" data-remove-plugin="${esc(st.id)}" style="color:var(--err);">卸载</button></div>
       </div>
     `).join("");
   }
@@ -851,13 +851,13 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
       const isInstalled = installedIds.has(it.id);
       const modeLabel = it.mode === "sandbox" ? "沙盒" : "主壳";
       return `
-        <div class="entry-row">
-          <div class="entry-main">
-            <div class="entry-title">${esc(it.name || it.id)} <span class="muted" style="font-weight:400;font-size:12px;">v${esc(it.version || "1.0.0")} · ${modeLabel}</span></div>
-            <div class="entry-sub">${esc(it.description || "")}</div>
+        <div class="entry-row" style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;cursor:default;padding:10px 8px;">
+          <div class="entry-main" style="flex:1;min-width:0;">
+            <div class="entry-title" style="white-space:normal;word-break:break-word;line-height:1.35;">${esc(it.name || it.id)} <span class="muted" style="font-weight:400;font-size:11px;">v${esc(it.version || "1.0.0")} · ${modeLabel}</span></div>
+            <div class="entry-sub" style="white-space:normal;word-break:break-word;line-height:1.45;margin-top:3px;">${esc(it.description || "")}</div>
           </div>
-          <div style="display:flex;gap:6px;">
-            <button class="btn btn-o btn-sm" type="button" data-install-remote-plugin="${idx}">${isInstalled ? "更新" : "安装"}（${modeLabel}）</button>
+          <div style="display:flex;gap:6px;flex-shrink:0;padding-top:2px;">
+            <button class="btn btn-o btn-sm" type="button" data-install-remote-plugin="${idx}">${isInstalled ? "更新" : "安装"}</button>
           </div>
         </div>
       `;
@@ -1947,6 +1947,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
         const parsed = JSON.parse(text);
         const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.plugins) ? parsed.plugins : []);
         remoteRegistryItems = list.filter((x) => x && x.url);
+        renderPluginList();
         renderRemoteRegistryList();
         toast(`已加载 ${remoteRegistryItems.length} 个网络插件${usedUrl.includes("jsdelivr") ? "（已自动切换镜像）" : ""}`, "success");
       } catch (err) {
