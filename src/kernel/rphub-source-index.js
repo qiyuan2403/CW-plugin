@@ -19,7 +19,7 @@ function rphubSrcChunkText(filename, text, maxChunkChars = 1400) {
   let buf = [], bufLen = 0, startLine = 1;
   const flush = (endLine) => {
     const body = buf.join("\n").trim();
-    if (body) chunks.push({ file: filename, startLine, endLine, text: body, lower: body.toLowerCase() });
+    if (body) chunks.push({ file: filename, startLine, endLine, text: body });
     buf = []; bufLen = 0;
   };
   for (let i = 0; i < lines.length; i++) {
@@ -45,6 +45,12 @@ async function rphubSrcFetchWithMirror(repo, branch, relPath) {
 }
 
 export function createRphubSourceIndex({ kv }) {
+  let writeQueue = Promise.resolve();
+  const withWriteLock = (task) => {
+    const next = writeQueue.catch(() => {}).then(task);
+    writeQueue = next.then(() => {}, () => {});
+    return next;
+  };
   const loadMeta = async () => (await kv.get(RPHUB_SRC_KV_NS, "meta")) || null;
   const loadChunks = async () => { const l = await kv.get(RPHUB_SRC_KV_NS, "chunks"); return Array.isArray(l) ? l : []; };
 
@@ -81,7 +87,7 @@ export function createRphubSourceIndex({ kv }) {
       const localTag = meta?.remoteTag || meta?.sha || "";
       return { repo, branch, via, localSha: localTag, remoteSha: remoteTag, remoteShortSha: remoteTag.slice(0, 8), remoteDate, remoteMsg, hasUpdate: Boolean(remoteTag && remoteTag !== localTag) };
     },
-    async sync({ repo = RPHUB_SRC_DEFAULT_REPO, branch = RPHUB_SRC_DEFAULT_BRANCH, files = RPHUB_SRC_FILES } = {}) {
+    sync({ repo = RPHUB_SRC_DEFAULT_REPO, branch = RPHUB_SRC_DEFAULT_BRANCH, files = RPHUB_SRC_FILES } = {}) { return withWriteLock(async () => {
       const allChunks = [], fetchedFiles = [];
       let totalChars = 0, primaryEtag = "", detectedVersion = "", seed = "";
       for (const rel of files) {
@@ -97,8 +103,8 @@ export function createRphubSourceIndex({ kv }) {
       await kv.set(RPHUB_SRC_KV_NS, "meta", { repo, branch, sha, remoteTag: primaryEtag || sha, version: detectedVersion, updatedAt: Date.now(), files: fetchedFiles, totalChars });
       await kv.set(RPHUB_SRC_KV_NS, "chunks", allChunks);
       return { ok: true, sha, shortSha: sha.slice(0, 8), version: detectedVersion, fileCount: fetchedFiles.length, chunkCount: allChunks.length, totalChars };
-    },
-    async importLocal(filename, rawText) {
+    }); },
+    importLocal(filename, rawText) { return withWriteLock(async () => {
       const name = String(filename || "local-rphub.html").trim(), text = String(rawText || "");
       if (!text.trim()) throw new Error("导入的源码内容为空");
       const added = rphubSrcChunkText(name, text);
@@ -109,7 +115,7 @@ export function createRphubSourceIndex({ kv }) {
       await kv.set(RPHUB_SRC_KV_NS, "meta", { ...prev, sha: localHash, remoteTag: localHash, version: prev.version || rphubSrcExtractVersion(text), updatedAt: Date.now(), files: nextFiles, totalChars: nextFiles.reduce((s, f) => s + (f.chars || 0), 0) });
       await kv.set(RPHUB_SRC_KV_NS, "chunks", merged);
       return { ok: true, filename: name, addedChunks: added.length, totalChunks: merged.length };
-    },
+    }); },
     async search(query, { maxHits = 6 } = {}) {
       const q = String(query || "").trim();
       if (!q) return { ok: false, error: "EMPTY_QUERY", hits: [] };
@@ -125,10 +131,10 @@ export function createRphubSourceIndex({ kv }) {
       scored.sort((a, b) => b.score - a.score);
       return { ok: true, query: q, totalMatches: scored.length, hits: scored.slice(0, Math.max(1, Math.min(12, Number(maxHits) || 6))) };
     },
-    async clear() {
+    clear() { return withWriteLock(async () => {
       await kv.set(RPHUB_SRC_KV_NS, "meta", null);
       await kv.set(RPHUB_SRC_KV_NS, "chunks", []);
       return { ok: true };
-    },
+    }); },
   });
 }

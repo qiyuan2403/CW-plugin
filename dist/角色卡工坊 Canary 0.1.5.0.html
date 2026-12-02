@@ -2875,7 +2875,7 @@ function rphubSrcChunkText(filename, text, maxChunkChars = 1400) {
   let buf = [], bufLen = 0, startLine = 1;
   const flush = (endLine) => {
     const body = buf.join("\n").trim();
-    if (body) chunks.push({ file: filename, startLine, endLine, text: body, lower: body.toLowerCase() });
+    if (body) chunks.push({ file: filename, startLine, endLine, text: body });
     buf = []; bufLen = 0;
   };
   for (let i = 0; i < lines.length; i++) {
@@ -2901,6 +2901,12 @@ async function rphubSrcFetchWithMirror(repo, branch, relPath) {
 }
 
 function createRphubSourceIndex({ kv }) {
+  let writeQueue = Promise.resolve();
+  const withWriteLock = (task) => {
+    const next = writeQueue.catch(() => {}).then(task);
+    writeQueue = next.then(() => {}, () => {});
+    return next;
+  };
   const loadMeta = async () => (await kv.get(RPHUB_SRC_KV_NS, "meta")) || null;
   const loadChunks = async () => { const l = await kv.get(RPHUB_SRC_KV_NS, "chunks"); return Array.isArray(l) ? l : []; };
 
@@ -2937,7 +2943,7 @@ function createRphubSourceIndex({ kv }) {
       const localTag = meta?.remoteTag || meta?.sha || "";
       return { repo, branch, via, localSha: localTag, remoteSha: remoteTag, remoteShortSha: remoteTag.slice(0, 8), remoteDate, remoteMsg, hasUpdate: Boolean(remoteTag && remoteTag !== localTag) };
     },
-    async sync({ repo = RPHUB_SRC_DEFAULT_REPO, branch = RPHUB_SRC_DEFAULT_BRANCH, files = RPHUB_SRC_FILES } = {}) {
+    sync({ repo = RPHUB_SRC_DEFAULT_REPO, branch = RPHUB_SRC_DEFAULT_BRANCH, files = RPHUB_SRC_FILES } = {}) { return withWriteLock(async () => {
       const allChunks = [], fetchedFiles = [];
       let totalChars = 0, primaryEtag = "", detectedVersion = "", seed = "";
       for (const rel of files) {
@@ -2953,8 +2959,8 @@ function createRphubSourceIndex({ kv }) {
       await kv.set(RPHUB_SRC_KV_NS, "meta", { repo, branch, sha, remoteTag: primaryEtag || sha, version: detectedVersion, updatedAt: Date.now(), files: fetchedFiles, totalChars });
       await kv.set(RPHUB_SRC_KV_NS, "chunks", allChunks);
       return { ok: true, sha, shortSha: sha.slice(0, 8), version: detectedVersion, fileCount: fetchedFiles.length, chunkCount: allChunks.length, totalChars };
-    },
-    async importLocal(filename, rawText) {
+    }); },
+    importLocal(filename, rawText) { return withWriteLock(async () => {
       const name = String(filename || "local-rphub.html").trim(), text = String(rawText || "");
       if (!text.trim()) throw new Error("导入的源码内容为空");
       const added = rphubSrcChunkText(name, text);
@@ -2965,7 +2971,7 @@ function createRphubSourceIndex({ kv }) {
       await kv.set(RPHUB_SRC_KV_NS, "meta", { ...prev, sha: localHash, remoteTag: localHash, version: prev.version || rphubSrcExtractVersion(text), updatedAt: Date.now(), files: nextFiles, totalChars: nextFiles.reduce((s, f) => s + (f.chars || 0), 0) });
       await kv.set(RPHUB_SRC_KV_NS, "chunks", merged);
       return { ok: true, filename: name, addedChunks: added.length, totalChunks: merged.length };
-    },
+    }); },
     async search(query, { maxHits = 6 } = {}) {
       const q = String(query || "").trim();
       if (!q) return { ok: false, error: "EMPTY_QUERY", hits: [] };
@@ -2981,11 +2987,11 @@ function createRphubSourceIndex({ kv }) {
       scored.sort((a, b) => b.score - a.score);
       return { ok: true, query: q, totalMatches: scored.length, hits: scored.slice(0, Math.max(1, Math.min(12, Number(maxHits) || 6))) };
     },
-    async clear() {
+    clear() { return withWriteLock(async () => {
       await kv.set(RPHUB_SRC_KV_NS, "meta", null);
       await kv.set(RPHUB_SRC_KV_NS, "chunks", []);
       return { ok: true };
-    },
+    }); },
   });
 }
 
@@ -3246,10 +3252,11 @@ async function sha256Hex(input) {
 }
 
 const sortSnaps = (arr) => arr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.rev || 0) - (a.rev || 0));
+const sortMetas = (arr) => arr.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || (b.rev || 0) - (a.rev || 0) || String(a.id).localeCompare(String(b.id)));
 
 function createDexieStorageHAL(db) {
   return Object.freeze({
-    listMeta: () => db.meta.orderBy("updatedAt").reverse().toArray(),
+    listMeta: async () => sortMetas(await db.meta.toArray()),
     getMeta: async (id) => (await db.meta.get(id)) || null,
     getShard: async (id) => (await db.shards.get(id)) || null,
     putCardAtomic: (meta, shard) => db.transaction("rw", db.meta, db.shards, async () => { await db.meta.put(meta); await db.shards.put(shard); }),
@@ -3259,20 +3266,22 @@ function createDexieStorageHAL(db) {
       await db.quarantine.where("cardId").equals(id).delete();
     }),
     async putBlob(bytesOrBlob, mime = "application/octet-stream") {
-      const bytes = bytesOrBlob instanceof Uint8Array ? bytesOrBlob : new Uint8Array(await bytesOrBlob.arrayBuffer());
+      const bytes = bytesOrBlob instanceof Uint8Array ? new Uint8Array(bytesOrBlob) : new Uint8Array(await bytesOrBlob.arrayBuffer());
       const hash = await sha256Hex(bytes), existing = await db.blobs.get(hash);
-      if (!existing) await db.blobs.put({ hash, mime, size: bytes.byteLength, data: bytesOrBlob, createdAt: Date.now() });
+      const storedData = bytesOrBlob instanceof Uint8Array ? bytes : bytesOrBlob;
+      if (!existing) await db.blobs.put({ hash, mime, size: bytes.byteLength, data: storedData, createdAt: Date.now() });
       return { hash, size: bytes.byteLength, mime, deduplicated: !!existing };
     },
     getBlob: async (hash) => (await db.blobs.get(hash)) || null,
     putSnapshot: async (snap) => { await db.snapshots.put(snap); return snap; },
     listSnapshots: async (cardId) => sortSnaps(await db.snapshots.where("cardId").equals(cardId).toArray()),
+    getLatestSnapshot: async (cardId) => sortSnaps(await db.snapshots.where("cardId").equals(cardId).toArray())[0] || null,
     getSnapshot: async (id) => (await db.snapshots.get(id)) || null,
     putQuarantine: async (item) => { await db.quarantine.put(item); return item; },
     listQuarantine: (cardId) => cardId ? db.quarantine.where("cardId").equals(cardId).toArray() : db.quarantine.toArray(),
-    kvGet: async (ns, key) => (await db.kv.get([ns, key]))?.value,
-    kvSet: async (ns, key, value) => { await db.kv.put({ ns, key, value, updatedAt: Date.now() }); },
-    kvDelete: async (ns, key) => { await db.kv.delete([ns, key]); },
+    kvGet: async (ns, key) => (await db.kv.get([String(ns), String(key)]))?.value,
+    kvSet: async (ns, key, value) => { await db.kv.put({ ns: String(ns), key: String(key), value, updatedAt: Date.now() }); },
+    kvDelete: async (ns, key) => { await db.kv.delete([String(ns), String(key)]); },
   });
 }
 
@@ -3280,7 +3289,7 @@ function createMemoryStorageHAL() {
   const meta = new Map(), shards = new Map(), blobs = new Map(), snapshots = new Map(), quarantine = new Map(), kv = new Map();
   const cloneVal = (v) => (v === undefined ? undefined : structuredClone(v));
   return Object.freeze({
-    listMeta: async () => [...meta.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(cloneVal),
+    listMeta: async () => sortMetas([...meta.values()]).map(cloneVal),
     getMeta: async (id) => (meta.has(id) ? cloneVal(meta.get(id)) : null),
     getShard: async (id) => (shards.has(id) ? cloneVal(shards.get(id)) : null),
     putCardAtomic: async (m, s) => {
@@ -3306,6 +3315,14 @@ function createMemoryStorageHAL() {
     },
     putSnapshot: async (snap) => { snapshots.set(snap.id, cloneVal(snap)); return cloneVal(snap); },
     listSnapshots: async (cardId) => sortSnaps([...snapshots.values()].filter((s) => s.cardId === cardId)).map(cloneVal),
+    getLatestSnapshot: async (cardId) => {
+      let best = null;
+      for (const s of snapshots.values()) {
+        if (s.cardId !== cardId) continue;
+        if (!best || (s.createdAt || 0) > (best.createdAt || 0) || ((s.createdAt || 0) === (best.createdAt || 0) && (s.rev || 0) > (best.rev || 0))) best = s;
+      }
+      return best ? cloneVal(best) : null;
+    },
     getSnapshot: async (id) => (snapshots.has(id) ? cloneVal(snapshots.get(id)) : null),
     putQuarantine: async (item) => { quarantine.set(item.id, cloneVal(item)); return cloneVal(item); },
     listQuarantine: async (cardId) => { const all = [...quarantine.values()]; return (cardId ? all.filter((q) => q.cardId === cardId) : all).map(cloneVal); },
@@ -3354,6 +3371,7 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
   });
 
   function withCardLock(id, task) {
+    if (inHookCards.has(id)) return Promise.reject(new Error(`REENTRANT_LOCK_IN_BEFORE_COMMIT: cannot acquire write lock on ${id} inside beforeCommit hook`));
     const next = (cardLocks.get(id) || Promise.resolve()).catch(() => {}).then(task);
     const cleanup = next.then(() => {}, () => {}).finally(() => { if (cardLocks.get(id) === cleanup) cardLocks.delete(id); });
     cardLocks.set(id, cleanup);
@@ -3419,7 +3437,7 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
 
     let snapshot = null;
     if (skipSnapshot === false || (skipSnapshot === undefined && AUTO_SNAPSHOT_REASONS.test(String(reason)))) {
-      const latest = (await storage.listSnapshots(id))[0];
+      const latest = storage.getLatestSnapshot ? await storage.getLatestSnapshot(id) : (await storage.listSnapshots(id))[0];
       if (!latest || latest.avatarHash !== finalAvatarHash || !deepEqualCardData(latest.data, hookCtx.next)) {
         snapshot = await createSnapshotFromState(id, nextRev, finalAvatarHash, hookCtx.next, reason);
       }
@@ -4091,7 +4109,9 @@ const pendingEffects = new Set();
 function hasChangedDependency(eff) {
   if (!eff.depVersions.size) return true;
   for (const [src, seenVer] of eff.depVersions.entries()) {
-    if (src.kind === "computed") src.ensureFresh();
+    if (src.kind === "computed") {
+      try { src.ensureFresh(); } catch { return true; }
+    }
     if (src.version !== seenVer) return true;
   }
   return false;
@@ -4842,20 +4862,31 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent
     return Array.isArray(cached) && cached.length ? new Uint8Array(cached) : null;
   }
 
+  const avatarUrlPending = new Map();
   async function resolveAvatarUrl(hash) {
     if (!hash) return "";
-    if (avatarObjectUrls.has(hash)) return avatarObjectUrls.get(hash);
-    const bytes = await readBlobBytes(hash);
-    if (!bytes) return "";
-    const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
-    avatarObjectUrls.set(hash, url);
-    if (avatarObjectUrls.size > 64) {
-      const oldestKey = avatarObjectUrls.keys().next().value;
-      const oldestUrl = avatarObjectUrls.get(oldestKey);
-      avatarObjectUrls.delete(oldestKey);
-      if (oldestUrl) { try { URL.revokeObjectURL(oldestUrl); } catch {} }
+    if (avatarObjectUrls.has(hash)) {
+      const hit = avatarObjectUrls.get(hash);
+      avatarObjectUrls.delete(hash);
+      avatarObjectUrls.set(hash, hit);
+      return hit;
     }
-    return url;
+    if (avatarUrlPending.has(hash)) return avatarUrlPending.get(hash);
+    const p = (async () => {
+      const bytes = await readBlobBytes(hash);
+      if (!bytes) return "";
+      const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+      avatarObjectUrls.set(hash, url);
+      if (avatarObjectUrls.size > 64) {
+        const oldestKey = avatarObjectUrls.keys().next().value;
+        const oldestUrl = avatarObjectUrls.get(oldestKey);
+        avatarObjectUrls.delete(oldestKey);
+        if (oldestUrl) { try { URL.revokeObjectURL(oldestUrl); } catch {} }
+      }
+      return url;
+    })().finally(() => avatarUrlPending.delete(hash));
+    avatarUrlPending.set(hash, p);
+    return p;
   }
 
   function toast(msg, type = "info") {
@@ -5031,13 +5062,16 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent
       row.classList.toggle("active", m.id === currentId);
       const avWrap = row.querySelector(".avatar"), av = row.querySelector(".avatar span"), nm = row.querySelector(".sidebar-item-name");
       if (av && av.textContent !== (m.name || "未").slice(0, 1)) av.textContent = (m.name || "未").slice(0, 1);
+      row.dataset.avatarHash = m.avatarHash || "";
       if (avWrap) {
         let th = avWrap.querySelector("img");
         if (m.avatarHash) {
-          resolveAvatarUrl(m.avatarHash).then((url) => {
-            if (!url) return;
-            if (!th) { th = document.createElement("img"); th.style.cssText = "width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block;"; avWrap.appendChild(th); }
-            th.src = url; if (av) av.style.display = "none";
+          const wantHash = m.avatarHash;
+          resolveAvatarUrl(wantHash).then((url) => {
+            if (!url || row.dataset.avatarHash !== wantHash) return;
+            let img = avWrap.querySelector("img");
+            if (!img) { img = document.createElement("img"); img.style.cssText = "width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block;"; avWrap.appendChild(img); }
+            img.src = url; if (av) av.style.display = "none";
           });
         } else { th?.remove(); if (av) av.style.display = ""; }
       }
@@ -5784,11 +5818,13 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent
           const d = previewObj?.data || previewObj || {};
           const wiN = Array.isArray(d.character_book?.entries) ? d.character_book.entries.length : (d.worldInfo?.length || 0);
           const rxN = Array.isArray(d.extensions?.regex_scripts) ? d.extensions.regex_scripts.length : (d.regexScripts?.length || 0);
+          if (m.__cwPreviewUrl) { try { URL.revokeObjectURL(m.__cwPreviewUrl); } catch {} m.__cwPreviewUrl = ""; }
           const imgUrl = pngBuf ? URL.createObjectURL(new Blob([pngBuf], { type: "image/png" })) : "";
+          m.__cwPreviewUrl = imgUrl;
           bd.innerHTML = `<div style="display:flex;gap:12px;align-items:flex-start;">${imgUrl ? `<img src="${imgUrl}" style="width:76px;height:102px;object-fit:cover;border-radius:var(--r-md);border:1px solid var(--bd);flex-shrink:0;" />` : ""}<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;"><strong style="font-size:15px;">${esc(d.name || "未命名角色")}</strong><div style="font-size:12px;color:var(--tx2);">世界书 ${wiN} 条 · 正则 ${rxN} 条</div><div style="font-size:12px;color:var(--tx3);white-space:pre-wrap;max-height:110px;overflow:auto;">${esc(String(d.description || "").slice(0, 220) || "(无描述)")}</div></div></div>`;
           ft.innerHTML = '<button class="btn btn-o btn-sm" id="imp-pv-cancel" type="button">取消</button><button class="btn btn-p btn-sm" id="imp-pv-ok" type="button">确认导入</button>';
           m.classList.add("open");
-          const cleanup = () => { if (imgUrl) URL.revokeObjectURL(imgUrl); m.classList.remove("open"); };
+          const cleanup = () => { if (m.__cwPreviewUrl) { try { URL.revokeObjectURL(m.__cwPreviewUrl); } catch {} m.__cwPreviewUrl = ""; } m.classList.remove("open"); };
           $("imp-pv-cancel").onclick = cleanup; $("imp-pv-ok").onclick = async () => { cleanup(); await onConfirm(); };
         };
         if (file.name.toLowerCase().endsWith(".png")) {
@@ -5978,7 +6014,10 @@ function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCommitted
   async function refresh() {
     const card = getActiveCard();
     if (!card) return;
-    cachedSnaps = await kernel.snapshots.list(card.id);
+    const reqCardId = card.id;
+    const snaps = await kernel.snapshots.list(reqCardId);
+    if (getActiveCard()?.id !== reqCardId) return;
+    cachedSnaps = snaps;
     drawList();
   }
 
@@ -7600,12 +7639,13 @@ function mountCoreActionsParity({ kernel, ui, aiConfigSignal }) {
     }
   }
 
-  async function appendToCardArray(field, items, reason, msg) {
-    const card = ui.getActiveCard();
+  async function appendToCardArray(field, items, reason, msg, targetCardId = null) {
+    const card = targetCardId ? await kernel.cards.read(targetCardId) : ui.getActiveCard();
     if (!card || !items.length) return;
     const next = structuredClone(card.data);
     next[field] = [...(next[field] || []), ...items];
-    ui.setActiveCard(await kernel.cards.commit(card.id, card.rev, next, { reason }));
+    const updated = await kernel.cards.commit(card.id, card.rev, next, { reason });
+    if (ui.getActiveCard()?.id === card.id) ui.setActiveCard(updated);
     ui.toast(msg);
   }
 
@@ -7619,10 +7659,11 @@ function mountCoreActionsParity({ kernel, ui, aiConfigSignal }) {
     if (!file) return;
     try {
       const txt = await file.text();
-      if (t.id === "f-wi-import") { const raw = JSON.parse(txt); const arr = Array.isArray(raw) ? raw : Object.values(raw.entries || {}); await appendToCardArray("worldInfo", arr, "import-wi", `已导入 ${arr.length} 条世界书`); }
-      else if (t.id === "f-rx-import") { const raw = JSON.parse(txt); const arr = Array.isArray(raw) ? raw : [raw]; await appendToCardArray("regexScripts", arr, "import-rx", `已导入 ${arr.length} 条正则脚本`); }
+      if (t.id === "f-wi-import") { const raw = JSON.parse(txt); const arr = (Array.isArray(raw) ? raw : Object.values(raw.entries || {})).map(normalizeWorldbookEntry); await appendToCardArray("worldInfo", arr, "import-wi", `已导入 ${arr.length} 条世界书`); }
+      else if (t.id === "f-rx-import") { const raw = JSON.parse(txt); const arr = (Array.isArray(raw) ? raw : [raw]).map(normalizeRegexScript); await appendToCardArray("regexScripts", arr, "import-rx", `已导入 ${arr.length} 条正则脚本`); }
       else if (t.id === "f-ui-import") {
-        const items = file.name.endsWith(".json") ? ((r) => (Array.isArray(r) ? r : [r]))(JSON.parse(txt)) : [{ id: `ui_${Date.now()}`, name: file.name.replace(/\.[^.]+$/, ""), html: txt, description: "导入的 HTML UI 模板" }];
+        const rawItems = file.name.endsWith(".json") ? ((r) => (Array.isArray(r) ? r : [r]))(JSON.parse(txt)) : [{ id: `ui_${Date.now()}`, name: file.name.replace(/\.[^.]+$/, ""), htmlTemplate: txt, description: "导入的 HTML UI 模板" }];
+        const items = rawItems.map((it) => normalizeUiTemplate(it));
         await appendToCardArray("uiTemplates", items, "import-ui", `已导入 ${items.length} 个 UI 模板`);
       } else if (t.id === "f-preset") {
         const arr = ((r) => (Array.isArray(r) ? r : [r]))(JSON.parse(txt));
@@ -7693,7 +7734,7 @@ function mountCoreActionsParity({ kernel, ui, aiConfigSignal }) {
           ],
         });
         const html = String(resp.output || resp.text || "").trim().replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/i, "");
-        await appendToCardArray("uiTemplates", [{ id: `ui_${Date.now()}`, name: "AI 状态栏模板", htmlTemplate: html, html, description: "AI 生成", enabled: true }], "ai-gen-ui", "已生成并添加 UI 模板");
+        await appendToCardArray("uiTemplates", [normalizeUiTemplate({ id: `ui_${Date.now()}`, name: "AI 状态栏模板", htmlTemplate: html, description: "AI 生成", enabled: true })], "ai-gen-ui", "已生成并添加 UI 模板", card.id);
       } catch (err) { ui.toast("UI 生成失败：" + err.message, "err"); }
     },
     "ui-analyze-now": () => {

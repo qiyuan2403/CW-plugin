@@ -113,7 +113,14 @@
       nodes: { n_root: { id: "n_root", parentId: null, role: "system", label: "main", createdAt: Date.now(), text: `已进入 Pi Agent 工作台 · 当前角色「${cardName}」。AI 修改默认先暂存，经你审阅 Diff 后再写入。` } },
     });
     const loadTree = async (cardId, cardName) => { const s = await ctx.kv.get(`pi_tree_v2:${cardId}`); return s?.rootId && s.nodes?.[s.activeId] ? s : createEmptyTree(cardName); };
-    const saveTree = async () => { if (state.cardId && state.tree) await ctx.kv.set(`pi_tree_v2:${state.cardId}`, state.tree); };
+    let treeSaveQueue = Promise.resolve();
+    const saveTree = () => {
+      const cid = state.cardId, snap = state.tree ? structuredClone(state.tree) : null;
+      if (!cid || !snap) return Promise.resolve();
+      const next = treeSaveQueue.catch(() => {}).then(() => ctx.kv.set(`pi_tree_v2:${cid}`, snap));
+      treeSaveQueue = next.then(() => {}, () => {});
+      return next;
+    };
 
     function appendNode(nodeData, parentOverride = null) {
       if (!state.tree) state.tree = createEmptyTree(state.card?.data?.name);
@@ -189,8 +196,11 @@
       const uiDetails = result;
       if (toolName === "load_skill") return { llmContent: result?.ok ? `Skill: ${result.name}\n${pruneForLlm(result.content || "", 6000)}` : JSON.stringify({ ok: false, error: result?.error || "SKILL_ERROR" }), uiDetails };
       if (toolName === "test_regex_render") {
-        const { ok, summary, appliedCount, matchedScripts, wipedOut, unclosedTags, domProbe, renderedSnippet } = result || {};
-        return { llmContent: JSON.stringify({ ok, summary, appliedCount, matchedScripts, wipedOut, unclosedTags, domProbe, renderedSnippet: pruneForLlm(renderedSnippet || "", 500) }), uiDetails };
+        const { ok, summary, appliedCount, matchedScripts, wipedOut, unclosedTags, domProbe, renderedSnippet, screenshot } = result || {};
+        return {
+          llmContent: JSON.stringify({ ok, summary, appliedCount, matchedScripts, wipedOut, unclosedTags, domProbe, renderedSnippet: pruneForLlm(renderedSnippet || "", 500) }),
+          uiDetails: { ok, summary, appliedCount, matchedScripts, wipedOut, unclosedTags, domProbe, screenshot, renderedSnippet: pruneForLlm(renderedSnippet || "", 500) },
+        };
       }
       return { llmContent: pruneForLlm(JSON.stringify(result), 2000), uiDetails };
     }
@@ -768,7 +778,7 @@
             const toolSummary = result.autoApplied ? `auto-edit 自动写入 ${result.stagedCount} 项修改（快照已留存） · ${sec}s` : isStage ? `已暂存 ${result.stagedCount} 项修改，未写入角色卡（点击审阅）` : c.tool === "inspect_index" ? `目录索引 · ${result.worldbookCount ?? 0} 世界书 · ${sec}s` : c.tool === "read_slice" ? `切片读取 ${c.args?.target === "worldbook" ? "世界书" : fieldLabel(c.args?.field || "")} · ${sec}s` : `${c.tool} · ${result.summary || (result.ok ? "成功" : result.error)} · ${sec}s`;
             const splitRes = splitToolResultForStorage(c.tool, result);
             const wireImageUrl = state.visionEnabled && c.tool === "test_regex_render" && result?.screenshot?.ok ? (state.renderScreenshots.find((x) => x.id === result.screenshot.id)?.dataUrl || null) : null;
-            appendNode({ role: "tool", toolName: c.tool === "stage_patch" ? "card.stage_patch" : c.tool, batchId: result.batchId || null, text: toolSummary, llmContent: splitRes.llmContent, uiDetails: splitRes.uiDetails, wireImageUrl, rawResult: JSON.stringify(result), statusText: result.autoApplied ? "已写入" : isStage ? "待确认" : result.ok ? "完成" : "失败", statusCls: result.autoApplied ? "ok" : isStage ? "warn" : result.ok ? "ok" : "warn", isStagePatch: isStage });
+            appendNode({ role: "tool", toolName: c.tool === "stage_patch" ? "card.stage_patch" : c.tool, batchId: result.batchId || null, text: toolSummary, llmContent: splitRes.llmContent, uiDetails: splitRes.uiDetails, wireImageUrl, statusText: result.autoApplied ? "已写入" : isStage ? "待确认" : result.ok ? "完成" : "失败", statusCls: result.autoApplied ? "ok" : isStage ? "warn" : result.ok ? "ok" : "warn", isStagePatch: isStage });
           }
           renderAll();
           if (state.steeringQueue.length) {

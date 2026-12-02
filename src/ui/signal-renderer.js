@@ -73,20 +73,31 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
     return Array.isArray(cached) && cached.length ? new Uint8Array(cached) : null;
   }
 
+  const avatarUrlPending = new Map();
   async function resolveAvatarUrl(hash) {
     if (!hash) return "";
-    if (avatarObjectUrls.has(hash)) return avatarObjectUrls.get(hash);
-    const bytes = await readBlobBytes(hash);
-    if (!bytes) return "";
-    const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
-    avatarObjectUrls.set(hash, url);
-    if (avatarObjectUrls.size > 64) {
-      const oldestKey = avatarObjectUrls.keys().next().value;
-      const oldestUrl = avatarObjectUrls.get(oldestKey);
-      avatarObjectUrls.delete(oldestKey);
-      if (oldestUrl) { try { URL.revokeObjectURL(oldestUrl); } catch {} }
+    if (avatarObjectUrls.has(hash)) {
+      const hit = avatarObjectUrls.get(hash);
+      avatarObjectUrls.delete(hash);
+      avatarObjectUrls.set(hash, hit);
+      return hit;
     }
-    return url;
+    if (avatarUrlPending.has(hash)) return avatarUrlPending.get(hash);
+    const p = (async () => {
+      const bytes = await readBlobBytes(hash);
+      if (!bytes) return "";
+      const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+      avatarObjectUrls.set(hash, url);
+      if (avatarObjectUrls.size > 64) {
+        const oldestKey = avatarObjectUrls.keys().next().value;
+        const oldestUrl = avatarObjectUrls.get(oldestKey);
+        avatarObjectUrls.delete(oldestKey);
+        if (oldestUrl) { try { URL.revokeObjectURL(oldestUrl); } catch {} }
+      }
+      return url;
+    })().finally(() => avatarUrlPending.delete(hash));
+    avatarUrlPending.set(hash, p);
+    return p;
   }
 
   function toast(msg, type = "info") {
@@ -262,13 +273,16 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
       row.classList.toggle("active", m.id === currentId);
       const avWrap = row.querySelector(".avatar"), av = row.querySelector(".avatar span"), nm = row.querySelector(".sidebar-item-name");
       if (av && av.textContent !== (m.name || "未").slice(0, 1)) av.textContent = (m.name || "未").slice(0, 1);
+      row.dataset.avatarHash = m.avatarHash || "";
       if (avWrap) {
         let th = avWrap.querySelector("img");
         if (m.avatarHash) {
-          resolveAvatarUrl(m.avatarHash).then((url) => {
-            if (!url) return;
-            if (!th) { th = document.createElement("img"); th.style.cssText = "width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block;"; avWrap.appendChild(th); }
-            th.src = url; if (av) av.style.display = "none";
+          const wantHash = m.avatarHash;
+          resolveAvatarUrl(wantHash).then((url) => {
+            if (!url || row.dataset.avatarHash !== wantHash) return;
+            let img = avWrap.querySelector("img");
+            if (!img) { img = document.createElement("img"); img.style.cssText = "width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block;"; avWrap.appendChild(img); }
+            img.src = url; if (av) av.style.display = "none";
           });
         } else { th?.remove(); if (av) av.style.display = ""; }
       }
@@ -1015,11 +1029,13 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
           const d = previewObj?.data || previewObj || {};
           const wiN = Array.isArray(d.character_book?.entries) ? d.character_book.entries.length : (d.worldInfo?.length || 0);
           const rxN = Array.isArray(d.extensions?.regex_scripts) ? d.extensions.regex_scripts.length : (d.regexScripts?.length || 0);
+          if (m.__cwPreviewUrl) { try { URL.revokeObjectURL(m.__cwPreviewUrl); } catch {} m.__cwPreviewUrl = ""; }
           const imgUrl = pngBuf ? URL.createObjectURL(new Blob([pngBuf], { type: "image/png" })) : "";
+          m.__cwPreviewUrl = imgUrl;
           bd.innerHTML = `<div style="display:flex;gap:12px;align-items:flex-start;">${imgUrl ? `<img src="${imgUrl}" style="width:76px;height:102px;object-fit:cover;border-radius:var(--r-md);border:1px solid var(--bd);flex-shrink:0;" />` : ""}<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;"><strong style="font-size:15px;">${esc(d.name || "未命名角色")}</strong><div style="font-size:12px;color:var(--tx2);">世界书 ${wiN} 条 · 正则 ${rxN} 条</div><div style="font-size:12px;color:var(--tx3);white-space:pre-wrap;max-height:110px;overflow:auto;">${esc(String(d.description || "").slice(0, 220) || "(无描述)")}</div></div></div>`;
           ft.innerHTML = '<button class="btn btn-o btn-sm" id="imp-pv-cancel" type="button">取消</button><button class="btn btn-p btn-sm" id="imp-pv-ok" type="button">确认导入</button>';
           m.classList.add("open");
-          const cleanup = () => { if (imgUrl) URL.revokeObjectURL(imgUrl); m.classList.remove("open"); };
+          const cleanup = () => { if (m.__cwPreviewUrl) { try { URL.revokeObjectURL(m.__cwPreviewUrl); } catch {} m.__cwPreviewUrl = ""; } m.classList.remove("open"); };
           $("imp-pv-cancel").onclick = cleanup; $("imp-pv-ok").onclick = async () => { cleanup(); await onConfirm(); };
         };
         if (file.name.toLowerCase().endsWith(".png")) {

@@ -69,10 +69,11 @@ export async function sha256Hex(input) {
 }
 
 const sortSnaps = (arr) => arr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.rev || 0) - (a.rev || 0));
+const sortMetas = (arr) => arr.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || (b.rev || 0) - (a.rev || 0) || String(a.id).localeCompare(String(b.id)));
 
 export function createDexieStorageHAL(db) {
   return Object.freeze({
-    listMeta: () => db.meta.orderBy("updatedAt").reverse().toArray(),
+    listMeta: async () => sortMetas(await db.meta.toArray()),
     getMeta: async (id) => (await db.meta.get(id)) || null,
     getShard: async (id) => (await db.shards.get(id)) || null,
     putCardAtomic: (meta, shard) => db.transaction("rw", db.meta, db.shards, async () => { await db.meta.put(meta); await db.shards.put(shard); }),
@@ -82,20 +83,22 @@ export function createDexieStorageHAL(db) {
       await db.quarantine.where("cardId").equals(id).delete();
     }),
     async putBlob(bytesOrBlob, mime = "application/octet-stream") {
-      const bytes = bytesOrBlob instanceof Uint8Array ? bytesOrBlob : new Uint8Array(await bytesOrBlob.arrayBuffer());
+      const bytes = bytesOrBlob instanceof Uint8Array ? new Uint8Array(bytesOrBlob) : new Uint8Array(await bytesOrBlob.arrayBuffer());
       const hash = await sha256Hex(bytes), existing = await db.blobs.get(hash);
-      if (!existing) await db.blobs.put({ hash, mime, size: bytes.byteLength, data: bytesOrBlob, createdAt: Date.now() });
+      const storedData = bytesOrBlob instanceof Uint8Array ? bytes : bytesOrBlob;
+      if (!existing) await db.blobs.put({ hash, mime, size: bytes.byteLength, data: storedData, createdAt: Date.now() });
       return { hash, size: bytes.byteLength, mime, deduplicated: !!existing };
     },
     getBlob: async (hash) => (await db.blobs.get(hash)) || null,
     putSnapshot: async (snap) => { await db.snapshots.put(snap); return snap; },
     listSnapshots: async (cardId) => sortSnaps(await db.snapshots.where("cardId").equals(cardId).toArray()),
+    getLatestSnapshot: async (cardId) => sortSnaps(await db.snapshots.where("cardId").equals(cardId).toArray())[0] || null,
     getSnapshot: async (id) => (await db.snapshots.get(id)) || null,
     putQuarantine: async (item) => { await db.quarantine.put(item); return item; },
     listQuarantine: (cardId) => cardId ? db.quarantine.where("cardId").equals(cardId).toArray() : db.quarantine.toArray(),
-    kvGet: async (ns, key) => (await db.kv.get([ns, key]))?.value,
-    kvSet: async (ns, key, value) => { await db.kv.put({ ns, key, value, updatedAt: Date.now() }); },
-    kvDelete: async (ns, key) => { await db.kv.delete([ns, key]); },
+    kvGet: async (ns, key) => (await db.kv.get([String(ns), String(key)]))?.value,
+    kvSet: async (ns, key, value) => { await db.kv.put({ ns: String(ns), key: String(key), value, updatedAt: Date.now() }); },
+    kvDelete: async (ns, key) => { await db.kv.delete([String(ns), String(key)]); },
   });
 }
 
@@ -103,7 +106,7 @@ export function createMemoryStorageHAL() {
   const meta = new Map(), shards = new Map(), blobs = new Map(), snapshots = new Map(), quarantine = new Map(), kv = new Map();
   const cloneVal = (v) => (v === undefined ? undefined : structuredClone(v));
   return Object.freeze({
-    listMeta: async () => [...meta.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(cloneVal),
+    listMeta: async () => sortMetas([...meta.values()]).map(cloneVal),
     getMeta: async (id) => (meta.has(id) ? cloneVal(meta.get(id)) : null),
     getShard: async (id) => (shards.has(id) ? cloneVal(shards.get(id)) : null),
     putCardAtomic: async (m, s) => {
@@ -129,6 +132,14 @@ export function createMemoryStorageHAL() {
     },
     putSnapshot: async (snap) => { snapshots.set(snap.id, cloneVal(snap)); return cloneVal(snap); },
     listSnapshots: async (cardId) => sortSnaps([...snapshots.values()].filter((s) => s.cardId === cardId)).map(cloneVal),
+    getLatestSnapshot: async (cardId) => {
+      let best = null;
+      for (const s of snapshots.values()) {
+        if (s.cardId !== cardId) continue;
+        if (!best || (s.createdAt || 0) > (best.createdAt || 0) || ((s.createdAt || 0) === (best.createdAt || 0) && (s.rev || 0) > (best.rev || 0))) best = s;
+      }
+      return best ? cloneVal(best) : null;
+    },
     getSnapshot: async (id) => (snapshots.has(id) ? cloneVal(snapshots.get(id)) : null),
     putQuarantine: async (item) => { quarantine.set(item.id, cloneVal(item)); return cloneVal(item); },
     listQuarantine: async (cardId) => { const all = [...quarantine.values()]; return (cardId ? all.filter((q) => q.cardId === cardId) : all).map(cloneVal); },

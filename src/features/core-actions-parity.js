@@ -1,5 +1,8 @@
 import { esc } from "../kernel/esc.js";
 import { getDefaultRphubPresetItems } from "../kernel/rphub-prompts.js";
+import { normalizeWorldbookEntry } from "../kernel/compat/worldbook.js";
+import { normalizeRegexScript } from "../kernel/compat/regex.js";
+import { normalizeUiTemplate } from "../kernel/compat/ui-template.js";
 
 function dlJson(name, obj) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }));
@@ -68,12 +71,13 @@ export function mountCoreActionsParity({ kernel, ui, aiConfigSignal }) {
     }
   }
 
-  async function appendToCardArray(field, items, reason, msg) {
-    const card = ui.getActiveCard();
+  async function appendToCardArray(field, items, reason, msg, targetCardId = null) {
+    const card = targetCardId ? await kernel.cards.read(targetCardId) : ui.getActiveCard();
     if (!card || !items.length) return;
     const next = structuredClone(card.data);
     next[field] = [...(next[field] || []), ...items];
-    ui.setActiveCard(await kernel.cards.commit(card.id, card.rev, next, { reason }));
+    const updated = await kernel.cards.commit(card.id, card.rev, next, { reason });
+    if (ui.getActiveCard()?.id === card.id) ui.setActiveCard(updated);
     ui.toast(msg);
   }
 
@@ -87,10 +91,11 @@ export function mountCoreActionsParity({ kernel, ui, aiConfigSignal }) {
     if (!file) return;
     try {
       const txt = await file.text();
-      if (t.id === "f-wi-import") { const raw = JSON.parse(txt); const arr = Array.isArray(raw) ? raw : Object.values(raw.entries || {}); await appendToCardArray("worldInfo", arr, "import-wi", `已导入 ${arr.length} 条世界书`); }
-      else if (t.id === "f-rx-import") { const raw = JSON.parse(txt); const arr = Array.isArray(raw) ? raw : [raw]; await appendToCardArray("regexScripts", arr, "import-rx", `已导入 ${arr.length} 条正则脚本`); }
+      if (t.id === "f-wi-import") { const raw = JSON.parse(txt); const arr = (Array.isArray(raw) ? raw : Object.values(raw.entries || {})).map(normalizeWorldbookEntry); await appendToCardArray("worldInfo", arr, "import-wi", `已导入 ${arr.length} 条世界书`); }
+      else if (t.id === "f-rx-import") { const raw = JSON.parse(txt); const arr = (Array.isArray(raw) ? raw : [raw]).map(normalizeRegexScript); await appendToCardArray("regexScripts", arr, "import-rx", `已导入 ${arr.length} 条正则脚本`); }
       else if (t.id === "f-ui-import") {
-        const items = file.name.endsWith(".json") ? ((r) => (Array.isArray(r) ? r : [r]))(JSON.parse(txt)) : [{ id: `ui_${Date.now()}`, name: file.name.replace(/\.[^.]+$/, ""), html: txt, description: "导入的 HTML UI 模板" }];
+        const rawItems = file.name.endsWith(".json") ? ((r) => (Array.isArray(r) ? r : [r]))(JSON.parse(txt)) : [{ id: `ui_${Date.now()}`, name: file.name.replace(/\.[^.]+$/, ""), htmlTemplate: txt, description: "导入的 HTML UI 模板" }];
+        const items = rawItems.map((it) => normalizeUiTemplate(it));
         await appendToCardArray("uiTemplates", items, "import-ui", `已导入 ${items.length} 个 UI 模板`);
       } else if (t.id === "f-preset") {
         const arr = ((r) => (Array.isArray(r) ? r : [r]))(JSON.parse(txt));
@@ -161,7 +166,7 @@ export function mountCoreActionsParity({ kernel, ui, aiConfigSignal }) {
           ],
         });
         const html = String(resp.output || resp.text || "").trim().replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/i, "");
-        await appendToCardArray("uiTemplates", [{ id: `ui_${Date.now()}`, name: "AI 状态栏模板", htmlTemplate: html, html, description: "AI 生成", enabled: true }], "ai-gen-ui", "已生成并添加 UI 模板");
+        await appendToCardArray("uiTemplates", [normalizeUiTemplate({ id: `ui_${Date.now()}`, name: "AI 状态栏模板", htmlTemplate: html, description: "AI 生成", enabled: true })], "ai-gen-ui", "已生成并添加 UI 模板", card.id);
       } catch (err) { ui.toast("UI 生成失败：" + err.message, "err"); }
     },
     "ui-analyze-now": () => {

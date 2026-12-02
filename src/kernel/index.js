@@ -46,6 +46,7 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
   });
 
   function withCardLock(id, task) {
+    if (inHookCards.has(id)) return Promise.reject(new Error(`REENTRANT_LOCK_IN_BEFORE_COMMIT: cannot acquire write lock on ${id} inside beforeCommit hook`));
     const next = (cardLocks.get(id) || Promise.resolve()).catch(() => {}).then(task);
     const cleanup = next.then(() => {}, () => {}).finally(() => { if (cardLocks.get(id) === cleanup) cardLocks.delete(id); });
     cardLocks.set(id, cleanup);
@@ -111,7 +112,7 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
 
     let snapshot = null;
     if (skipSnapshot === false || (skipSnapshot === undefined && AUTO_SNAPSHOT_REASONS.test(String(reason)))) {
-      const latest = (await storage.listSnapshots(id))[0];
+      const latest = storage.getLatestSnapshot ? await storage.getLatestSnapshot(id) : (await storage.listSnapshots(id))[0];
       if (!latest || latest.avatarHash !== finalAvatarHash || !deepEqualCardData(latest.data, hookCtx.next)) {
         snapshot = await createSnapshotFromState(id, nextRev, finalAvatarHash, hookCtx.next, reason);
       }

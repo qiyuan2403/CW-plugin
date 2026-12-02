@@ -5,7 +5,9 @@ const pendingEffects = new Set();
 function hasChangedDependency(eff) {
   if (!eff.depVersions.size) return true;
   for (const [src, seenVer] of eff.depVersions.entries()) {
-    if (src.kind === "computed") src.ensureFresh();
+    if (src.kind === "computed") {
+      try { src.ensureFresh(); } catch { return true; }
+    }
     if (src.version !== seenVer) return true;
   }
   return false;

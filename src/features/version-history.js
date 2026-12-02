@@ -102,7 +102,10 @@ export function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCo
   async function refresh() {
     const card = getActiveCard();
     if (!card) return;
-    cachedSnaps = await kernel.snapshots.list(card.id);
+    const reqCardId = card.id;
+    const snaps = await kernel.snapshots.list(reqCardId);
+    if (getActiveCard()?.id !== reqCardId) return;
+    cachedSnaps = snaps;
     drawList();
   }
 
