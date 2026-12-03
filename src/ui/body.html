@@ -411,6 +411,22 @@
           <div class="form-row"><label class="lbl">API 密钥</label><input aria-label="sk-..." class="input input-sm mono" id="s-key" type="password" autocomplete="off" placeholder="sk-..."></div>
           <div class="flex gap-8"><button aria-label="测试连接" class="btn btn-o btn-sm flex-1" data-action="test-api" type="button">测试连接</button><button aria-label="获取模型列表" class="btn btn-p btn-sm flex-1" data-action="fetch-models" type="button" id="s-fetch">获取模型列表</button></div>
           <div style="font-size:11px;color:var(--tx3)" id="s-model-hint"></div>
+          <div class="card-flat" style="padding:10px;display:flex;flex-direction:column;gap:8px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <span style="font-size:12px;font-weight:600">模型能力与自动补齐</span>
+              <button aria-label="联网补齐模型参数" class="btn btn-o btn-xs" data-action="enrich-models" type="button" id="s-enrich-models">联网补齐参数</button>
+            </div>
+            <div style="font-size:11px;color:var(--tx3)" id="s-model-cap-hint">当前模型参数将按端点/规则自动推断</div>
+            <div class="flex gap-8">
+              <input aria-label="上下文窗口" class="input input-sm mono flex-1" id="s-mcap-ctx" type="number" min="1024" step="1024" placeholder="上下文窗口">
+              <input aria-label="最大输出" class="input input-sm mono flex-1" id="s-mcap-out" type="number" min="0" step="512" placeholder="最大输出(0=默认)">
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px">
+              <label style="display:flex;align-items:center;gap:4px"><input id="s-mcap-vis" type="checkbox">图像输入</label>
+              <label style="display:flex;align-items:center;gap:4px"><input id="s-mcap-rea" type="checkbox">推理模型</label>
+              <button aria-label="保存当前模型参数" class="btn btn-p btn-xs" data-action="save-model-cap" type="button">保存参数</button>
+            </div>
+          </div>
           <div class="divider-label">主动工具 Beta</div>
           <div class="card-flat">
             <div class="form-row-h" style="margin-bottom:8px"><span style="font-size:13px;font-weight:600">Diff 联网搜索工具</span><input aria-label="S Tool Web Enabled" class="toggle toggle-sm" id="s-tool-web-enabled" type="checkbox"></div>

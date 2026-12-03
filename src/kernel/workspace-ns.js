@@ -11,6 +11,19 @@ function makeSerialQueue() {
   };
 }
 
+function normalizeWorkspaceRecord(ns) {
+  const grants = ns?.globalGrants && typeof ns.globalGrants === "object" ? ns.globalGrants : {};
+  return {
+    id: String(ns?.id || "default"),
+    name: String(ns?.name || "默认工作区"),
+    cardIds: Array.isArray(ns?.cardIds) ? [...new Set(ns.cardIds.map(String).filter(Boolean))] : [],
+    refs: Array.isArray(ns?.refs) ? ns.refs : [],
+    skillIds: Array.isArray(ns?.skillIds) ? [...new Set(ns.skillIds.map(String).filter(Boolean))] : [],
+    globalGrants: { read: Boolean(grants.read), write: Boolean(grants.write) },
+    updatedAt: Number(ns?.updatedAt) || Date.now(),
+  };
+}
+
 export function parseMarkdownSkill(rawText, fallbackName = "未命名技能") {
   const text = String(rawText || "").replace(/^\uFEFF/, "").trim();
   let name = fallbackName, description = "", stages = ["all"], disableModelInvocation = false, body = text;
@@ -35,8 +48,8 @@ export function createWorkspaceNamespaceStore({ kv }) {
   const withLock = makeSerialQueue();
   async function loadAll() {
     const list = await kv.get(WS_NS_KV, "list");
-    if (Array.isArray(list) && list.length) return list;
-    const def = [{ id: "default", name: "默认工作区", cardIds: [], refs: [], skillIds: [], updatedAt: Date.now() }];
+    if (Array.isArray(list) && list.length) return list.map(normalizeWorkspaceRecord);
+    const def = [normalizeWorkspaceRecord({ id: "default", name: "默认工作区", cardIds: [], refs: [], skillIds: [], updatedAt: Date.now() })];
     await kv.set(WS_NS_KV, "list", def);
     await kv.set(WS_NS_KV, "active", "default");
     return def;
@@ -46,9 +59,15 @@ export function createWorkspaceNamespaceStore({ kv }) {
   return Object.freeze({
     async list() {
       return (await loadAll()).map((ns) => ({
-        id: ns.id, name: ns.name, cardCount: (ns.cardIds || []).length,
-        refCount: (ns.refs || []).length, skillCount: (ns.skillIds || []).length, updatedAt: ns.updatedAt,
+        id: ns.id, name: ns.name, cardIds: ns.cardIds.slice(), cardCount: ns.cardIds.length,
+        refCount: ns.refs.length, skillCount: ns.skillIds.length,
+        globalGrants: { ...ns.globalGrants }, updatedAt: ns.updatedAt,
       }));
+    },
+    async get(id) {
+      const all = await loadAll();
+      const hit = all.find((x) => x.id === id);
+      return hit ? structuredClone(hit) : null;
     },
     async getActiveId() {
       const [id, all] = await Promise.all([kv.get(WS_NS_KV, "active"), loadAll()]);
@@ -68,10 +87,21 @@ export function createWorkspaceNamespaceStore({ kv }) {
       const label = String(name || "").trim();
       if (!label) throw new Error("命名空间名称不能为空");
       const all = await loadAll();
-      const ns = { id: wsUid("ns"), name: label, cardIds: [], refs: [], skillIds: [], updatedAt: Date.now() };
+      const ns = normalizeWorkspaceRecord({ id: wsUid("ns"), name: label, cardIds: [], refs: [], skillIds: [], updatedAt: Date.now() });
       all.push(ns);
       await saveAll(all);
       await kv.set(WS_NS_KV, "active", ns.id);
+      return structuredClone(ns);
+    }),
+    rename: (id, name) => withLock(async () => {
+      const label = String(name || "").trim();
+      if (!label) throw new Error("命名空间名称不能为空");
+      const all = await loadAll();
+      const ns = all.find((x) => x.id === id);
+      if (!ns) throw new Error(`Namespace not found: ${id}`);
+      ns.name = label;
+      ns.updatedAt = Date.now();
+      await saveAll(all);
       return structuredClone(ns);
     }),
     remove: (id) => withLock(async () => {
@@ -79,6 +109,46 @@ export function createWorkspaceNamespaceStore({ kv }) {
       await saveAll((await loadAll()).filter((x) => x.id !== id));
       if ((await kv.get(WS_NS_KV, "active")) === id) await kv.set(WS_NS_KV, "active", "default");
       return { ok: true };
+    }),
+    bindCard: (nsId, cardId) => withLock(async () => {
+      const cid = String(cardId || "").trim();
+      if (!cid) throw new Error("cardId 不能为空");
+      const all = await loadAll();
+      const targetId = nsId || (await kv.get(WS_NS_KV, "active")) || all[0].id;
+      const ns = all.find((x) => x.id === targetId);
+      if (!ns) throw new Error(`Namespace not found: ${targetId}`);
+      if (!ns.cardIds.includes(cid)) ns.cardIds.push(cid);
+      ns.updatedAt = Date.now();
+      await saveAll(all);
+      return structuredClone(ns);
+    }),
+    unbindCard: (nsId, cardId) => withLock(async () => {
+      const cid = String(cardId || "").trim();
+      const all = await loadAll();
+      const targetId = nsId || (await kv.get(WS_NS_KV, "active")) || all[0].id;
+      const ns = all.find((x) => x.id === targetId);
+      if (!ns) throw new Error(`Namespace not found: ${targetId}`);
+      ns.cardIds = ns.cardIds.filter((x) => x !== cid);
+      ns.updatedAt = Date.now();
+      await saveAll(all);
+      return structuredClone(ns);
+    }),
+    async getGrants(nsId) {
+      const all = await loadAll();
+      const targetId = nsId || (await this.getActiveId());
+      const ns = all.find((x) => x.id === targetId);
+      return ns ? { ...ns.globalGrants } : { read: false, write: false };
+    },
+    setGrant: (nsId, scope, granted) => withLock(async () => {
+      if (scope !== "read" && scope !== "write") throw new Error(`Invalid grant scope: ${scope}`);
+      const all = await loadAll();
+      const targetId = nsId || (await kv.get(WS_NS_KV, "active")) || all[0].id;
+      const ns = all.find((x) => x.id === targetId);
+      if (!ns) throw new Error(`Namespace not found: ${targetId}`);
+      ns.globalGrants[scope] = Boolean(granted);
+      ns.updatedAt = Date.now();
+      await saveAll(all);
+      return { ...ns.globalGrants };
     }),
     addRef: (nsId, { name, kind = "text", content = "" } = {}) => withLock(async () => {
       const all = await loadAll();
@@ -94,6 +164,28 @@ export function createWorkspaceNamespaceStore({ kv }) {
       await saveAll(all);
       return structuredClone(ref);
     }),
+    updateRef: (nsId, refId, { name, content } = {}) => withLock(async () => {
+      const all = await loadAll();
+      const activeId = await kv.get(WS_NS_KV, "active");
+      const targetId = nsId || (activeId && all.some((x) => x.id === activeId) ? activeId : all[0].id);
+      const ns = all.find((x) => x.id === targetId);
+      if (!ns) throw new Error(`Namespace not found: ${targetId}`);
+      const ref = (ns.refs || []).find((r) => r.id === refId);
+      if (!ref) throw new Error(`Ref not found: ${refId}`);
+      if (typeof name === "string" && name.trim()) ref.name = name.trim();
+      if (typeof content === "string") { ref.content = content; ref.chars = content.length; }
+      ref.updatedAt = Date.now();
+      ns.updatedAt = Date.now();
+      await saveAll(all);
+      return structuredClone(ref);
+    }),
+    async getRef(nsId, refId) {
+      const all = await loadAll();
+      const targetId = nsId || (await this.getActiveId());
+      const ns = all.find((x) => x.id === targetId);
+      const ref = ns?.refs?.find((r) => r.id === refId);
+      return ref ? structuredClone(ref) : null;
+    },
     removeRef: (nsId, refId) => withLock(async () => {
       const all = await loadAll();
       const activeId = await kv.get(WS_NS_KV, "active");

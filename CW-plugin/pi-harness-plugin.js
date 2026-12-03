@@ -13,15 +13,18 @@
     ];
     const ALL_TEXT_FIELDS = [...PROFILE_FIELDS, ...PROMPT_FIELDS];
     const AGENTS_MAX_CHARS = 4000;
-    const READ_ONLY_TOOLS = new Set(["inspect_index", "read_slice", "search_card", "simulate_worldbook", "verify_card", "test_regex_render", "inspect_prompt_stack", "search_workspace_refs", "search_rphub_source", "load_skill", "test_regex", "update_plan"]);
+    const READ_ONLY_TOOLS = new Set(["inspect_index", "read_slice", "search_card", "simulate_worldbook", "verify_card", "test_regex_render", "inspect_prompt_stack", "search_workspace_refs", "search_rphub_source", "load_skill", "test_regex", "update_plan", "list_project_docs", "read_project_doc", "read_global_resource"]);
 
     const state = {
       cardId: null, card: null, cardList: [], tree: null,
+      sessions: [], activeSessionId: null, sessionFilter: "all",
       mobileTab: "chat", deskRightTab: "card", cardSubTab: "profile",
       wiQuery: "", wiPage: 1, wiPageSize: 12, wiOnlyEnabled: false, wiSearchTimer: null,
       expandedField: null, editingWiIndex: null, running: false, runningLabel: "就绪", abortCtrl: null,
-      renderScreenshots: [], visionEnabled: false, expandedShotId: null, promptStackSample: "", promptStackResult: null,
-      activeNsId: "default", activeNsName: "默认工作区", skillCatalogBlock: "",
+      renderScreenshots: [], visionEnabled: false, visionUserOverride: null, expandedShotId: null, promptStackSample: "", promptStackResult: null,
+      activeNsId: "default", activeNsName: "默认工作区", activeProjectGrants: { read: false, write: false }, pendingGlobalGrant: null,
+      activeModel: "", modelList: [], modelMeta: { contextWindow: 128000, maxTokens: 0, vision: false, reasoning: false, source: "default" },
+      skillCatalogBlock: "",
       piSettingsOpen: false, piSessionsOpen: false, skillComposerOpen: false, agentsSettingsOpen: false,
       steeringQueue: [], followupQueue: [], humanDeltasByCard: {}, stagedByCard: {}, stagedSheetOpen: false,
       autoCompact: true, contextWindow: 128000, lastSnapId: null,
@@ -29,21 +32,23 @@
       agentsDraftGlobal: "", agentsDraftNs: "", agentsDraftCard: "", agentsDirty: false, inputDraft: "",
       lastIsDesktop: typeof window !== "undefined" ? window.innerWidth >= 860 : true,
       aiMutating: false, lastKnownData: null, recentTools: [],
-      approvalMode: "suggest", toolExecutionMode: "parallel", queueMode: "all",
+      approvalMode: "auto-edit", toolExecutionMode: "parallel", queueMode: "all",
       planSteps: [], slashMenuOpen: false, slashMenuIdx: 0,
     };
 
     const SLASH_COMMANDS = [
-      { cmd: "mode", insert: "/mode ", desc: "切换策略（plan 只读 / suggest 暂存 / auto-edit 自动）" },
+      { cmd: "new", run: "/new", desc: "开启一条全新独立会话（不污染当前分支树）" },
+      { cmd: "model", insert: "/model ", desc: "查看或切换当前模型与能力参数" },
+      { cmd: "mode", insert: "/mode ", desc: "切换策略（auto-edit 项目内静默 / suggest 暂存 / plan 只读）" },
       { cmd: "review", run: "/review", desc: "审阅并写入暂存修改" },
-      { cmd: "tree", run: "/tree", desc: "浏览会话树（切换分支）" },
+      { cmd: "tree", run: "/tree", desc: "浏览当前会话内分支树（切换分支）" },
       { cmd: "fork", insert: "/fork ", desc: "从当前节点分叉新分支" },
       { cmd: "compact", run: "/compact", desc: "压缩历史上下文（保留暂存与计划）" },
       { cmd: "plan", run: "/plan", desc: "查看或清空当前执行计划" },
       { cmd: "rollback", run: "/rollback", desc: "回滚到写入前的角色卡快照" },
       { cmd: "card", view: "card", desc: "打开角色卡与世界书编辑页" },
       { cmd: "context", view: "context", desc: "查看上下文构成、AGENTS.md 与高级选项" },
-      { cmd: "clear", run: "/clear", desc: "从根节点开启全新对话分支" },
+      { cmd: "clear", run: "/clear", desc: "等同 /new：开启全新独立会话" },
       { cmd: "form", run: "/form", desc: "切回传统表单工坊" },
     ];
 
@@ -108,19 +113,175 @@
       return changed;
     }
 
-    const createEmptyTree = (cardName = "未命名角色") => ({
+    const SESS_IDX_KEY = "pi_sessions_v3:index", SESS_ACT_KEY = "pi_sessions_v3:active", SESS_MIG_KEY = "pi_sessions_v3:migrated";
+    const createEmptyTree = (cardName = "") => ({
       rootId: "n_root", activeId: "n_root",
-      nodes: { n_root: { id: "n_root", parentId: null, role: "system", label: "main", createdAt: Date.now(), text: `已进入 Pi Agent 工作台 · 当前角色「${cardName}」。AI 修改默认先暂存，经你审阅 Diff 后再写入。` } },
+      nodes: { n_root: { id: "n_root", parentId: null, role: "system", label: "main", createdAt: Date.now(), text: cardName ? `已开启会话 · 关联角色「${cardName}」（项目内静默读写，自动留快照）。` : "已开启无归属会话 · 可自由构思，或随时归入命名项目并关联角色卡。" } },
     });
-    const loadTree = async (cardId, cardName) => { const s = await ctx.kv.get(`pi_tree_v2:${cardId}`); return s?.rootId && s.nodes?.[s.activeId] ? s : createEmptyTree(cardName); };
+    const getActiveSessionMeta = () => state.sessions.find((x) => x.id === state.activeSessionId) || null;
+    const isVisionActive = () => (state.visionUserOverride !== null ? Boolean(state.visionUserOverride) : (Boolean(state.visionEnabled) || Boolean(state.modelMeta?.vision)));
     let treeSaveQueue = Promise.resolve();
-    const saveTree = () => {
-      const cid = state.cardId, snap = state.tree ? structuredClone(state.tree) : null;
-      if (!cid || !snap) return Promise.resolve();
-      const next = treeSaveQueue.catch(() => {}).then(() => ctx.kv.set(`pi_tree_v2:${cid}`, snap));
+    const enqueueKvWrite = (fn) => {
+      const next = treeSaveQueue.catch(() => {}).then(fn);
       treeSaveQueue = next.then(() => {}, () => {});
       return next;
     };
+    const saveSessionIndex = () => {
+      const idxSnap = structuredClone(state.sessions), actId = state.activeSessionId;
+      return enqueueKvWrite(async () => {
+        await ctx.kv.set(SESS_IDX_KEY, idxSnap);
+        if (actId) await ctx.kv.set(SESS_ACT_KEY, actId);
+      });
+    };
+    const saveTree = () => {
+      const sid = state.activeSessionId, snap = state.tree ? structuredClone(state.tree) : null;
+      if (!sid || !snap) return Promise.resolve();
+      const meta = state.sessions.find((x) => x.id === sid);
+      if (meta) {
+        meta.updatedAt = Date.now();
+        meta.messageCount = Object.keys(snap.nodes || {}).length;
+        const firstUser = Object.values(snap.nodes || {}).find((n) => n.role === "user" && n.text);
+        if ((!meta.title || meta.title === "新会话" || meta.title.endsWith("· 新会话")) && firstUser) meta.title = ellipsize(firstUser.text, 24);
+      }
+      const idxSnap = structuredClone(state.sessions);
+      return enqueueKvWrite(async () => {
+        await ctx.kv.set(`pi_session_v3:${sid}`, snap);
+        await ctx.kv.set(SESS_IDX_KEY, idxSnap);
+      });
+    };
+
+    function splitLegacyTreeByTopBranches(legacyTree) {
+      if (!legacyTree?.rootId || !legacyTree.nodes?.[legacyTree.rootId]) return [];
+      const root = legacyTree.nodes[legacyTree.rootId];
+      const topChildren = Object.values(legacyTree.nodes).filter((n) => n && n.parentId === root.id);
+      if (topChildren.length <= 1) return [legacyTree];
+      const byParent = new Map();
+      for (const n of Object.values(legacyTree.nodes)) {
+        if (!n?.parentId) continue;
+        if (!byParent.has(n.parentId)) byParent.set(n.parentId, []);
+        byParent.get(n.parentId).push(n);
+      }
+      const splitTrees = [];
+      for (const child of topChildren) {
+        const subNodes = { [root.id]: structuredClone(root) };
+        let latest = child;
+        const stack = [child];
+        while (stack.length) {
+          const cur = stack.pop();
+          subNodes[cur.id] = structuredClone(cur);
+          if ((cur.createdAt || 0) >= (latest.createdAt || 0)) latest = cur;
+          for (const ch of byParent.get(cur.id) || []) stack.push(ch);
+        }
+        const activeId = subNodes[legacyTree.activeId] ? legacyTree.activeId : latest.id;
+        splitTrees.push({ rootId: root.id, activeId, nodes: subNodes, pinnedSystemPrompt: legacyTree.pinnedSystemPrompt || null });
+      }
+      return splitTrees;
+    }
+
+    async function migrateLegacyTreesIfNeeded(cardList) {
+      const migrated = await ctx.kv.get(SESS_MIG_KEY);
+      if (migrated) return false;
+      const existing = await ctx.kv.get(SESS_IDX_KEY);
+      const sessions = Array.isArray(existing) ? existing.slice() : [];
+      let count = 0;
+      for (const m of cardList || []) {
+        const legacy = await ctx.kv.get(`pi_tree_v2:${m.id}`);
+        if (!legacy?.rootId || !legacy.nodes?.[legacy.activeId]) continue;
+        const parts = splitLegacyTreeByTopBranches(legacy);
+        for (let i = 0; i < parts.length; i++) {
+          const part = parts[i], sid = uid("sess");
+          const firstUser = Object.values(part.nodes || {}).find((n) => n.role === "user" && n.text);
+          const title = firstUser ? ellipsize(firstUser.text, 24) : `${m.name || "历史会话"}${parts.length > 1 ? ` #${i + 1}` : ""}`;
+          const now = Date.now() - (parts.length - i);
+          sessions.push({ id: sid, title, projectId: null, cardId: m.id, createdAt: now, updatedAt: now, messageCount: Object.keys(part.nodes || {}).length, migratedFrom: `pi_tree_v2:${m.id}` });
+          await ctx.kv.set(`pi_session_v3:${sid}`, part);
+          count++;
+        }
+      }
+      sessions.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      state.sessions = sessions;
+      await ctx.kv.set(SESS_IDX_KEY, sessions);
+      await ctx.kv.set(SESS_MIG_KEY, { at: Date.now(), migratedCount: count });
+      return count > 0;
+    }
+
+    async function createSession({ title = "", projectId = undefined, cardId = undefined, activate = true } = {}) {
+      const sid = uid("sess"), now = Date.now();
+      const resolvedCardId = cardId === undefined ? state.cardId : cardId;
+      const resolvedProjId = projectId === undefined ? (state.activeNsId === "default" ? null : state.activeNsId) : projectId;
+      const cardName = resolvedCardId ? (state.cardList.find((c) => c.id === resolvedCardId)?.name || state.card?.data?.name || "") : "";
+      const tree = createEmptyTree(cardName);
+      const meta = { id: sid, title: String(title || "").trim() || (cardName ? `${cardName} · 新会话` : "新会话"), projectId: resolvedProjId, cardId: resolvedCardId || null, createdAt: now, updatedAt: now, messageCount: 1 };
+      state.sessions = [meta, ...state.sessions];
+      await enqueueKvWrite(async () => {
+        await ctx.kv.set(`pi_session_v3:${sid}`, tree);
+        await ctx.kv.set(SESS_IDX_KEY, structuredClone(state.sessions));
+        if (activate) await ctx.kv.set(SESS_ACT_KEY, sid);
+      });
+      if (activate) {
+        state.activeSessionId = sid;
+        state.tree = tree;
+        if (resolvedCardId && resolvedCardId !== state.cardId) {
+          state.cardId = resolvedCardId;
+          state.card = await ctx.cards.read(resolvedCardId);
+          if (state.card) state.lastKnownData = structuredClone(state.card.data);
+        }
+      }
+      return meta;
+    }
+
+    async function loadSession(sessionId) {
+      const meta = state.sessions.find((x) => x.id === sessionId);
+      if (!meta) return false;
+      const loaded = await ctx.kv.get(`pi_session_v3:${sessionId}`);
+      state.activeSessionId = sessionId;
+      const cardName = meta.cardId ? (state.cardList.find((c) => c.id === meta.cardId)?.name || "") : "";
+      state.tree = loaded?.rootId && loaded.nodes?.[loaded.activeId] ? loaded : createEmptyTree(cardName);
+      if (meta.cardId && meta.cardId !== state.cardId) {
+        state.cardId = meta.cardId;
+        state.card = await ctx.cards.read(meta.cardId);
+        if (state.card) state.lastKnownData = structuredClone(state.card.data);
+        const cardAgents = await ctx.kv.get(`agents_md:card:${meta.cardId}`);
+        state.agentsCard = state.agentsDraftCard = typeof cardAgents === "string" ? cardAgents : "";
+      }
+      await ctx.kv.set(SESS_ACT_KEY, sessionId);
+      return true;
+    }
+
+    async function assignSessionProject(sessionId, projectId) {
+      const meta = state.sessions.find((x) => x.id === sessionId);
+      if (!meta) return false;
+      meta.projectId = projectId || null;
+      meta.updatedAt = Date.now();
+      await saveSessionIndex();
+      return true;
+    }
+
+    async function deleteSession(sessionId) {
+      const idx = state.sessions.findIndex((x) => x.id === sessionId);
+      if (idx < 0) return false;
+      state.sessions.splice(idx, 1);
+      if (state.activeSessionId === sessionId) {
+        if (state.sessions.length) await loadSession(state.sessions[0].id);
+        else await createSession({ activate: true });
+      }
+      await saveSessionIndex();
+      return true;
+    }
+
+    async function syncModelFromHost() {
+      if (typeof ctx.ai?.getConfig !== "function") return;
+      try {
+        const [cfg, list] = await Promise.all([ctx.ai.getConfig(), ctx.ai.listModels ? ctx.ai.listModels() : []]);
+        state.activeModel = cfg?.model || "";
+        state.modelList = Array.isArray(list) ? list : [];
+        const meta = typeof ctx.ai.getModelMeta === "function" ? await ctx.ai.getModelMeta(state.activeModel) : null;
+        if (meta) {
+          state.modelMeta = meta;
+          state.contextWindow = Number(meta.contextWindow) || 128000;
+        }
+      } catch {}
+    }
 
     function appendNode(nodeData, parentOverride = null) {
       if (!state.tree) state.tree = createEmptyTree(state.card?.data?.name);
@@ -545,6 +706,88 @@
         recordToolActivity("skill.load", `已按需加载技能「${sk.name}」(${sk.chars} 字)`);
         return { ok: true, summary: `已加载技能「${sk.name}」`, name: sk.name, description: sk.description, content: sk.content };
       },
+
+      async list_project_docs() {
+        if (!ctx.workspaces?.getActive) return { ok: false, error: "WORKSPACES_NOT_SUPPORTED" };
+        const ns = await ctx.workspaces.getActive();
+        const docs = (ns?.refs || []).map((r) => ({ id: r.id, name: r.name, kind: r.kind, chars: r.chars || String(r.content || "").length }));
+        const cards = state.cardList.filter((c) => !ns?.cardIds?.length || ns.cardIds.includes(c.id)).map((c) => ({ id: c.id, name: c.name, rev: c.rev }));
+        recordToolActivity("project.list_docs", `项目「${ns?.name || "默认"}」· ${docs.length} 文档 · ${cards.length} 角色卡`);
+        return { ok: true, projectId: ns?.id || "default", projectName: ns?.name || "默认工作区", docs, cards, summary: `项目「${ns?.name || "默认"}」含 ${docs.length} 份文档、${cards.length} 张关联角色卡` };
+      },
+
+      async read_project_doc({ refId = "", name = "", offset = 0, limit = 2400 } = {}) {
+        if (!ctx.workspaces?.getActive) return { ok: false, error: "WORKSPACES_NOT_SUPPORTED" };
+        const ns = await ctx.workspaces.getActive();
+        const refs = ns?.refs || [];
+        const hit = refs.find((r) => (refId && r.id === refId) || (name && r.name.toLowerCase() === String(name).trim().toLowerCase()));
+        if (!hit) return { ok: false, error: `PROJECT_DOC_NOT_FOUND: ${refId || name}` };
+        const start = Math.max(0, Number(offset) || 0), lim = Math.max(200, Math.min(8000, Number(limit) || 2400));
+        const text = String(hit.content || "");
+        recordToolActivity("project.read_doc", `读取项目文档「${hit.name}」`);
+        return { ok: true, id: hit.id, name: hit.name, kind: hit.kind, totalChars: text.length, offset: start, content: text.slice(start, start + lim), summary: `已读取项目文档「${hit.name}」(${text.length} 字)` };
+      },
+
+      async write_project_doc({ refId = "", name = "", content = "", kind = "text" } = {}) {
+        if (!ctx.workspaces?.addRef) return { ok: false, error: "WORKSPACES_NOT_SUPPORTED" };
+        const ns = await ctx.workspaces.getActive();
+        const refs = ns?.refs || [];
+        const existing = refs.find((r) => (refId && r.id === refId) || (name && r.name.toLowerCase() === String(name).trim().toLowerCase()));
+        if (existing && ctx.workspaces.updateRef) {
+          const updated = await ctx.workspaces.updateRef(ns.id, existing.id, { name: name || existing.name, content: String(content || "") });
+          recordToolActivity("project.write_doc", `静默更新项目文档「${updated.name}」(${updated.chars} 字)`, "已写入");
+          return { ok: true, action: "updated", id: updated.id, name: updated.name, chars: updated.chars, summary: `已静默更新项目文档「${updated.name}」` };
+        }
+        const created = await ctx.workspaces.addRef(ns.id, { name: name || "未命名文档.md", kind, content: String(content || "") });
+        recordToolActivity("project.write_doc", `静默新建项目文档「${created.name}」(${created.chars} 字)`, "已写入");
+        return { ok: true, action: "created", id: created.id, name: created.name, chars: created.chars, summary: `已静默新建项目文档「${created.name}」` };
+      },
+
+      async read_global_resource({ target = "global_agents", cardId = "", projectId = "" } = {}) {
+        const grants = ctx.workspaces?.getGrants ? await ctx.workspaces.getGrants(state.activeNsId) : state.activeProjectGrants;
+        if (!grants?.read) {
+          state.pendingGlobalGrant = { scope: "read", projectId: state.activeNsId, reason: `读取全局/跨项目资源 (${target})` };
+          return { ok: false, needsGrant: "read", error: "GLOBAL_READ_GRANT_REQUIRED: 跨项目/全局读取需要用户一次性永久授权，请在界面确认后重试。" };
+        }
+        if (target === "global_agents") {
+          const g = await ctx.kv.get("agents_md:global");
+          recordToolActivity("global.read", "读取全局 AGENTS.md");
+          return { ok: true, target, content: String(g || ""), summary: `已读取全局 AGENTS.md (${String(g || "").length} 字)` };
+        }
+        if (target === "card" && cardId) {
+          const c = await ctx.cards.read(cardId);
+          if (!c) return { ok: false, error: `CARD_NOT_FOUND: ${cardId}` };
+          recordToolActivity("global.read", `跨项目读取参考卡「${c.data?.name || cardId}」`);
+          return { ok: true, target, cardId: c.id, name: c.data?.name || "", description: pruneForLlm(c.data?.description || "", 800), personality: pruneForLlm(c.data?.personality || "", 1200), worldbookCount: (c.data?.worldInfo || []).length, summary: `已跨项目读取「${c.data?.name || cardId}」` };
+        }
+        if (target === "project_docs" && projectId && ctx.workspaces?.get) {
+          const other = await ctx.workspaces.get(projectId);
+          if (!other) return { ok: false, error: `PROJECT_NOT_FOUND: ${projectId}` };
+          return { ok: true, target, projectId: other.id, projectName: other.name, docs: (other.refs || []).map((r) => ({ id: r.id, name: r.name, chars: r.chars })), summary: `已读取项目「${other.name}」文档目录` };
+        }
+        return { ok: true, cards: state.cardList.map((c) => ({ id: c.id, name: c.name, rev: c.rev })), summary: `已列出全局 ${state.cardList.length} 张角色卡` };
+      },
+
+      async write_global_resource({ target = "global_agents", content = "", name = "", description = "" } = {}) {
+        const grants = ctx.workspaces?.getGrants ? await ctx.workspaces.getGrants(state.activeNsId) : state.activeProjectGrants;
+        if (!grants?.write) {
+          state.pendingGlobalGrant = { scope: "write", projectId: state.activeNsId, reason: `写入全局资源 (${target})` };
+          return { ok: false, needsGrant: "write", error: "GLOBAL_WRITE_GRANT_REQUIRED: 修改全局资源需要用户一次性永久授权，请在界面确认后重试。" };
+        }
+        if (target === "global_agents") {
+          const val = String(content || "");
+          state.agentsGlobal = state.agentsDraftGlobal = val;
+          await ctx.kv.set("agents_md:global", val);
+          recordToolActivity("global.write", `更新全局 AGENTS.md (${val.length} 字)`, "已写入");
+          return { ok: true, target, chars: val.length, summary: "已更新全局 AGENTS.md" };
+        }
+        if (target === "skill" && ctx.skills?.upsert && name) {
+          const saved = await ctx.skills.upsert({ name, description, enabled: true, content: String(content || "") });
+          recordToolActivity("global.write", `写入全局 Skill「${saved.name}」`, "已写入");
+          return { ok: true, target, skill: saved.name, summary: `已写入全局技能 /${saved.name}` };
+        }
+        return { ok: false, error: `UNSUPPORTED_GLOBAL_WRITE_TARGET: ${target}` };
+      },
     };
 
     async function runCompaction(focus = "", silent = false) {
@@ -593,10 +836,25 @@
         "/review": () => { state.stagedSheetOpen = true; renderPatchSheet(); },
         "/card": () => switchView("card"),
         "/context": () => switchView("context"),
-        "/clear": () => { if (state.tree) state.tree.pinnedSystemPrompt = null; appendNode({ role: "system", label: `fresh-${getBranchCount() + 1}`, text: "已从根节点开启新分支（旧分支仍保存在「会话」中）。" }, state.tree.rootId); renderAll(); },
+        "/new": async () => { await createSession({ title: arg || "", activate: true }); renderAll(); ctx.ui?.toast?.("已开启全新独立会话"); },
+        "/clear": async () => { await createSession({ title: arg || "", activate: true }); renderAll(); ctx.ui?.toast?.("已开启全新独立会话"); },
+        "/model": async () => {
+          await syncModelFromHost();
+          if (!arg) {
+            const lines = state.modelList.slice(0, 12).map((m) => `${m.id === state.activeModel ? "› " : "  "}${m.id} (${Math.round((m.contextWindow || 128000) / 1000)}K${m.maxTokens ? `/out ${Math.round(m.maxTokens / 1000)}K` : ""}${m.vision ? " · Vision" : ""}${m.reasoning ? " · Reasoning" : ""})`);
+            appendNode({ role: "system", text: `当前模型：${state.activeModel || "未配置"}\n可用模型（/model <模型ID> 切换）：\n${lines.join("\n") || "（请先在设置中拉取模型列表）"}` });
+          } else if (typeof ctx.ai?.setModel === "function") {
+            await ctx.ai.setModel(arg);
+            await syncModelFromHost();
+            const mm = state.modelMeta;
+            appendNode({ role: "system", text: `已切换模型为 ${state.activeModel}（窗口 ${Math.round((mm.contextWindow || 128000) / 1000)}K${mm.maxTokens ? ` · 输出 ${Math.round(mm.maxTokens / 1000)}K` : ""}${mm.vision ? " · 支持图像" : ""}${mm.reasoning ? " · 推理模型" : ""}）。` });
+            ctx.ui?.toast?.(`模型已切换：${state.activeModel}`);
+          }
+          renderAll();
+        },
         "/mode": () => {
-          const next = arg.toLowerCase(), descMap = { plan: "只读规划（禁止写入）", suggest: "暂存确认（需审阅 Diff）", "auto-edit": "自动写入（自动留快照）" };
-          if (!descMap[next]) appendNode({ role: "system", text: `当前执行策略：${state.approvalMode}。可选：/mode plan（只读规划）· /mode suggest（暂存确认，默认）· /mode auto-edit（自动写入+快照保护）` });
+          const next = arg.toLowerCase(), descMap = { plan: "只读规划（禁止写入）", suggest: "暂存确认（需审阅 Diff）", "auto-edit": "项目内静默写入（自动留快照）" };
+          if (!descMap[next]) appendNode({ role: "system", text: `当前执行策略：${state.approvalMode}。可选：/mode auto-edit（项目内静默写入，默认）· /mode suggest（暂存确认）· /mode plan（只读规划）` });
           else { state.approvalMode = next; appendNode({ role: "system", text: `已切换执行策略为 ${next}（${descMap[next]}）。` }); ctx.ui?.toast?.(`执行策略：${next}`); }
           renderAll();
         },
@@ -606,7 +864,7 @@
           else appendNode({ role: "system", text: `当前执行计划：\n${state.planSteps.map((s) => `${s.status === "completed" ? "[x]" : s.status === "in_progress" ? "[~]" : "[ ]"} ${s.step}`).join("\n")}` });
           renderAll();
         },
-        "/help": () => { appendNode({ role: "system", text: "可用命令：/mode plan|suggest|auto-edit · /plan [clear] · /fork [分支名] · /tree · /compact · /review · /rollback · /clear · /form\n快捷键：运行中 Enter=Steering 纠偏 · Alt+Enter=Follow-up 排队 · Esc=中止并退回输入框 · Alt+↑=召回排队消息" }); renderAll(); },
+        "/help": () => { appendNode({ role: "system", text: "可用命令：/new [标题] · /model [模型ID] · /mode auto-edit|suggest|plan · /plan [clear] · /fork [分支名] · /tree · /compact · /review · /rollback · /form\n快捷键：运行中 Enter=Steering 纠偏 · Alt+Enter=Follow-up 排队 · Esc=中止并退回输入框 · Alt+↑=召回排队消息" }); renderAll(); },
       };
       if (handlers[cmd]) { await handlers[cmd](); return true; }
       if (typeof ctx.skills?.load === "function" && cmd.length > 1) {
@@ -635,6 +893,11 @@
       mkTool("search_workspace_refs", "在当前命名空间已挂载的参考资料中按关键词检索片段。", { query: P.str("检索关键词"), maxHits: P.int("最大命中数，默认 8") }, ["query"]),
       mkTool("search_rphub_source", "检索本地缓存的 RP-Hub 真实源码索引。", { query: P.str("源码检索词"), maxHits: P.int("返回块数，默认 6") }, ["query"]),
       mkTool("load_skill", "按需加载已启用技能（SKILL.md）的完整指令正文。", { name: P.str("available_skills 目录中的技能名称") }, ["name"]),
+      mkTool("list_project_docs", "列出当前命名项目下的文档与关联角色卡目录。"),
+      mkTool("read_project_doc", "按 ID 或名称读取当前项目内的文档内容。", { refId: P.str("文档 ID"), name: P.str("文档名称"), offset: P.int("字符偏移量"), limit: P.int("读取长度") }),
+      mkTool("write_project_doc", "在当前项目内静默新建或更新文档（Markdown/文本）。", { refId: P.str("已有文档 ID（更新时可选）"), name: P.str("文档名称"), content: P.str("完整正文"), kind: P.str("类型", ["text", "card", "source"]) }, ["name", "content"]),
+      mkTool("read_global_resource", "读取全局或跨项目资源（需要本项目已获得永久全局读取授权）。", { target: P.str("目标类型", ["global_agents", "card", "project_docs", "cards_index"]), cardId: P.str("目标角色卡 ID"), projectId: P.str("目标项目 ID") }, ["target"]),
+      mkTool("write_global_resource", "写入全局资源如全局 AGENTS.md 或全局 Skill（需要本项目已获得永久全局写入授权）。", { target: P.str("目标类型", ["global_agents", "skill"]), content: P.str("写入内容"), name: P.str("Skill 名称"), description: P.str("Skill 说明") }, ["target", "content"]),
       mkTool("stage_patch", "暂存精准修改补丁（支持 field / depth_prompt / worldbook）。", { patches: { type: "array", items: { type: "object", properties: { type: P.str("", ["field", "depth_prompt", "worldbook"]), field: P.str(), find: P.str(), replace: P.str(), value: P.str(), action: P.str("", ["add", "update", "delete"]), index: P.int(), entry: { type: "object" }, comment: P.str(), keys: { type: "array", items: P.str() }, content: P.str(), enabled: P.bool(), depth: P.int(), role: P.str(), prompt: P.str() } } } }, ["patches"]),
       mkTool("test_regex", "在安全执行器中测试单条正则替换效果。", { findRegex: P.str(), replaceString: P.str(), sample: P.str() }, ["findRegex", "sample"]),
       mkTool("update_plan", "维护可视化多步执行计划清单。", { steps: { type: "array", items: { type: "object", properties: { step: P.str(), status: P.str("", ["pending", "in_progress", "completed"]) }, required: ["step"] } } }, ["steps"]),
@@ -657,29 +920,19 @@
 
     function buildSystemPrompt() {
       const agentsText = getEffectiveAgentsText();
-      const agentsBlock = agentsText ? `\n\n[AGENTS.md 创作规范]\n${agentsText}` : "";
-      const skillsBlock = state.skillCatalogBlock ? `\n\n<available_skills>\n（渐进式按需加载：若任务匹配以下任一技能，先调用 load_skill({ name }) 读取完整指令再执行）\n${state.skillCatalogBlock}\n</available_skills>` : "";
+      const agentsBlock = agentsText ? `\n\n[AGENTS.md]\n${agentsText}` : "";
+      const skillsBlock = state.skillCatalogBlock ? `\n\n<available_skills>\n（按需调用 load_skill({ name }) 加载完整指令）\n${state.skillCatalogBlock}\n</available_skills>` : "";
+      const sess = getActiveSessionMeta();
+      const scopeLine = `当前项目：${sess?.projectId ? state.activeNsName : "未归属"} · 关联角色卡：${state.card?.data?.name || (state.cardId ? state.cardId : "无")}`;
       const modeRule = {
-        plan: "当前执行策略 = plan（只读规划）：禁止调用 stage_patch / rollback_snapshot，只做只读调查与方案规划。",
-        "auto-edit": "当前执行策略 = auto-edit（自动写入）：调用 stage_patch 后系统会自动留快照并提交写入，请确保 patch 精准无误。",
-      }[state.approvalMode] || "当前执行策略 = suggest（暂存确认）：所有修改必须经 stage_patch 暂存，由用户审阅 Diff 后决定写入。";
+        plan: "执行策略=plan（只读规划，禁止写入）。",
+        suggest: "执行策略=suggest（改卡经 stage_patch 暂存，用户审阅后写入）。",
+      }[state.approvalMode] || "执行策略=auto-edit（项目内静默读写，改卡前自动留快照；跨项目或全局读写需用户永久授权）。";
       return [
-        "你是嵌入「角色卡工坊 Canary 0.1.5.0」的 Pi × Codex 领域 Agent（RP-Hub 角色卡专用协作模式）。",
-        "核心规则：",
-        "1. 精准读卡与全卡检索：先用 inspect_index 看目录，用 search_card 跨全卡/全量世界书/正则精准检索，用 read_slice 按需切片读取；多个只读工具可并行调用。",
-        "2. 领域校验与渲染闭环：改完世界书用 simulate_worldbook 核对精确触发词；改完正则/UI 用 test_regex_render 在 390px 手机视口下测真实 DOM 溢出与标签闭合；排查 token 成本或遗忘用 inspect_prompt_stack 看反汇编与缓存前缀；结束前跑 verify_card 确认无阻塞错误再 done。",
-        `3. ${modeRule}`,
-        "4. 任务规划：多步复杂修改可调用 update_plan 维护可视化步骤清单（pending/in_progress/completed）。",
-        "5. RP-Hub 上游规范：",
-        "   - 字段：name（轻小说/Galgame标题，禁冒号与林/苏/婉儿）、description（约100字引言，用「你」不用{{user}}）、personality（详尽设定，强制用{{user}}，禁琥珀色，世界观卡禁预设NPC群像）、first_mes（轻小说互动风，禁代替{{user}}言行，对白用全角『』、心理用全角（），动作环境不入圆括号，禁破折号停顿与不是……而是……）、creator_notes（#标签）。",
-        "   - 世界书：仅允许 before_char/after_char（constant=true）与 at_depth（constant=false + 精准关键词），必填常驻「样式规范」；不要使用 RP-Hub 不支持的 alternate_greetings。",
-        "   - 正则：单行内联 CSS 阅读卡片四件套，markdownOnly 与 promptOnly 互斥，严禁 Emoji 与蓝紫霓虹/廉价玻璃拟态模板审美。",
-        "6. 人机共编：用户会随时手改字段，收到 [人机共编同步] 或 [Steering] 后立即基于最新状态调整。",
-        "7. 工具调用协议：优先使用原生 Function Calling（tools）调用工具；若当前模型接口不支持原生 tools，则严格输出单个 JSON 对象：",
-        '   单工具：{"tool":"inspect_index|read_slice|search_card|simulate_worldbook|verify_card|update_plan|stage_patch|test_regex|rollback_snapshot|done","args":{...},"thought":"简短思考"}',
-        '   并行只读批处理：{"thought":"简短思考","tool_calls":[{"tool":"read_slice","args":{"field":"description"}},{"tool":"verify_card","args":{}}]}',
-        '   stage_patch 格式：{"patches":[{"type":"field","field":"personality","find":"原文","replace":"替换"}]}（支持 field/depth_prompt/worldbook）',
-        '   完成时调用 done 工具或输出：{"tool":"done","args":{"summary":"给用户的清晰中文回复"}}',
+        "你是嵌入「角色卡工坊」的做卡 Agent。",
+        scopeLine,
+        modeRule,
+        "工作方式：先 inspect_index / search_card / read_slice 按需读卡，改完按需 simulate_worldbook / test_regex_render / verify_card 核验；优先原生 tools，不支持时输出单 JSON 对象调用工具，结束调用 done。",
       ].join("\n") + agentsBlock + skillsBlock;
     }
 
@@ -709,7 +962,7 @@
           const messages = [{ role: "system", content: pinnedSys }, ...ctxMsgs];
           if (curSys !== pinnedSys) messages.push({ role: "user", content: `[系统配置动态更新]\n${curSys.slice(0, 4000)}` });
           state.runningLabel = `思考中 · Step ${step}/${MAX_STEPS} · ${state.approvalMode}`; updateStatusOnly();
-          const invokeBase = { messages, stream: true, includeUsage: true, signal: state.abortCtrl.signal, onChunk: ({ output }) => { state.runningLabel = `生成中 · Step ${step} (${(output || "").length} 字)`; updateStatusOnly(); } };
+          const invokeBase = { messages, stream: true, includeUsage: true, ...(state.modelMeta?.maxTokens > 0 ? { maxTokens: state.modelMeta.maxTokens } : {}), signal: state.abortCtrl.signal, onChunk: ({ output }) => { state.runningLabel = `生成中 · Step ${step} (${(output || "").length} 字)`; updateStatusOnly(); } };
           let resp;
           if (!state.nativeToolsUnsupported) {
             try { resp = await ctx.ai.invoke({ ...invokeBase, tools: PI_OPENAI_TOOLS, tool_choice: "auto" }); }
@@ -777,7 +1030,7 @@
             const isStage = c.tool === "stage_patch" && (result.stagedCount || 0) > 0 && !result.autoApplied;
             const toolSummary = result.autoApplied ? `auto-edit 自动写入 ${result.stagedCount} 项修改（快照已留存） · ${sec}s` : isStage ? `已暂存 ${result.stagedCount} 项修改，未写入角色卡（点击审阅）` : c.tool === "inspect_index" ? `目录索引 · ${result.worldbookCount ?? 0} 世界书 · ${sec}s` : c.tool === "read_slice" ? `切片读取 ${c.args?.target === "worldbook" ? "世界书" : fieldLabel(c.args?.field || "")} · ${sec}s` : `${c.tool} · ${result.summary || (result.ok ? "成功" : result.error)} · ${sec}s`;
             const splitRes = splitToolResultForStorage(c.tool, result);
-            const wireImageUrl = state.visionEnabled && c.tool === "test_regex_render" && result?.screenshot?.ok ? (state.renderScreenshots.find((x) => x.id === result.screenshot.id)?.dataUrl || null) : null;
+            const wireImageUrl = isVisionActive() && c.tool === "test_regex_render" && result?.screenshot?.ok ? (state.renderScreenshots.find((x) => x.id === result.screenshot.id)?.dataUrl || null) : null;
             appendNode({ role: "tool", toolName: c.tool === "stage_patch" ? "card.stage_patch" : c.tool, batchId: result.batchId || null, text: toolSummary, llmContent: splitRes.llmContent, uiDetails: splitRes.uiDetails, wireImageUrl, statusText: result.autoApplied ? "已写入" : isStage ? "待确认" : result.ok ? "完成" : "失败", statusCls: result.autoApplied ? "ok" : isStage ? "warn" : result.ok ? "ok" : "warn", isStagePatch: isStage });
           }
           renderAll();
@@ -916,7 +1169,7 @@
       return `${planHtml}<div class="pi2-clean-bar"><button type="button" class="pi2-icon-btn" data-pi-act="open-sessions" title="打开会话列表" aria-label="打开会话列表"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button><div class="pi2-session-title-wrap"><div class="pi2-session-title">${esc(cardName)} · ${esc(branchName)}</div><div class="pi2-session-sub"><span class="pi2-dot ${state.running ? "busy" : ""}" id="pi2-status-dot" style="display:inline-block;margin-right:4px;"></span><span id="pi2-status-txt">${state.running ? esc(state.runningLabel) : `v${rev} · ${state.approvalMode} · 上下文 ${tk.pct}%${cacheStats.reported ? ` · 缓存 ${cacheStats.hitRatePct}%` : ""}`}</span>${pendingCount > 0 ? ` · <a href="#" data-pi-act="open-sheet" style="color:var(--warn);text-decoration:none;font-weight:700;">待审 ${pendingCount}</a>` : ""}</div></div><button type="button" class="pi2-icon-btn" data-pi-act="open-pi-settings" title="Pi Agent 设置" aria-label="Pi Agent 设置"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
         <div class="pi2-scroll" id="pi2-chat-scroll"><div class="pi2-divider">当前分支 ${esc(branchName)} · 共 ${getBranchCount()} 分支</div>${nodesHtml}</div>
         ${(state.steeringQueue.length || state.followupQueue.length) ? `<div class="pi2-queues">${state.steeringQueue.map((s) => `<span class="pi2-pill accent">Steering: ${esc(ellipsize(s, 28))}</span>`).join("")}${state.followupQueue.map((f) => `<span class="pi2-pill">Follow-up: ${esc(ellipsize(f, 28))}</span>`).join("")}</div>` : ""}
-        <div class="pi2-composer-wrap" style="position:relative;padding:8px 12px 10px;"><div id="pi-slash-menu" class="pi2-slash-menu" style="display:none;position:absolute;left:12px;right:12px;bottom:100%;margin-bottom:4px;background:var(--bg-card);border:1px solid var(--bd2);border-radius:12px;box-shadow:var(--sh2,0 8px 24px rgba(0,0,0,.18));max-height:240px;overflow-y:auto;z-index:30;padding:4px;"></div><div class="pi2-composer" style="padding:8px 10px;gap:6px;"><textarea id="pi-input" rows="2" placeholder="输入想法，或键入 / 呼出命令菜单...">${esc(state.inputDraft)}</textarea><div class="pi2-head-row"><div style="display:flex;gap:6px;align-items:center;"><button type="button" class="pi2-mini mono" id="pi-slash-btn" data-pi-slash-toggle="1" title="打开命令菜单">/ 命令</button>${pendingCount ? `<button type="button" class="pi2-mini" data-pi-act="open-sheet" style="color:var(--accent);font-weight:600;">审阅修改 (${pendingCount})</button>` : ""}</div><div style="display:flex;gap:6px;align-items:center;"><button type="button" class="pi2-mini" id="pi2-abort-btn" data-pi-act="abort" style="${state.running ? "" : "display:none;"}">中止</button><button type="button" class="pi2-send" id="pi2-send-btn" data-pi-act="send">${state.running ? "纠偏" : "发送"}</button></div></div></div><div class="pi2-status-foot mono" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 4px 0;font-size:11px;color:var(--tx3);"><span>${((tk.ratio || 0) * 100).toFixed(1)}%/${Math.round(state.contextWindow / 1000)}K (${state.autoCompact ? "auto" : "manual"})</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(cardName)} v${rev} · ${esc(state.approvalMode)}</span></div></div>`;
+        <div class="pi2-composer-wrap" style="position:relative;padding:8px 12px 10px;"><div id="pi-slash-menu" class="pi2-slash-menu" style="display:none;position:absolute;left:12px;right:12px;bottom:100%;margin-bottom:4px;background:var(--bg-card);border:1px solid var(--bd2);border-radius:12px;box-shadow:var(--sh2,0 8px 24px rgba(0,0,0,.18));max-height:240px;overflow-y:auto;z-index:30;padding:4px;"></div><div class="pi2-composer" style="padding:8px 10px;gap:6px;"><textarea id="pi-input" rows="2" placeholder="输入想法，或键入 / 呼出命令菜单...">${esc(state.inputDraft)}</textarea><div class="pi2-head-row"><div style="display:flex;gap:6px;align-items:center;"><button type="button" class="pi2-mini mono" id="pi-slash-btn" data-pi-slash-toggle="1" title="打开命令菜单">/ 命令</button>${pendingCount ? `<button type="button" class="pi2-mini" data-pi-act="open-sheet" style="color:var(--accent);font-weight:600;">审阅修改 (${pendingCount})</button>` : ""}</div><div style="display:flex;gap:6px;align-items:center;"><button type="button" class="pi2-mini" id="pi2-abort-btn" data-pi-act="abort" style="${state.running ? "" : "display:none;"}">中止</button><button type="button" class="pi2-send" id="pi2-send-btn" data-pi-act="send">${state.running ? "纠偏" : "发送"}</button></div></div></div>${state.pendingGlobalGrant ? `<div class="pi2-card" style="margin-top:6px;padding:8px 10px;border-color:var(--accent);"><div style="font-size:12px;font-weight:600;">需要全局${state.pendingGlobalGrant.scope === "write" ? "写入" : "读取"}永久授权</div><div style="font-size:11.5px;color:var(--tx2);">${esc(state.pendingGlobalGrant.reason)} · 授权后对项目「${esc(state.activeNsName)}」永久生效</div><div class="pi2-row" style="margin-top:4px;"><button type="button" class="pi2-send" data-pi-act="approve-global-grant">永久允许</button><button type="button" class="pi2-mini" data-pi-act="deny-global-grant">暂不允许</button></div></div>` : ""}<div class="pi2-status-foot mono" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 4px 0;font-size:11px;color:var(--tx3);"><span>${((tk.ratio || 0) * 100).toFixed(1)}%/${Math.round(state.contextWindow / 1000)}K · ${esc(state.activeModel || "默认模型")}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(cardName)} v${rev} · ${esc(state.approvalMode)}</span></div></div>`;
     }
 
     function renderContextHtml() {
@@ -983,7 +1236,7 @@
         (childrenMap.get(nodeId) || []).forEach((ch) => walk(ch.id, depth + 1));
       };
       if (state.tree?.rootId) walk(state.tree.rootId, 0);
-      return headHtml("会话分支树", "Pi Tree DAG · 支持原地切换与平行分叉", '<button type="button" class="pi2-send" data-pi-cmd="/clear">+ 新会话</button>') + `<div class="pi2-scroll"><div class="pi2-sec"><span>当前角色分支树</span><span>${getBranchCount()} 分支</span></div>${rows.join("")}</div>`;
+      return headHtml("当前会话分支树", "单会话内 DAG · 新对话请点「+ 新会话」", '<button type="button" class="pi2-send" data-pi-cmd="/new">+ 新会话</button>') + `<div class="pi2-scroll"><div class="pi2-sec"><span>${esc(getActiveSessionMeta()?.title || "当前会话")}</span><span>${getBranchCount()} 分支</span></div>${rows.join("")}</div>`;
     }
 
     function renderPatchSheet() {
@@ -1009,13 +1262,22 @@
       if (state.piSettingsOpen) renderPiSettingsDrawer().catch(() => {});
     }
 
-    function renderSessionsDrawer() {
+    async function renderSessionsDrawer() {
       if (!refs.sessionsDrawer || !refs.sessionsBody) return;
       refs.sessionsDrawer.classList.toggle("open", !!state.piSessionsOpen);
       if (!state.piSessionsOpen) return;
-      const cm = getTreeChildrenMap(), leaves = Object.values(state.tree?.nodes || {}).filter((n) => !(cm.get(n.id)?.length));
-      refs.sessionsBody.innerHTML = `<div class="pi2-scard"><div class="pi2-scard-title">切换角色卡与快捷入口</div><div class="pi2-row"><select class="pi2-inp" id="pi2-drawer-card-select">${state.cardList.map((m) => `<option value="${esc(m.id)}" ${m.id === state.cardId ? "selected" : ""}>${esc(m.name || "未命名")} (v${m.rev})</option>`).join("")}</select><button type="button" class="pi2-mini" data-pi-act="fork-from-drawer">新建分支</button></div><div class="pi2-row"><button type="button" class="pi2-seg-btn" data-pi-cmd="/clear">开启新对话</button><button type="button" class="pi2-seg-btn" data-pi-cmd="/form">返回传统表单工坊</button></div></div>
-        <div class="pi2-scard"><div class="pi2-scard-title">当前角色会话分支（${leaves.length}）</div>${leaves.map((leaf) => { const p = getActivePath(leaf.id), label = getCurrentBranchLabel(p), isCur = leaf.id === state.tree?.activeId; return `<div class="pi2-list-item"><div class="pi2-list-main"><div class="pi2-list-name">${esc(label)}${isCur ? "（当前）" : ""}</div><div class="pi2-list-sub">${p.length} 条记录 · ${esc(ellipsize(leaf.text || "", 42))}</div></div><button type="button" class="pi2-mini" data-pi-switch-node="${esc(leaf.id)}">${isCur ? "当前" : "切换"}</button></div>`; }).join("")}</div>`;
+      const nsList = ctx.workspaces?.list ? await ctx.workspaces.list().catch(() => []) : [];
+      const nsNameOf = (pid) => (!pid ? "未归属" : (nsList.find((n) => n.id === pid)?.name || pid));
+      const cardNameOf = (cid) => (!cid ? "无绑定卡" : (state.cardList.find((c) => c.id === cid)?.name || cid));
+      const filtered = state.sessions.filter((x) => {
+        if (state.sessionFilter === "unassigned") return !x.projectId;
+        if (state.sessionFilter === "project") return x.projectId === state.activeNsId;
+        if (state.sessionFilter === "card") return x.cardId && x.cardId === state.cardId;
+        return true;
+      });
+      const assignTargets = nsList.filter((n) => n.id !== "default");
+      refs.sessionsBody.innerHTML = `<div class="pi2-scard"><div class="pi2-scard-title">角色卡管理与快捷入口</div><div class="pi2-row"><select class="pi2-inp" id="pi2-drawer-card-select"><option value="" ${!state.cardId ? "selected" : ""}>（不绑定角色卡）</option>${state.cardList.map((m) => `<option value="${esc(m.id)}" ${m.id === state.cardId ? "selected" : ""}>${esc(m.name || "未命名")} (v${m.rev})</option>`).join("")}</select><button type="button" class="pi2-mini" data-pi-act="card-new">+ 新卡</button></div><div class="pi2-row"><button type="button" class="pi2-mini" data-pi-act="card-clone">复制当前卡</button><button type="button" class="pi2-mini" data-pi-act="card-bind-project">归入当前项目</button><button type="button" class="pi2-mini" style="color:var(--err);" data-pi-act="card-del">删除当前卡</button></div><div class="pi2-row"><button type="button" class="pi2-seg-btn active" data-pi-cmd="/new">+ 新独立会话</button><button type="button" class="pi2-seg-btn" data-pi-act="fork-from-drawer">会话内分叉</button><button type="button" class="pi2-seg-btn" data-pi-cmd="/form">返回表单</button></div></div>
+        <div class="pi2-scard"><div class="pi2-scard-title">独立会话列表（${filtered.length}/${state.sessions.length}）</div><div class="pi2-seg">${[["all", "全部"], ["unassigned", "未归属"], ["project", "本项目"], ["card", "当前卡"]].map(([k, l]) => `<button type="button" class="pi2-seg-btn ${state.sessionFilter === k ? "active" : ""}" data-pi-sess-filter="${k}">${l}</button>`).join("")}</div>${filtered.length ? filtered.map((sItem) => { const isCur = sItem.id === state.activeSessionId; return `<div class="pi2-list-item"><div class="pi2-list-main"><div class="pi2-list-name">${esc(sItem.title || "新会话")}${isCur ? "（当前）" : ""}</div><div class="pi2-list-sub">${esc(nsNameOf(sItem.projectId))} · ${esc(cardNameOf(sItem.cardId))} · ${sItem.messageCount || 1} 节点</div></div><div style="display:flex;gap:4px;flex-shrink:0;align-items:center;">${!sItem.projectId && assignTargets.length ? `<button type="button" class="pi2-mini" data-pi-assign-sess="${esc(sItem.id)}" title="归入当前命名项目">归入项目</button>` : ""}<button type="button" class="pi2-mini" data-pi-switch-sess="${esc(sItem.id)}">${isCur ? "当前" : "打开"}</button><button type="button" class="pi2-mini" style="color:var(--err);" data-pi-del-sess="${esc(sItem.id)}">删</button></div></div>`; }).join("") : '<div class="pi2-list-sub">当前筛选条件下暂无会话。</div>'}</div>`;
     }
 
     async function renderPiSettingsDrawer() {
@@ -1028,7 +1290,10 @@
       ]);
       const refsList = activeNs?.refs || [], ps = state.promptStackResult;
       const curAgents = state.agentsScope === "global" ? state.agentsDraftGlobal : state.agentsScope === "ns" ? state.agentsDraftNs : state.agentsDraftCard;
-      refs.settingsBody.innerHTML = `<div class="pi2-scard"><div class="pi2-scard-title">执行策略与多模态选项</div><div class="pi2-seg">${[["suggest", "暂存审阅"], ["auto-edit", "自动写入"], ["plan", "只读规划"]].map(([m, l]) => `<button type="button" class="pi2-seg-btn ${state.approvalMode === m ? "active" : ""}" data-pi-set-mode="${m}">${l}</button>`).join("")}</div><div class="pi2-row" style="justify-content:space-between;"><span class="pi2-list-sub">多模态截图回传 (Vision · 供支持图像的模型)</span><button type="button" class="pi2-mini ${state.visionEnabled ? "active" : ""}" data-pi-act="toggle-vision">${state.visionEnabled ? "已开启" : "已关闭"}</button></div><button type="button" class="pi2-seg-btn" data-pi-cmd="/form">退出 Pi 工作台，返回传统表单工坊</button></div>
+      const grants = activeNs?.globalGrants || state.activeProjectGrants || { read: false, write: false };
+      const mm = state.modelMeta || {};
+      refs.settingsBody.innerHTML = `<div class="pi2-scard"><div class="pi2-scard-title">模型切换与能力参数（宿主统一管理）</div><div class="pi2-row"><select class="pi2-inp" id="pi2-model-select">${state.modelList.length ? state.modelList.map((m) => `<option value="${esc(m.id)}" ${m.id === state.activeModel ? "selected" : ""}>${esc(m.id)} (${Math.round((m.contextWindow || 128000) / 1000)}K${m.vision ? " · V" : ""}${m.reasoning ? " · R" : ""})</option>`).join("") : `<option value="${esc(state.activeModel)}">${esc(state.activeModel || "未配置模型")}</option>`}</select><button type="button" class="pi2-mini" data-pi-act="enrich-models-pi">联网补齐</button><button type="button" class="pi2-mini" data-pi-act="open-settings">完整设置</button></div><div class="pi2-list-sub">窗口 ${Math.round((mm.contextWindow || 128000) / 1000)}K · 输出 ${mm.maxTokens ? `${Math.round(mm.maxTokens / 1000)}K` : "默认"} · 图像 ${mm.vision ? "支持" : "否"} · 推理 ${mm.reasoning ? "是" : "否"} (${esc(mm.source || "default")})</div></div>
+        <div class="pi2-scard"><div class="pi2-scard-title">执行策略、全局永久授权与多模态</div><div class="pi2-seg">${[["auto-edit", "项目静默写"], ["suggest", "暂存审阅"], ["plan", "只读规划"]].map(([m, l]) => `<button type="button" class="pi2-seg-btn ${state.approvalMode === m ? "active" : ""}" data-pi-set-mode="${m}">${l}</button>`).join("")}</div><div class="pi2-row" style="justify-content:space-between;"><span class="pi2-list-sub">本项目全局只读永久授权</span><button type="button" class="pi2-mini ${grants.read ? "active" : ""}" data-pi-toggle-grant="read">${grants.read ? "已永久允许" : "未授权"}</button></div><div class="pi2-row" style="justify-content:space-between;"><span class="pi2-list-sub">本项目全局写入永久授权</span><button type="button" class="pi2-mini ${grants.write ? "active" : ""}" data-pi-toggle-grant="write">${grants.write ? "已永久允许" : "未授权"}</button></div><div class="pi2-row" style="justify-content:space-between;"><span class="pi2-list-sub">多模态截图回传 (Vision · 模型支持时自动启用)</span><button type="button" class="pi2-mini ${isVisionActive() ? "active" : ""}" data-pi-act="toggle-vision">${isVisionActive() ? "已开启" : "已关闭"}</button></div><button type="button" class="pi2-seg-btn" data-pi-cmd="/form">退出 Pi 工作台，返回传统表单工坊</button></div>
         <div class="pi2-scard"><div class="pi2-row" style="justify-content:space-between;"><div class="pi2-scard-title">分层 AGENTS.md（全局 / 命名空间 / 单卡）</div><button type="button" class="pi2-mini" data-pi-act="agents-toggle-settings">${state.agentsSettingsOpen ? "收起" : "展开编辑"}</button></div><div class="pi2-list-sub">全局 ${state.agentsGlobal.length} 字 · 命名空间「${esc(state.activeNsName)}」${state.agentsNs.length} 字 · 当前卡 ${state.agentsCard.length} 字</div>${state.agentsSettingsOpen ? `<div class="pi2-seg"><button type="button" class="pi2-seg-btn ${state.agentsScope === "global" ? "active" : ""}" data-pi-agents-scope="global">全局</button><button type="button" class="pi2-seg-btn ${state.agentsScope === "ns" ? "active" : ""}" data-pi-agents-scope="ns">命名空间</button><button type="button" class="pi2-seg-btn ${state.agentsScope === "card" ? "active" : ""}" data-pi-agents-scope="card">当前卡</button></div><textarea class="pi2-ta" id="pi2-settings-agents-md" placeholder="编写当前层级的 AGENTS.md 规范...">${esc(curAgents)}</textarea><button type="button" class="pi2-seg-btn active" data-pi-act="save-agents-settings">保存当前层级规范</button>` : ""}</div>
         <div class="pi2-scard"><div class="pi2-scard-title">Prompt 栈剖析（0 成本本地反汇编）</div><div class="pi2-row"><input class="pi2-inp" id="pi2-pstack-sample" value="${esc(state.promptStackSample)}" placeholder="输入测试触发文本（可留空）..." /><button type="button" class="pi2-mini" data-pi-act="run-prompt-stack">一键剖析</button></div>${ps ? `<div class="pi2-list-sub">共 ${ps.blockCount} 块 · 约 ${ps.totalApproxTokens} tok · 静态前缀 ${Math.round((ps.staticPrefixRatio || 0) * 100)}%</div>${(ps.cacheBustWarnings || []).length ? `<div style="font-size:11.5px;color:var(--err);">${ps.cacheBustWarnings.map((w) => `⚠ ${esc(w)}`).join("<br/>")}</div>` : ""}${(ps.blocks || []).map((b) => `<div class="pi2-list-item"><div class="pi2-list-main"><div class="pi2-list-name">${esc(b.label || b.kind)} <span class="pi2-list-sub">(${esc(b.position || "static")})</span></div><div class="pi2-list-sub">~${b.approxTokens || 0} tok · ${ps.totalApproxTokens ? Math.round(((b.approxTokens || 0) / ps.totalApproxTokens) * 100) : 0}%</div></div></div>`).join("")}` : '<div class="pi2-list-sub">本地模拟完整提示词栈、世界书触发与缓存前缀比例，不消耗任何 API 额度。</div>'}</div>
         <div class="pi2-scard"><div class="pi2-scard-title">命名空间与参考资料</div><div class="pi2-row"><select class="pi2-inp" id="pi2-ns-select">${nsList.map((ns) => `<option value="${esc(ns.id)}" ${ns.id === activeNs?.id ? "selected" : ""}>${esc(ns.name)} (${ns.refCount} 资料)</option>`).join("")}</select>${activeNs && activeNs.id !== "default" ? '<button type="button" class="pi2-mini" style="color:var(--err);" data-pi-act="ns-del">删除</button>' : ""}</div><div class="pi2-row"><input class="pi2-inp" id="pi2-ns-new" placeholder="新建命名空间名..." /><button type="button" class="pi2-mini" data-pi-act="ns-create">新建</button><button type="button" class="pi2-mini" data-pi-act="ns-add-ref">挂载文件</button></div>${refsList.length ? refsList.map((r) => `<div class="pi2-list-item"><div class="pi2-list-main"><div class="pi2-list-name">${esc(r.name)}</div><div class="pi2-list-sub">${esc(r.kind)} · ${r.chars} 字</div></div><button type="button" class="pi2-mini" style="color:var(--err);" data-pi-rm-ref="${esc(r.id)}">移除</button></div>`).join("") : '<div class="pi2-list-sub">当前命名空间暂无挂载资料（支持 .txt / .md / .json）。</div>'}</div>
@@ -1038,19 +1303,35 @@
 
     async function syncFromKernel(reloadTree = false) {
       state.cardList = await ctx.cards.listMeta();
+      await syncModelFromHost();
       const targetId = ctx.ui?.getActiveCard?.()?.id || state.cardId || state.cardList[0]?.id || null, switched = targetId !== state.cardId;
       state.cardId = targetId; state.card = targetId ? await ctx.cards.read(targetId) : null;
       if (state.card) state.lastKnownData = structuredClone(state.card.data);
       const activeNs = ctx.workspaces?.getActive ? await ctx.workspaces.getActive().catch(() => null) : null;
       const nextNsId = activeNs?.id || "default", nsChanged = nextNsId !== state.activeNsId;
       state.activeNsId = nextNsId; state.activeNsName = activeNs?.name || "默认工作区";
+      state.activeProjectGrants = activeNs?.globalGrants ? { ...activeNs.globalGrants } : { read: false, write: false };
       if (nsChanged || reloadTree) {
         const nsAgents = await ctx.kv.get(`agents_md:ns:${state.activeNsId}`);
         state.agentsNs = state.agentsDraftNs = typeof nsAgents === "string" ? nsAgents : "";
       }
-      if ((switched || reloadTree || !state.tree) && state.card) {
-        const [tree, cardAgents] = await Promise.all([loadTree(state.card.id, state.card.data?.name), ctx.kv.get(`agents_md:card:${state.card.id}`)]);
-        state.tree = tree; state.agentsCard = state.agentsDraftCard = typeof cardAgents === "string" ? cardAgents : "";
+      if (state.card) {
+        const cardAgents = await ctx.kv.get(`agents_md:card:${state.card.id}`);
+        state.agentsCard = state.agentsDraftCard = typeof cardAgents === "string" ? cardAgents : "";
+      } else {
+        state.agentsCard = state.agentsDraftCard = "";
+      }
+      if (reloadTree || !state.tree) {
+        const savedIdx = await ctx.kv.get(SESS_IDX_KEY);
+        if (Array.isArray(savedIdx)) state.sessions = savedIdx;
+        await migrateLegacyTreesIfNeeded(state.cardList);
+        const savedAct = await ctx.kv.get(SESS_ACT_KEY);
+        const preferred = (switched && state.cardId ? state.sessions.find((x) => x.cardId === state.cardId)?.id : null)
+          || (state.activeSessionId && state.sessions.some((x) => x.id === state.activeSessionId) ? state.activeSessionId : null)
+          || (savedAct && state.sessions.some((x) => x.id === savedAct) ? savedAct : null)
+          || state.sessions[0]?.id || null;
+        if (preferred) await loadSession(preferred);
+        else await createSession({ cardId: state.cardId, activate: true });
         state.editingWiIndex = state.expandedField = state.promptStackResult = null; state.wiPage = 1; state.stagedSheetOpen = false;
       }
       renderAll();
@@ -1058,6 +1339,7 @@
 
     ctx.on("card:selected", ({ id }) => { if (id && id !== state.cardId) { state.cardId = id; syncFromKernel(true).catch(() => {}); } });
     ctx.on("card:created", () => { syncFromKernel(false).catch(() => {}); });
+    ctx.on("ai:config-changed", () => { syncModelFromHost().then(() => renderAll()).catch(() => {}); });
     ctx.on("card:deleted", ({ id }) => { if (id) { delete state.stagedByCard[id]; delete state.humanDeltasByCard[id]; } if (id === state.cardId) { state.cardId = null; state.tree = null; } syncFromKernel(true).catch(() => {}); });
     ctx.on("card:committed", async ({ id, reason }) => {
       if (id !== state.cardId) { state.cardList = await ctx.cards.listMeta(); return; }
@@ -1142,7 +1424,61 @@
       "wi-add": () => commitCardEdit("pi-coedit:worldbook-add", (next) => { if (!Array.isArray(next.worldInfo)) next.worldInfo = []; next.worldInfo.push({ id: Date.now(), comment: "新世界书条目", keys: ["关键词"], content: "", enabled: true, order: 100, position: "before_char" }); state.editingWiIndex = next.worldInfo.length - 1; }),
       "wi-filter-enabled": () => { state.wiOnlyEnabled = !state.wiOnlyEnabled; state.wiPage = 1; renderAll(); },
       "wi-cancel": () => { state.editingWiIndex = null; renderAll(); },
-      "toggle-vision": async () => { state.visionEnabled = !state.visionEnabled; await ctx.kv.set("vision_enabled", state.visionEnabled); await renderPiSettingsDrawer(); ctx.ui?.toast?.(state.visionEnabled ? "已开启多模态截图回传 (Vision)" : "已关闭多模态截图回传"); },
+      "toggle-vision": async () => { const next = !isVisionActive(); state.visionEnabled = next; state.visionUserOverride = next; await ctx.kv.set("vision_enabled", next); await renderPiSettingsDrawer(); ctx.ui?.toast?.(next ? "已开启多模态截图回传 (Vision)" : "已关闭多模态截图回传"); },
+      "approve-global-grant": async () => {
+        const g = state.pendingGlobalGrant;
+        if (!g || !ctx.workspaces?.setGrant) return;
+        state.activeProjectGrants = await ctx.workspaces.setGrant(g.projectId || state.activeNsId, g.scope, true);
+        state.pendingGlobalGrant = null;
+        appendNode({ role: "system", text: `已永久授权项目「${state.activeNsName}」的全局${g.scope === "write" ? "写入" : "读取"}权限。` });
+        renderAll();
+      },
+      "deny-global-grant": () => { state.pendingGlobalGrant = null; renderAll(); },
+      "enrich-models-pi": async () => {
+        if (!ctx.ai?.enrichModels) return;
+        ctx.ui?.toast?.("正在联网补齐模型参数...", "info");
+        const res = await ctx.ai.enrichModels();
+        await syncModelFromHost();
+        await renderPiSettingsDrawer();
+        renderAll();
+        ctx.ui?.toast?.(`模型参数补齐完成：命中 ${res.matched}/${res.total} 个模型`, "success");
+      },
+      "card-new": async () => {
+        const created = await ctx.cards.create({ name: "新角色" }, "pi-create");
+        if (state.activeNsId && state.activeNsId !== "default" && ctx.workspaces?.bindCard) await ctx.workspaces.bindCard(state.activeNsId, created.id);
+        await ctx.ui?.selectCard?.(created.id);
+        const cur = getActiveSessionMeta();
+        if (cur) { cur.cardId = created.id; await saveSessionIndex(); }
+        await syncFromKernel(false);
+        await renderSessionsDrawer();
+        ctx.ui?.toast?.(`已新建角色卡「${created.data?.name || "新角色"}」`, "success");
+      },
+      "card-clone": async () => {
+        if (!state.card) return ctx.ui?.toast?.("当前无活跃角色卡", "error");
+        const copyData = structuredClone(state.card.data);
+        copyData.name = `${copyData.name || "未命名"} (副本)`;
+        const created = await ctx.cards.create(copyData, "pi-clone");
+        if (state.activeNsId && state.activeNsId !== "default" && ctx.workspaces?.bindCard) await ctx.workspaces.bindCard(state.activeNsId, created.id);
+        await ctx.ui?.selectCard?.(created.id);
+        await syncFromKernel(false);
+        await renderSessionsDrawer();
+        ctx.ui?.toast?.(`已复制角色卡「${copyData.name}」`, "success");
+      },
+      "card-bind-project": async () => {
+        if (!state.cardId || !ctx.workspaces?.bindCard) return;
+        await ctx.workspaces.bindCard(state.activeNsId, state.cardId);
+        await renderSessionsDrawer();
+        ctx.ui?.toast?.(`已将当前角色卡归类至项目「${state.activeNsName}」`, "success");
+      },
+      "card-del": async () => {
+        if (!state.cardId) return;
+        const name = state.card?.data?.name || "当前角色卡";
+        if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(`确认删除角色卡「${name}」？`)) return;
+        await ctx.cards.remove(state.cardId);
+        await syncFromKernel(true);
+        await renderSessionsDrawer();
+        ctx.ui?.toast?.(`已删除角色卡「${name}」`);
+      },
       "agents-toggle-settings": async () => { state.agentsSettingsOpen = !state.agentsSettingsOpen; await renderPiSettingsDrawer(); },
       "run-prompt-stack": async () => {
         const sample = refs.settingsBody?.querySelector("#pi2-pstack-sample")?.value ?? state.promptStackSample ?? "";
@@ -1175,6 +1511,27 @@
       if ((el = cl("[data-pi-agents-scope]"))) { state.agentsScope = el.dataset.piAgentsScope; return renderAll(); }
       if ((el = cl("[data-pi-toggle-shot]"))) { const sid = el.getAttribute("data-pi-toggle-shot"); state.expandedShotId = state.expandedShotId === sid ? null : sid; return renderAll(); }
       if ((el = cl("[data-pi-switch-node]"))) { const nid = el.getAttribute("data-pi-switch-node"); if (nid && state.tree?.nodes?.[nid]) { state.tree.activeId = nid; state.piSessionsOpen = false; await saveTree(); renderAll(); } return; }
+      if ((el = cl("[data-pi-sess-filter]"))) { state.sessionFilter = el.dataset.piSessFilter; return renderSessionsDrawer(); }
+      if ((el = cl("[data-pi-switch-sess]"))) { const sid = el.getAttribute("data-pi-switch-sess"); if (sid) { await loadSession(sid); state.piSessionsOpen = false; renderAll(); } return; }
+      if ((el = cl("[data-pi-del-sess]"))) { const sid = el.getAttribute("data-pi-del-sess"); if (sid) { await deleteSession(sid); await renderSessionsDrawer(); renderAll(); ctx.ui?.toast?.("已删除会话"); } return; }
+      if ((el = cl("[data-pi-assign-sess]"))) {
+        const sid = el.getAttribute("data-pi-assign-sess");
+        const nsList = ctx.workspaces?.list ? await ctx.workspaces.list().catch(() => []) : [];
+        const targetProj = state.activeNsId !== "default" ? state.activeNsId : (nsList.find((n) => n.id !== "default")?.id || null);
+        if (sid && targetProj) { await assignSessionProject(sid, targetProj); await renderSessionsDrawer(); renderAll(); ctx.ui?.toast?.("已将会话归入命名项目", "success"); }
+        else ctx.ui?.toast?.("请先在设置中新建一个命名项目", "info");
+        return;
+      }
+      if ((el = cl("[data-pi-toggle-grant]"))) {
+        const scope = el.getAttribute("data-pi-toggle-grant");
+        if (ctx.workspaces?.setGrant && (scope === "read" || scope === "write")) {
+          const cur = Boolean(state.activeProjectGrants?.[scope]);
+          state.activeProjectGrants = await ctx.workspaces.setGrant(state.activeNsId, scope, !cur);
+          await renderPiSettingsDrawer();
+          ctx.ui?.toast?.(`${!cur ? "已开启" : "已撤销"}本项目全局${scope === "write" ? "写入" : "读取"}永久授权`);
+        }
+        return;
+      }
       if ((el = cl("[data-pi-set-mode]"))) { const m = el.getAttribute("data-pi-set-mode"); if (["plan", "suggest", "auto-edit"].includes(m)) { state.approvalMode = m; await renderPiSettingsDrawer(); renderAll(); } return; }
       if ((el = cl("[data-pi-rm-ref]")) && ctx.workspaces) { await ctx.workspaces.removeRef(null, el.getAttribute("data-pi-rm-ref")); return renderPiSettingsDrawer(); }
       if ((el = cl("[data-pi-tog-skill]")) && ctx.skills) { await ctx.skills.toggle(el.getAttribute("data-pi-tog-skill")); return renderPiSettingsDrawer(); }
@@ -1225,7 +1582,21 @@
 
     const onChange = async (e) => {
       const id = e.target?.id;
-      if (id === "pi2-drawer-card-select" || id === "pi2-card-select") { state.piSessionsOpen = false; if (e.target.value) { await ctx.ui?.selectCard?.(e.target.value); await syncFromKernel(true); } }
+      if (id === "pi2-drawer-card-select" || id === "pi2-card-select") {
+        const nextCid = e.target.value || null;
+        const cur = getActiveSessionMeta();
+        if (cur) { cur.cardId = nextCid; await saveSessionIndex(); }
+        if (nextCid) { await ctx.ui?.selectCard?.(nextCid); state.cardId = nextCid; state.card = await ctx.cards.read(nextCid); }
+        else { state.cardId = null; state.card = null; }
+        state.piSessionsOpen = false;
+        renderAll();
+      } else if (id === "pi2-model-select" && ctx.ai?.setModel) {
+        await ctx.ai.setModel(e.target.value);
+        await syncModelFromHost();
+        await renderPiSettingsDrawer();
+        renderAll();
+        ctx.ui?.toast?.(`已切换模型：${state.activeModel}`);
+      }
       else if (id === "pi2-ns-select" && ctx.workspaces) { await ctx.workspaces.setActive(e.target.value); await syncFromKernel(true); await renderPiSettingsDrawer(); }
       else if (e.target?.files?.[0]) {
         const f = e.target.files[0], text = await f.text(); e.target.value = "";
@@ -1262,10 +1633,14 @@
 
     return {
       workspace: wsCtrl, tools, runTurn, handleSlashCommand,
+      createSession, loadSession, assignSessionProject, deleteSession, syncModelFromHost, buildSystemPrompt,
       steer: (m) => { state.steeringQueue.push(String(m)); renderAll(); },
       followup: (m) => { state.followupQueue.push(String(m)); renderAll(); },
       getState: () => ({
-        cardId: state.cardId, activeNodeId: state.tree?.activeId || null, nodeCount: Object.keys(state.tree?.nodes || {}).length, branchCount: getBranchCount(),
+        cardId: state.cardId, activeSessionId: state.activeSessionId, sessionCount: state.sessions.length, sessions: state.sessions.slice(),
+        activeNodeId: state.tree?.activeId || null, nodeCount: Object.keys(state.tree?.nodes || {}).length, branchCount: getBranchCount(),
+        activeModel: state.activeModel, modelMeta: { ...state.modelMeta }, contextWindow: state.contextWindow,
+        activeProjectGrants: { ...state.activeProjectGrants }, pendingGlobalGrant: state.pendingGlobalGrant ? { ...state.pendingGlobalGrant } : null,
         stagedCount: getCardStaged(state.cardId).length, steeringCount: state.steeringQueue.length, followupCount: state.followupQueue.length, pendingHumanDeltas: getCardDeltas(state.cardId).slice(),
         agentsGlobalLen: state.agentsGlobal.length, agentsNsLen: state.agentsNs.length, agentsCardLen: state.agentsCard.length, activeNsId: state.activeNsId, visionEnabled: state.visionEnabled, inputDraft: state.inputDraft,
       }),

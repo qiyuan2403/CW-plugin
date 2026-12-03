@@ -32,8 +32,12 @@ async function resolveBrowserStorage() {
 }
 
 export async function bootWorkshop({ storage, aiDriver } = {}) {
-  const aiConfigSignal = signal({ baseUrl: "https://sta1n.ai/v1", model: "gpt-4o-mini", models: [], slot: "balanced", slots: { quality: "gpt-4o", balanced: "gpt-4o-mini", fast: "gpt-4o-mini" }, stream: true, webEnabled: false });
-  const kernel = createKernel({ storage: storage || createMemoryStorageHAL(), aiDriver: aiDriver || createOpenAiDriver({ getConfig: () => aiConfigSignal.peek() }) });
+  const aiConfigSignal = signal({ baseUrl: "https://sta1n.ai/v1", model: "gpt-4o-mini", models: [], modelMeta: {}, slot: "balanced", slots: { quality: "gpt-4o", balanced: "gpt-4o-mini", fast: "gpt-4o-mini" }, stream: true, webEnabled: false });
+  const kernel = createKernel({
+    storage: storage || createMemoryStorageHAL(),
+    aiDriver: aiDriver || createOpenAiDriver({ getConfig: () => aiConfigSignal.peek() }),
+    aiConfig: { get: () => aiConfigSignal.peek(), set: (next) => aiConfigSignal.set(next) },
+  });
   const savedCfg = await kernel.kv.get("ai", "config");
   if (savedCfg && typeof savedCfg === "object") aiConfigSignal.set({ ...aiConfigSignal.peek(), ...savedCfg });
   const savedSecrets = await kernel.kv.get("secrets", "keys");

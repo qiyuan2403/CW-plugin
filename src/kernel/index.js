@@ -6,6 +6,7 @@ import { TARGET_FIELDS, flexMatch, replaceFirst } from "./patch-engine.js";
 import { simulateCardWorldbook, verifyCardDomain, simulateRegexPipeline, assembleCardPromptStack } from "./card-verifier.js";
 import { createRphubSourceIndex } from "./rphub-source-index.js";
 import { createWorkspaceNamespaceStore, createMarkdownSkillsStore } from "./workspace-ns.js";
+import { resolveModelMeta, mergeModelMeta, enrichModelsFromRemoteCatalogs } from "../runtime/model-catalog.js";
 import { createMemoryStorageHAL } from "../storage/dexie-schema.js";
 
 const ALLOWED_CARD_PATCH_FIELDS = new Set(TARGET_FIELDS);
@@ -37,7 +38,7 @@ function buildMeta(id, card, rev, avatarHash = "") {
   };
 }
 
-export function createKernel({ storage = createMemoryStorageHAL(), vault = createSecretVault(), scheduler = createScheduler(), aiDriver = null } = {}) {
+export function createKernel({ storage = createMemoryStorageHAL(), vault = createSecretVault(), scheduler = createScheduler(), aiDriver = null, aiConfig = null } = {}) {
   const bus = createEventBus(), cardLocks = new Map(), inHookCards = new Set();
 
   const blobs = Object.freeze({
@@ -255,6 +256,36 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     }),
   });
 
+  const kv = Object.freeze({
+    get: (ns, key) => storage.kvGet(ns, key),
+    set: (ns, key, val) => storage.kvSet(ns, key, val),
+    delete: (ns, key) => storage.kvDelete(ns, key),
+  });
+
+  const readAiCfg = async () => {
+    const raw = aiConfig?.get ? aiConfig.get() : ((await kv.get("ai", "config")) || {});
+    const models = Array.isArray(raw.models) ? raw.models.map(String).filter(Boolean) : [];
+    const modelMeta = raw.modelMeta && typeof raw.modelMeta === "object" ? structuredClone(raw.modelMeta) : {};
+    return {
+      baseUrl: String(raw.baseUrl || ""),
+      model: String(raw.model || ""),
+      models,
+      slot: String(raw.slot || "balanced"),
+      slots: raw.slots && typeof raw.slots === "object" ? { ...raw.slots } : {},
+      stream: raw.stream !== false,
+      modelMeta,
+    };
+  };
+
+  const writeAiCfg = async (mutator) => {
+    const cur = aiConfig?.get ? structuredClone(aiConfig.get()) : structuredClone((await kv.get("ai", "config")) || {});
+    const next = (await mutator(cur)) || cur;
+    if (aiConfig?.set) aiConfig.set(next);
+    await kv.set("ai", "config", next);
+    bus.emit("ai:config-changed", { model: next.model || "", modelsCount: Array.isArray(next.models) ? next.models.length : 0 });
+    return readAiCfg();
+  };
+
   const ai = Object.freeze({
     async invoke(req) {
       if (!aiDriver) throw new Error("AI driver not configured");
@@ -262,12 +293,51 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
       try { return await aiDriver(req, { getSecret: (k) => vault.getInternal(k) }); }
       finally { scheduler.setBackgroundPaused(false); }
     },
-  });
-
-  const kv = Object.freeze({
-    get: (ns, key) => storage.kvGet(ns, key),
-    set: (ns, key, val) => storage.kvSet(ns, key, val),
-    delete: (ns, key) => storage.kvDelete(ns, key),
+    getConfig: () => readAiCfg(),
+    async getModelMeta(modelId) {
+      const cfg = await readAiCfg();
+      return resolveModelMeta(modelId || cfg.model, cfg.modelMeta);
+    },
+    async listModels() {
+      const cfg = await readAiCfg();
+      const ids = [...new Set([...(cfg.models || []), ...(cfg.model ? [cfg.model] : [])])];
+      return ids.map((id) => resolveModelMeta(id, cfg.modelMeta));
+    },
+    async setModel(modelId) {
+      const id = String(modelId || "").trim();
+      if (!id) throw new Error("模型 ID 不能为空");
+      return writeAiCfg((cur) => {
+        const models = Array.isArray(cur.models) ? cur.models.slice() : [];
+        if (!models.includes(id)) models.unshift(id);
+        const slot = cur.slot || "balanced";
+        const slots = { ...(cur.slots || {}), [slot]: id };
+        return { ...cur, model: id, models, slots };
+      });
+    },
+    async setModelMeta(modelId, patch) {
+      const id = String(modelId || "").trim();
+      if (!id) throw new Error("模型 ID 不能为空");
+      await writeAiCfg((cur) => {
+        const prevMap = cur.modelMeta && typeof cur.modelMeta === "object" ? { ...cur.modelMeta } : {};
+        prevMap[id] = mergeModelMeta(id, prevMap[id], patch, { source: "manual" });
+        return { ...cur, modelMeta: prevMap };
+      });
+      return this.getModelMeta(id);
+    },
+    async enrichModels(opts = {}) {
+      const cfg = await readAiCfg();
+      const targetIds = Array.isArray(opts.modelIds) && opts.modelIds.length
+        ? opts.modelIds
+        : [...new Set([...(cfg.models || []), ...(cfg.model ? [cfg.model] : [])])];
+      const res = await enrichModelsFromRemoteCatalogs(targetIds, {
+        fetchFn: opts.fetchFn,
+        signal: opts.signal,
+        existingMeta: cfg.modelMeta,
+        force: Boolean(opts.force),
+      });
+      await writeAiCfg((cur) => ({ ...cur, modelMeta: res.meta }));
+      return res;
+    },
   });
 
   return Object.freeze({

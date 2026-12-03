@@ -1,4 +1,5 @@
 import { esc } from "../kernel/esc.js";
+import { buildEndpointModelMetaMap } from "../runtime/model-catalog.js";
 import { buildCreateCardSystemPrompt, buildDiffCardSystemPrompt } from "../kernel/rphub-prompts.js";
 import { signal, effect } from "../runtime/signal.js";
 import { fixAndParse, parseFindReplaceDiffs, diffText, compactDiffParts } from "../kernel/patch-engine.js";
@@ -790,11 +791,13 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
       try {
         const r = await p.req;
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const d = await r.json(), list = (d.data || d || []).map((m) => (typeof m === "string" ? m : m.id)).filter(Boolean);
+        const d = await r.json(), rawItems = Array.isArray(d?.data) ? d.data : (Array.isArray(d) ? d : []);
+        const list = rawItems.map((m) => (typeof m === "string" ? m : m?.id)).filter(Boolean);
         apiStatus.set("ok");
         const prev = aiConfigSignal.peek(), firstM = list[0] || prev.model, pick = (v, fb) => (v && list.includes(v) ? v : fb);
-        const next = { ...prev, baseUrl: p.url, models: list, model: pick(prev.model, firstM), slots: { quality: pick(prev.slots?.quality, firstM), balanced: pick(prev.slots?.balanced, list[1] || firstM), fast: pick(prev.slots?.fast, list[list.length - 1] || firstM) } };
-        aiConfigSignal.set(next); await kernel.kv.set("ai", "config", next); toast(`获取到 ${list.length} 个模型`, "success");
+        const modelMeta = buildEndpointModelMetaMap(rawItems, prev.modelMeta);
+        const next = { ...prev, baseUrl: p.url, models: list, modelMeta, model: pick(prev.model, firstM), slots: { quality: pick(prev.slots?.quality, firstM), balanced: pick(prev.slots?.balanced, list[1] || firstM), fast: pick(prev.slots?.fast, list[list.length - 1] || firstM) } };
+        aiConfigSignal.set(next); await kernel.kv.set("ai", "config", next); toast(`获取到 ${list.length} 个模型（已自动解析参数）`, "success");
       } catch (err) { apiStatus.set("error"); toast(`获取模型失败：${err.message}`, "error"); }
     },
     "clear-wi-filter": () => { wiFilter.set(new Set()); closeDropdowns(); },

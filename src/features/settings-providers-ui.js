@@ -1,9 +1,27 @@
 import { esc } from "../kernel/esc.js";
+import { effect } from "../runtime/signal.js";
+import { resolveModelMeta } from "../runtime/model-catalog.js";
 import { renderUiTemplateString, wrapSandboxPreviewHtml } from "./ui-template-engine.js";
 
 export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal }) {
   let providers = [], activeProviderIdx = 0;
   const byId = (id) => document.getElementById(id);
+
+  const renderModelCapPanel = () => {
+    const cfg = aiConfigSignal.value;
+    const meta = resolveModelMeta(cfg.model, cfg.modelMeta);
+    const hint = byId("s-model-cap-hint");
+    if (hint) {
+      const ctxK = Math.round((meta.contextWindow || 128000) / 1000);
+      const outTxt = meta.maxTokens ? `${Math.round(meta.maxTokens / 1000)}K` : "默认";
+      hint.textContent = `${cfg.model || "未选模型"} · 窗口 ${ctxK}K · 输出 ${outTxt} · 图像 ${meta.vision ? "支持" : "否"} · 推理 ${meta.reasoning ? "是" : "否"} (${meta.source})`;
+    }
+    if (byId("s-mcap-ctx")) byId("s-mcap-ctx").value = String(meta.contextWindow || 128000);
+    if (byId("s-mcap-out")) byId("s-mcap-out").value = String(meta.maxTokens || 0);
+    if (byId("s-mcap-vis")) byId("s-mcap-vis").checked = Boolean(meta.vision);
+    if (byId("s-mcap-rea")) byId("s-mcap-rea").checked = Boolean(meta.reasoning);
+  };
+  effect(renderModelCapPanel);
 
   const renderProviderSelect = () => {
     const sel = byId("s-api-provider-select");
@@ -95,6 +113,30 @@ export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal }
       pv.querySelector("#ui-pv-title").textContent = `UI 模板预览 · ${first.name || "未命名"}`;
       pv.querySelector("#ui-pv-frame").srcdoc = wrapSandboxPreviewHtml(renderUiTemplateString(String(first.htmlTemplate || first.html || first.content || ""), vars));
       pv.classList.add("open");
+    } else if (act === "enrich-models") {
+      const btn = byId("s-enrich-models");
+      if (btn) btn.disabled = true;
+      try {
+        ui.toast("正在从公开模型目录联网补齐参数...", "info");
+        const res = await kernel.ai.enrichModels();
+        renderModelCapPanel();
+        ui.toast(`模型参数补齐完成：命中 ${res.matched}/${res.total} 个模型${res.sources.length ? `（${res.sources.join(" + ")}）` : "（已用内置规则兜底）"}`, "success");
+      } catch (err) {
+        ui.toast(`联网补齐失败：${err.message}`, "err");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    } else if (act === "save-model-cap") {
+      const curModel = aiConfigSignal.peek().model;
+      if (!curModel) return ui.toast("请先选择模型", "err");
+      await kernel.ai.setModelMeta(curModel, {
+        contextWindow: Math.max(1024, Number(byId("s-mcap-ctx")?.value) || 128000),
+        maxTokens: Math.max(0, Number(byId("s-mcap-out")?.value) || 0),
+        vision: Boolean(byId("s-mcap-vis")?.checked),
+        reasoning: Boolean(byId("s-mcap-rea")?.checked),
+      });
+      renderModelCapPanel();
+      ui.toast(`已保存「${curModel}」的手动能力参数`, "success");
     } else if (act === "copy-rphub-bridge") {
       const card = ui.getActiveCard();
       if (!card) return;

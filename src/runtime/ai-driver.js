@@ -54,6 +54,7 @@ export function createOpenAiDriver({ getConfig }) {
     const cfg = getConfig(), baseUrl = String(cfg.baseUrl || "").replace(/\/+$/, ""), apiKey = getSecret("apiKey"), model = req.model || cfg.model;
     if (!baseUrl || !apiKey || !model) throw new Error("请先在设置中配置 API 地址、密钥与默认模型");
     const bodyObj = { model, stream: req.stream !== false, messages: req.messages, temperature: req.temperature ?? 0.7 };
+    if (Number.isFinite(Number(req.maxTokens)) && Number(req.maxTokens) > 0) bodyObj.max_tokens = Math.floor(Number(req.maxTokens));
     if (Array.isArray(req.tools) && req.tools.length) {
       bodyObj.tools = req.tools;
       if (req.tool_choice !== undefined) bodyObj.tool_choice = req.tool_choice;
