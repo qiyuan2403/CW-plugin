@@ -8811,7 +8811,7 @@ function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal }) {
   const byId = (id) => document.getElementById(id);
 
   const renderModelCapPanel = () => {
-    const cfg = aiConfigSignal.value;
+    const cfg = aiConfigSignal() || {};
     const meta = resolveModelMeta(cfg.model, cfg.modelMeta);
     const hint = byId("s-model-cap-hint");
     if (hint) {
@@ -9812,13 +9812,6 @@ if (typeof document !== "undefined") {
   resolveBrowserStorage().then(async ({ storage, persistent }) => {
     const { kernel, plugins, aiConfigSignal } = await bootWorkshop({ storage });
     const ui = await mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent });
-    plugins.attachUI?.(ui);
-    for (const fn of [mountVersionHistory, mountFulltextSearch, mountCharacterMergeSplit, mountWorldbookTools, mountPromptLab, mountFieldEnhancePreview, mountWorldbookRegexAi, mountFinalParitySuite, mountUxPolish]) fn({ kernel, ui });
-    const naiCache = mountAvatarSeedGallery({ kernel, ui });
-    mountNaiImageDriver({ kernel, ui, naiCache });
-    for (const fn of [mountSettingsProvidersAndUiBridge, mountCoreActionsParity, mountRphubP1Parity]) fn({ kernel, ui, aiConfigSignal });
-    await restorePersistedPlugins({ kernel, plugins, onError: (f) => ui.toast(`插件 ${f.id} 恢复失败: ${f.error.slice(0, 80)}`, "error") });
-    ui.refreshPluginList?.();
     let lastErrMsg = "", lastErrAt = 0;
     const reportErr = (prefix, err) => {
       const msg = String(err?.message || err || "未知错误").slice(0, 140), now = Date.now();
@@ -9828,6 +9821,22 @@ if (typeof document !== "undefined") {
     };
     window.addEventListener("error", (ev) => reportErr("运行出错", ev.error || ev.message));
     window.addEventListener("unhandledrejection", (ev) => reportErr("后台任务失败", ev.reason));
+
+    plugins.attachUI?.(ui);
+    const safeMount = (fn, args) => {
+      try { return fn(args); } catch (err) {
+        if (typeof console !== "undefined" && console.error) console.error(`[boot] mount failed (${fn?.name || "feature"}):`, err);
+        reportErr("模块初始化失败", err);
+        return null;
+      }
+    };
+    for (const fn of [mountVersionHistory, mountFulltextSearch, mountCharacterMergeSplit, mountWorldbookTools, mountPromptLab, mountFieldEnhancePreview, mountWorldbookRegexAi, mountFinalParitySuite, mountUxPolish]) safeMount(fn, { kernel, ui });
+    const naiCache = safeMount(mountAvatarSeedGallery, { kernel, ui });
+    safeMount(mountNaiImageDriver, { kernel, ui, naiCache });
+    for (const fn of [mountSettingsProvidersAndUiBridge, mountCoreActionsParity, mountRphubP1Parity]) safeMount(fn, { kernel, ui, aiConfigSignal });
+
+    await restorePersistedPlugins({ kernel, plugins, onError: (f) => ui.toast(`插件 ${f.id} 恢复失败: ${f.error.slice(0, 80)}`, "error") });
+    ui.refreshPluginList?.();
     if (!persistent) ui.toast("当前浏览器环境禁用 IndexedDB（如 content:// 临时打开），刷新将丢失数据，请使用导出备份", "error");
   });
 }

@@ -8,7 +8,7 @@ export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal }
   const byId = (id) => document.getElementById(id);
 
   const renderModelCapPanel = () => {
-    const cfg = aiConfigSignal.value;
+    const cfg = aiConfigSignal() || {};
     const meta = resolveModelMeta(cfg.model, cfg.modelMeta);
     const hint = byId("s-model-cap-hint");
     if (hint) {

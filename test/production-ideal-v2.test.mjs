@@ -140,3 +140,17 @@ test("Production Ideal v2-5: Single-source-of-truth PluginHost eliminates concur
     globalThis.CWPluginHost = prevHost;
   }
 });
+
+test("Production Ideal v2-6: mountSettingsProvidersAndUiBridge reads aiConfigSignal() without crashing boot before restorePersistedPlugins", async () => {
+  const { mountSettingsProvidersAndUiBridge } = await import("../src/features/settings-providers-ui.js");
+  const { bootWorkshop } = await import("../src/app.js");
+  const prevDoc = globalThis.document;
+  const noopEl = () => ({ value: "", textContent: "", innerHTML: "", checked: false, addEventListener() {}, querySelector() { return null; } });
+  globalThis.document = { getElementById: () => noopEl(), addEventListener() {} };
+  try {
+    const { kernel, aiConfigSignal } = await bootWorkshop({ storage: createMemoryStorageHAL() });
+    assert.doesNotThrow(() => mountSettingsProvidersAndUiBridge({ kernel, ui: { toast() {} }, aiConfigSignal }));
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
