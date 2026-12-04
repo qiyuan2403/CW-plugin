@@ -46,7 +46,8 @@ function normalizeApiUsage(raw) {
   const cacheRead = Number(raw.prompt_tokens_details?.cached_tokens ?? raw.prompt_cache_hit_tokens ?? raw.cache_read_input_tokens ?? 0) || 0;
   const cacheWrite = Number(raw.cache_creation_input_tokens ?? 0) || 0;
   if (!input && !output && !cacheRead && !cacheWrite) return null;
-  return { input, output, cacheRead, cacheWrite, total: Number(raw.total_tokens || (input + output)) || 0 };
+  const cacheExclusive = raw.cache_read_input_tokens !== undefined || raw.cache_creation_input_tokens !== undefined;
+  return { input, output, cacheRead, cacheWrite, ...(cacheExclusive ? { cacheExclusive: true } : {}), total: Number(raw.total_tokens || (input + output)) || 0 };
 }
 
 function applySlidingCacheControl(messages, tools) {

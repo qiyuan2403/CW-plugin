@@ -149,7 +149,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
     lastIsDesktop: typeof window !== "undefined" ? window.innerWidth >= 860 : true,
     aiMutating: false, lastKnownData: null, recentTools: [],
     approvalMode: "auto-edit", verifyProfile: "rphub", toolExecutionMode: "parallel", queueMode: "all",
-    planSteps: [], planCollapsed: false, pendingAsk: null, askDraft: {},
+    planSteps: [], planCollapsed: false, pendingAsk: null, askDraft: {}, pendingBranchSync: null,
     slashMenuOpen: false, slashMenuIdx: 0, atMenuOpen: false, atMenuIdx: 0, nativeToolsUnsupported: false,
   };
 
@@ -181,17 +181,25 @@ function createProductionIdealCore(ctx, hooks = {}) {
     return card;
   }
 
-  function ensureStableUid(entry, prefix = "wb") {
+  function ensureStableUid(entry, prefix = "wb", fallbackIdx = null) {
     if (!entry || typeof entry !== "object") return null;
     if (entry.uid !== undefined && entry.uid !== null && String(entry.uid).trim() !== "") return String(entry.uid);
     if (entry.id !== undefined && entry.id !== null && String(entry.id).trim() !== "") return String(entry.id);
-    return `${prefix}_${Math.abs(String(entry.comment || entry.scriptName || "").split("").reduce((a, c) => ((a << 5) - a + c.charCodeAt(0)) | 0, 0)).toString(36)}`;
+    const sig = `${entry.comment || entry.name || entry.scriptName || ""}|${entry.findRegex || ""}|${String(entry.content || entry.replaceString || "").slice(0, 64)}|${fallbackIdx ?? ""}`;
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < sig.length; i++) h = Math.imul(h ^ sig.charCodeAt(i), 16777619) >>> 0;
+    return `${prefix}_${h.toString(36)}`;
   }
 
   function findEntryIndex(list, { uid: targetUid, index }, prefix = "wb") {
     if (targetUid !== undefined && targetUid !== null && String(targetUid).trim() !== "") {
       const needle = String(targetUid);
-      const hit = list.findIndex((e) => e && (String(e.uid ?? "") === needle || String(e.id ?? "") === needle || ensureStableUid(e, prefix) === needle));
+      const hit = list.findIndex((e, i) => e && (
+        String(e.uid ?? "") === needle
+        || String(e.id ?? "") === needle
+        || ensureStableUid(e, prefix, i) === needle
+        || ensureStableUid(e, prefix) === needle
+      ));
       if (hit >= 0) return hit;
     }
     if (index !== undefined && index !== null && Number.isInteger(Number(index)) && Number(index) >= 0 && Number(index) < list.length) return Number(index);
@@ -232,7 +240,14 @@ function createProductionIdealCore(ctx, hooks = {}) {
     for (let i = path.length - 1; i >= 0; i--) if (path[i].role === "compact") { startIdx = i; break; }
     const msgs = [], useNative = !state.nativeToolsUnsupported;
     for (const n of path.slice(startIdx)) {
-      if (n.role === "compact") msgs.push({ role: "user", content: `[历史对话压缩摘要]\n${n.text}` });
+      if (n.role === "compact") {
+        msgs.push({ role: "user", content: `[历史对话压缩摘要]\n${n.text}` });
+        if (Array.isArray(n.tailTurns) && n.tailTurns.length) {
+          for (const tt of n.tailTurns) {
+            if (tt?.role === "user" || tt?.role === "assistant") msgs.push({ role: tt.role, content: String(tt.content || "") });
+          }
+        }
+      }
       else if (n.role === "sys_delta") msgs.push({ role: "user", content: n.text });
       else if (n.role === "user") msgs.push({ role: "user", content: n.llmContent || n.text });
       else if (n.role === "assistant") {
@@ -272,7 +287,10 @@ function createProductionIdealCore(ctx, hooks = {}) {
     for (const n of path) {
       if (n.role === "compact") { prev = null; continue; }
       if (n.role === "assistant" && n.usage) {
-        const u = n.usage, isInclusive = (u.input || 0) >= (u.cacheRead || 0) && !(u.cacheWrite > 0) && (!u.total || u.total === (u.input || 0) + (u.output || 0));
+        const u = n.usage;
+        const isInclusive = u.cacheExclusive === true
+          ? false
+          : ((u.input || 0) >= (u.cacheRead || 0) && !(u.cacheWrite > 0) && (!u.total || u.total === (u.input || 0) + (u.output || 0)));
         const promptTok = isInclusive ? (u.input || 0) : (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
         if (promptTok <= 0) continue;
         const hasSig = (u.cacheRead || 0) + (u.cacheWrite || 0) > 0;
@@ -322,12 +340,12 @@ function createProductionIdealCore(ctx, hooks = {}) {
     const d = card?.data || {}, lines = [];
     const wi = Array.isArray(d.worldInfo) ? d.worldInfo.filter((w) => w && w.enabled !== false) : [];
     if (wi.length) {
-      const wiSpecs = wi.slice(0, 24).map((w, i) => `- [uid=${ensureStableUid(w, "wb")} · ${w.comment || w.name || `#${i + 1}`}] pos=${posLabel(w.position, w.depth)} order=${w.order ?? 100} keys=${JSON.stringify(w.keys || [])}`);
+      const wiSpecs = wi.map((w, i) => `- [uid=${ensureStableUid(w, "wb", i)} · ${w.comment || w.name || `#${i + 1}`}] pos=${posLabel(w.position, w.depth)} order=${w.order ?? 100} keys=${JSON.stringify(w.keys || [])}`);
       lines.push(`[世界书触发不变量 (${wi.length} 条启用)]\n${wiSpecs.join("\n")}`);
     }
     const rx = Array.isArray(d.regexScripts) ? d.regexScripts.filter((r) => r && !r.disabled) : [];
     if (rx.length) {
-      const rxSpecs = rx.slice(0, 16).map((r, i) => `- [uid=${ensureStableUid(r, "rx")} · ${r.scriptName || r.name || `#${i + 1}`}] find=${r.findRegex || ""} -> replace=${JSON.stringify(r.replaceString ?? "")} markdownOnly=${!!r.markdownOnly}`);
+      const rxSpecs = rx.map((r, i) => `- [uid=${ensureStableUid(r, "rx", i)} · ${r.scriptName || r.name || `#${i + 1}`}] find=${r.findRegex || ""} -> replace=${JSON.stringify(r.replaceString ?? "")} markdownOnly=${!!r.markdownOnly}`);
       lines.push(`[正则脚本不变量 (${rx.length} 条启用)]\n${rxSpecs.join("\n")}`);
     }
     return lines;
@@ -839,9 +857,12 @@ function createProductionIdealCore(ctx, hooks = {}) {
     if (ops.activeSkills.length) notes.push(`已激活技能（持续生效）：${ops.activeSkills.map((s) => s.name).join("、")}`);
     const invBlock = invariants.length ? `\n\n[结构化领域不变量（原样保留）]\n${invariants.join("\n\n")}` : "";
     const skillCarry = ops.activeSkills.length ? `\n\n[跨压缩持续生效技能]\n${ops.activeSkills.map((s) => `### /${s.name}\n${s.content}`).join("\n\n")}` : "";
+    // Preserve the most recent 2 user/assistant prose turns verbatim across compaction
+    const proseTurns = path.slice(lastCompact + 1).filter((n) => !n.silentToolCall && !n.isIntermediate && (n.role === "user" || n.role === "assistant") && String(n.text || "").trim());
+    const tailTurns = proseTurns.slice(-4).map((n) => ({ role: n.role, content: pruneForLlm(n.text, 1200) }));
     const tree = store.getTree(sid);
     if (tree) { tree.pinnedSystemPrompt = null; tree.lastSysDelta = null; }
-    const compactNode = store.appendNode(sid, { role: "compact", label: "compact", text: (notes.length ? `${summary || "已压缩历史上下文。"}\n\n[跨窗口保留]\n${notes.map((x) => "• " + x).join("\n")}` : (summary || "已压缩历史上下文。")) + invBlock + skillCarry, compactionDetails: ops, retainAcrossWindows: true });
+    const compactNode = store.appendNode(sid, { role: "compact", label: "compact", text: (notes.length ? `${summary || "已压缩历史上下文。"}\n\n[跨窗口保留]\n${notes.map((x) => "• " + x).join("\n")}` : (summary || "已压缩历史上下文。")) + invBlock + skillCarry, tailTurns, compactionDetails: ops, retainAcrossWindows: true });
     tokenTracker.invalidate();
     if (!silent) ctx.ui?.toast?.("已完成 /compact 上下文压缩（已保留世界书与正则不变量）");
     return compactNode;
@@ -1045,7 +1066,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
           });
           if (nativeCalls.length) cmd = nativeCalls.length === 1 && nativeCalls[0].tool === "done" ? { tool: "done", args: nativeCalls[0].args, thought: raw } : { thought: raw, tool_calls: nativeCalls };
         }
-        if (!cmd) { try { cmd = JSON.parse(stripped); } catch { cmd = extractBalancedJsonObject(stripped); } }
+        if (!cmd && state.nativeToolsUnsupported) { try { cmd = JSON.parse(stripped); } catch { cmd = extractBalancedJsonObject(stripped); } }
         const rawRecord = stripped || (cmd ? JSON.stringify(cmd) : "");
         yield { type: "stream_clear", runCtx };
 

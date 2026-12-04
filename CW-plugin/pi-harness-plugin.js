@@ -325,7 +325,9 @@ function createTokenTracker() {
       if (path[i].role === "compact") break;
       const u = path[i].role === "assistant" && path[i].usage ? path[i].usage : null;
       if (u && ((u.input || 0) > 0 || (u.cacheRead || 0) > 0)) {
-        const isInclusive = (u.input || 0) >= (u.cacheRead || 0) && !(u.cacheWrite > 0) && (!u.total || u.total === (u.input || 0) + (u.output || 0));
+        const isInclusive = u.cacheExclusive === true
+          ? false
+          : ((u.input || 0) >= (u.cacheRead || 0) && !(u.cacheWrite > 0) && (!u.total || u.total === (u.input || 0) + (u.output || 0)));
         lastUsagePrompt = isInclusive ? (u.input || 0) : (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
         lastUsageIdx = i;
         break;
@@ -817,7 +819,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
     lastIsDesktop: typeof window !== "undefined" ? window.innerWidth >= 860 : true,
     aiMutating: false, lastKnownData: null, recentTools: [],
     approvalMode: "auto-edit", verifyProfile: "rphub", toolExecutionMode: "parallel", queueMode: "all",
-    planSteps: [], planCollapsed: false, pendingAsk: null, askDraft: {},
+    planSteps: [], planCollapsed: false, pendingAsk: null, askDraft: {}, pendingBranchSync: null,
     slashMenuOpen: false, slashMenuIdx: 0, atMenuOpen: false, atMenuIdx: 0, nativeToolsUnsupported: false,
   };
 
@@ -849,17 +851,25 @@ function createProductionIdealCore(ctx, hooks = {}) {
     return card;
   }
 
-  function ensureStableUid(entry, prefix = "wb") {
+  function ensureStableUid(entry, prefix = "wb", fallbackIdx = null) {
     if (!entry || typeof entry !== "object") return null;
     if (entry.uid !== undefined && entry.uid !== null && String(entry.uid).trim() !== "") return String(entry.uid);
     if (entry.id !== undefined && entry.id !== null && String(entry.id).trim() !== "") return String(entry.id);
-    return `${prefix}_${Math.abs(String(entry.comment || entry.scriptName || "").split("").reduce((a, c) => ((a << 5) - a + c.charCodeAt(0)) | 0, 0)).toString(36)}`;
+    const sig = `${entry.comment || entry.name || entry.scriptName || ""}|${entry.findRegex || ""}|${String(entry.content || entry.replaceString || "").slice(0, 64)}|${fallbackIdx ?? ""}`;
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < sig.length; i++) h = Math.imul(h ^ sig.charCodeAt(i), 16777619) >>> 0;
+    return `${prefix}_${h.toString(36)}`;
   }
 
   function findEntryIndex(list, { uid: targetUid, index }, prefix = "wb") {
     if (targetUid !== undefined && targetUid !== null && String(targetUid).trim() !== "") {
       const needle = String(targetUid);
-      const hit = list.findIndex((e) => e && (String(e.uid ?? "") === needle || String(e.id ?? "") === needle || ensureStableUid(e, prefix) === needle));
+      const hit = list.findIndex((e, i) => e && (
+        String(e.uid ?? "") === needle
+        || String(e.id ?? "") === needle
+        || ensureStableUid(e, prefix, i) === needle
+        || ensureStableUid(e, prefix) === needle
+      ));
       if (hit >= 0) return hit;
     }
     if (index !== undefined && index !== null && Number.isInteger(Number(index)) && Number(index) >= 0 && Number(index) < list.length) return Number(index);
@@ -900,7 +910,14 @@ function createProductionIdealCore(ctx, hooks = {}) {
     for (let i = path.length - 1; i >= 0; i--) if (path[i].role === "compact") { startIdx = i; break; }
     const msgs = [], useNative = !state.nativeToolsUnsupported;
     for (const n of path.slice(startIdx)) {
-      if (n.role === "compact") msgs.push({ role: "user", content: `[历史对话压缩摘要]\n${n.text}` });
+      if (n.role === "compact") {
+        msgs.push({ role: "user", content: `[历史对话压缩摘要]\n${n.text}` });
+        if (Array.isArray(n.tailTurns) && n.tailTurns.length) {
+          for (const tt of n.tailTurns) {
+            if (tt?.role === "user" || tt?.role === "assistant") msgs.push({ role: tt.role, content: String(tt.content || "") });
+          }
+        }
+      }
       else if (n.role === "sys_delta") msgs.push({ role: "user", content: n.text });
       else if (n.role === "user") msgs.push({ role: "user", content: n.llmContent || n.text });
       else if (n.role === "assistant") {
@@ -940,7 +957,10 @@ function createProductionIdealCore(ctx, hooks = {}) {
     for (const n of path) {
       if (n.role === "compact") { prev = null; continue; }
       if (n.role === "assistant" && n.usage) {
-        const u = n.usage, isInclusive = (u.input || 0) >= (u.cacheRead || 0) && !(u.cacheWrite > 0) && (!u.total || u.total === (u.input || 0) + (u.output || 0));
+        const u = n.usage;
+        const isInclusive = u.cacheExclusive === true
+          ? false
+          : ((u.input || 0) >= (u.cacheRead || 0) && !(u.cacheWrite > 0) && (!u.total || u.total === (u.input || 0) + (u.output || 0)));
         const promptTok = isInclusive ? (u.input || 0) : (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
         if (promptTok <= 0) continue;
         const hasSig = (u.cacheRead || 0) + (u.cacheWrite || 0) > 0;
@@ -990,12 +1010,12 @@ function createProductionIdealCore(ctx, hooks = {}) {
     const d = card?.data || {}, lines = [];
     const wi = Array.isArray(d.worldInfo) ? d.worldInfo.filter((w) => w && w.enabled !== false) : [];
     if (wi.length) {
-      const wiSpecs = wi.slice(0, 24).map((w, i) => `- [uid=${ensureStableUid(w, "wb")} · ${w.comment || w.name || `#${i + 1}`}] pos=${posLabel(w.position, w.depth)} order=${w.order ?? 100} keys=${JSON.stringify(w.keys || [])}`);
+      const wiSpecs = wi.map((w, i) => `- [uid=${ensureStableUid(w, "wb", i)} · ${w.comment || w.name || `#${i + 1}`}] pos=${posLabel(w.position, w.depth)} order=${w.order ?? 100} keys=${JSON.stringify(w.keys || [])}`);
       lines.push(`[世界书触发不变量 (${wi.length} 条启用)]\n${wiSpecs.join("\n")}`);
     }
     const rx = Array.isArray(d.regexScripts) ? d.regexScripts.filter((r) => r && !r.disabled) : [];
     if (rx.length) {
-      const rxSpecs = rx.slice(0, 16).map((r, i) => `- [uid=${ensureStableUid(r, "rx")} · ${r.scriptName || r.name || `#${i + 1}`}] find=${r.findRegex || ""} -> replace=${JSON.stringify(r.replaceString ?? "")} markdownOnly=${!!r.markdownOnly}`);
+      const rxSpecs = rx.map((r, i) => `- [uid=${ensureStableUid(r, "rx", i)} · ${r.scriptName || r.name || `#${i + 1}`}] find=${r.findRegex || ""} -> replace=${JSON.stringify(r.replaceString ?? "")} markdownOnly=${!!r.markdownOnly}`);
       lines.push(`[正则脚本不变量 (${rx.length} 条启用)]\n${rxSpecs.join("\n")}`);
     }
     return lines;
@@ -1507,9 +1527,12 @@ function createProductionIdealCore(ctx, hooks = {}) {
     if (ops.activeSkills.length) notes.push(`已激活技能（持续生效）：${ops.activeSkills.map((s) => s.name).join("、")}`);
     const invBlock = invariants.length ? `\n\n[结构化领域不变量（原样保留）]\n${invariants.join("\n\n")}` : "";
     const skillCarry = ops.activeSkills.length ? `\n\n[跨压缩持续生效技能]\n${ops.activeSkills.map((s) => `### /${s.name}\n${s.content}`).join("\n\n")}` : "";
+    // Preserve the most recent 2 user/assistant prose turns verbatim across compaction
+    const proseTurns = path.slice(lastCompact + 1).filter((n) => !n.silentToolCall && !n.isIntermediate && (n.role === "user" || n.role === "assistant") && String(n.text || "").trim());
+    const tailTurns = proseTurns.slice(-4).map((n) => ({ role: n.role, content: pruneForLlm(n.text, 1200) }));
     const tree = store.getTree(sid);
     if (tree) { tree.pinnedSystemPrompt = null; tree.lastSysDelta = null; }
-    const compactNode = store.appendNode(sid, { role: "compact", label: "compact", text: (notes.length ? `${summary || "已压缩历史上下文。"}\n\n[跨窗口保留]\n${notes.map((x) => "• " + x).join("\n")}` : (summary || "已压缩历史上下文。")) + invBlock + skillCarry, compactionDetails: ops, retainAcrossWindows: true });
+    const compactNode = store.appendNode(sid, { role: "compact", label: "compact", text: (notes.length ? `${summary || "已压缩历史上下文。"}\n\n[跨窗口保留]\n${notes.map((x) => "• " + x).join("\n")}` : (summary || "已压缩历史上下文。")) + invBlock + skillCarry, tailTurns, compactionDetails: ops, retainAcrossWindows: true });
     tokenTracker.invalidate();
     if (!silent) ctx.ui?.toast?.("已完成 /compact 上下文压缩（已保留世界书与正则不变量）");
     return compactNode;
@@ -1713,7 +1736,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
           });
           if (nativeCalls.length) cmd = nativeCalls.length === 1 && nativeCalls[0].tool === "done" ? { tool: "done", args: nativeCalls[0].args, thought: raw } : { thought: raw, tool_calls: nativeCalls };
         }
-        if (!cmd) { try { cmd = JSON.parse(stripped); } catch { cmd = extractBalancedJsonObject(stripped); } }
+        if (!cmd && state.nativeToolsUnsupported) { try { cmd = JSON.parse(stripped); } catch { cmd = extractBalancedJsonObject(stripped); } }
         const rawRecord = stripped || (cmd ? JSON.stringify(cmd) : "");
         yield { type: "stream_clear", runCtx };
 
@@ -2111,15 +2134,56 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
       "/form": () => { wsCtrl.deactivate(); ctx.ui?.toast?.("已切回传统表单工坊"); },
       "/tree": async () => {
         const tree = store.getTree();
-        if (arg && tree?.nodes?.[arg]) { tree.activeId = arg; await store.flushHeadsNow(); ctx.ui?.toast?.(`已切换至节点 ${arg}`); renderAll(); }
-        else { state.branchPopOpen = true; renderAll(); }
+        const parts = arg.split(/\s+/).filter(Boolean);
+        const nodeId = parts.find((p) => !p.startsWith("--")) || "";
+        const wantSync = parts.includes("--sync");
+        if (nodeId && tree?.nodes?.[nodeId]) {
+          // Record latest card snapshot on the branch we are leaving so we can always return to it
+          const leavingNode = tree.nodes[tree.activeId];
+          if (leavingNode && state.cardId && ctx.snapshots?.create) {
+            try {
+              const leaveSnap = await ctx.snapshots.create(state.cardId, `branch-leave:${leavingNode.label || leavingNode.id}`);
+              if (leaveSnap?.id) store.updateNode(store.activeSessionId, leavingNode.id, { cardSnapshotId: leaveSnap.id, cardId: state.cardId, cardRev: state.card?.rev || 1 });
+            } catch {}
+          }
+          tree.activeId = nodeId;
+          const targetNode = tree.nodes[nodeId];
+          await store.flushHeadsNow();
+          if (targetNode?.cardSnapshotId && targetNode.cardId === state.cardId) {
+            if (wantSync) {
+              const res = await tools.rollback_snapshot({ snapId: targetNode.cardSnapshotId });
+              state.pendingBranchSync = null;
+              ctx.ui?.toast?.(res.ok ? `已切换至分支并同步卡片状态 (v${res.rev})` : `分支已切换，但卡片同步失败：${res.error}`);
+            } else {
+              state.pendingBranchSync = { nodeId, label: targetNode.label || nodeId, snapId: targetNode.cardSnapshotId, cardId: targetNode.cardId, cardRev: targetNode.cardRev || null };
+              ctx.ui?.toast?.(`已切换至分支「${targetNode.label || nodeId}」，可一键同步对应卡片状态`);
+            }
+          } else {
+            state.pendingBranchSync = null;
+            ctx.ui?.toast?.(`已切换至节点 ${nodeId}`);
+          }
+          renderAll();
+        } else { state.branchPopOpen = true; renderAll(); }
       },
-      "/fork": () => {
+      "/fork": async () => {
         const tree = store.getTree(), hasExp = !!(arg && tree?.nodes?.[arg]), target = tree?.nodes?.[hasExp ? arg : tree?.activeId];
         const isLeaf = target && !(store.getTreeChildrenMap().get(target.id)?.length);
         const forkParentId = hasExp ? target.id : (isLeaf && target.parentId ? target.parentId : (target?.id || tree?.rootId));
         const label = (!hasExp && arg) ? arg : `branch-${store.getBranchCount() + 1}`;
-        store.appendNode(store.activeSessionId, { role: "system", label, text: `已创建新分支「${label}」——原分支已保留。` }, forkParentId);
+        let snapId = null;
+        if (state.cardId && ctx.snapshots?.create) {
+          try {
+            const snap = await ctx.snapshots.create(state.cardId, `fork:${label}`);
+            snapId = snap?.id || null;
+            if (snapId && target) store.updateNode(store.activeSessionId, target.id, { cardSnapshotId: snapId, cardId: state.cardId, cardRev: state.card?.rev || 1 });
+          } catch {}
+        }
+        store.appendNode(store.activeSessionId, {
+          role: "system", label,
+          ...(snapId ? { cardSnapshotId: snapId, cardId: state.cardId, cardRev: state.card?.rev || 1 } : {}),
+          text: `已创建新分支「${label}」${snapId ? "（已绑定当前卡片快照，切分支可同步还原）" : ""}——原分支已保留。`,
+        }, forkParentId);
+        state.pendingBranchSync = null;
         renderAll(); ctx.ui?.toast?.(`已分叉分支：${label}`);
       },
       "/compact": async () => { const cNode = await core.runCompaction(arg, false); if (cNode && !upsertChatNodeIncremental(cNode)) renderAll(); },
@@ -2423,14 +2487,29 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
     return `<div id="pi2-ask-card" class="pi2-card" style="margin-bottom:6px;padding:10px 12px;border-color:var(--accent);gap:8px;"><div class="pi2-head-row"><strong style="font-size:12.5px;">需要你的拍板 (${ask.questions.length} 题)</strong><button type="button" class="pi2-mini" data-pi-act="ask-skip">跳过交由 Agent 决定</button></div>${qsHtml}<div class="pi2-row" style="justify-content:flex-end;"><button type="button" class="pi2-send" data-pi-act="ask-submit">提交回答并继续</button></div></div>`;
   }
 
+  function renderQueueStripHtml() {
+    if (!state.steeringQueue.length && !state.followupQueue.length) return "";
+    const rows = [
+      ...state.steeringQueue.map((q, i) => `<div class="pi2-head-row" style="font-size:11.5px;padding:3px 6px;border-radius:6px;background:var(--bg-inset);"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>[纠偏]</strong> ${esc(ellipsize(q, 54))}</span><div style="display:flex;gap:4px;flex-shrink:0;"><button type="button" class="pi2-mini" data-pi-q-pull="steer:${i}">撤回</button><button type="button" class="pi2-mini" style="color:var(--err);" data-pi-q-drop="steer:${i}">删</button></div></div>`),
+      ...state.followupQueue.map((q, i) => `<div class="pi2-head-row" style="font-size:11.5px;padding:3px 6px;border-radius:6px;background:var(--bg-inset);"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>[排队]</strong> ${esc(ellipsize(q, 54))}</span><div style="display:flex;gap:4px;flex-shrink:0;"><button type="button" class="pi2-mini" data-pi-q-pull="follow:${i}">撤回</button><button type="button" class="pi2-mini" style="color:var(--err);" data-pi-q-drop="follow:${i}">删</button></div></div>`),
+    ];
+    return `<div id="pi2-queue-strip" style="display:flex;flex-direction:column;gap:4px;margin-bottom:6px;padding:6px 8px;border:1px solid var(--bd);border-radius:10px;background:var(--bg-card);">${rows.join("")}</div>`;
+  }
+
+  function renderBranchSyncBannerHtml() {
+    const b = state.pendingBranchSync;
+    if (!b || !b.snapId) return "";
+    return `<div style="padding:7px 12px;border-bottom:1px solid var(--bd);background:var(--accent-soft);font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;"><span>分支「${esc(b.label)}」绑定了历史卡片快照${b.cardRev ? ` (v${b.cardRev})` : ""}，是否同步？</span><div style="display:flex;gap:6px;"><button type="button" class="pi2-send" data-pi-act="branch-sync-apply" style="padding:2px 10px;font-size:11.5px;">同步卡片状态</button><button type="button" class="pi2-mini" data-pi-act="branch-sync-dismiss">保持当前卡片</button></div></div>`;
+  }
+
   function renderChatHtml() {
     const tk = computeContextBreakdown(), path = store.getActivePath(), pendingCount = getCardStaged(state.cardId).length;
     const doneCnt = state.planSteps.filter((s) => s.status === "completed").length;
     const planHtml = state.planSteps.length ? `<div style="padding:7px 12px;border-bottom:1px solid var(--bd);background:var(--bg-card);font-size:12px;"><div class="pi2-head-row" style="margin-bottom:${state.planCollapsed ? "0" : "4px"};"><button type="button" data-pi-act="toggle-plan-collapse" style="background:none;border:none;padding:0;color:var(--tx);font-weight:700;font-size:12px;cursor:pointer;">Todo 清单 (${doneCnt}/${state.planSteps.length}) ${state.planCollapsed ? "▸" : "▾"}</button><button type="button" class="pi2-mini" data-pi-cmd="/plan clear">清空</button></div>${state.planCollapsed ? "" : state.planSteps.map((s, idx) => `<div data-pi-plan-toggle="${idx}" style="padding:2px 0;cursor:pointer;color:${s.status === "completed" ? "var(--tx3)" : "var(--tx)"};${s.status === "completed" ? "text-decoration:line-through;" : ""}">${s.status === "completed" ? "[x]" : s.status === "in_progress" ? "[~]" : "[ ]"} ${esc(s.step)}</div>`).join("")}</div>` : "";
     const nodesHtml = renderGroupedNodesHtml(path, pendingCount);
-    return `${renderTopBarHtml()}${planHtml}<div class="pi2-scroll" id="pi2-chat-scroll">${nodesHtml}</div>
+    return `${renderTopBarHtml()}${renderBranchSyncBannerHtml()}${planHtml}<div class="pi2-scroll" id="pi2-chat-scroll">${nodesHtml}</div>
       ${state.chatAgentsOpen ? (() => { const curDraft = state.agentsScope === "global" ? state.agentsDraftGlobal : state.agentsScope === "ns" ? state.agentsDraftNs : state.agentsDraftCard; const warnColor = curDraft.length > AGENTS_MAX_CHARS ? "var(--err)" : curDraft.length >= AGENTS_WARN_CHARS ? "var(--warn)" : "var(--tx3)"; return `<div style="padding:8px 12px;border-top:1px solid var(--bd);background:var(--bg-card);display:flex;flex-direction:column;gap:6px;"><div class="pi2-head-row" style="font-size:12px;"><strong>AGENTS.md</strong><div style="display:flex;gap:4px;"><button type="button" class="pi2-mini" data-pi-agents-scope="card">当前卡</button><button type="button" class="pi2-mini" data-pi-agents-scope="ns">项目</button><button type="button" class="pi2-mini" data-pi-agents-scope="global">全局</button><button type="button" class="pi2-mini" data-pi-act="toggle-chat-agents">收起</button></div></div><textarea id="pi2-chat-agents-md" class="pi2-ta" rows="3">${esc(curDraft)}</textarea><div class="pi2-head-row"><span style="font-size:11px;color:${warnColor};">${curDraft.length}/${AGENTS_MAX_CHARS} 字</span><button type="button" class="pi2-send" data-pi-act="save-chat-agents" style="padding:3px 12px;">保存</button></div></div>`; })() : ""}
-      <div class="pi2-composer-wrap">${renderPendingAskHtml()}<div id="pi-slash-menu" style="display:none;position:absolute;left:10px;right:10px;bottom:100%;margin-bottom:4px;background:var(--bg-card);border:1px solid var(--bd2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);max-height:240px;overflow-y:auto;z-index:30;padding:4px;"></div><div id="pi-at-menu" style="display:none;position:absolute;left:10px;right:10px;bottom:100%;margin-bottom:4px;background:var(--bg-card);border:1px solid var(--bd2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);max-height:240px;overflow-y:auto;z-index:31;padding:4px;"></div>
+      <div class="pi2-composer-wrap">${renderQueueStripHtml()}${renderPendingAskHtml()}<div id="pi-slash-menu" style="display:none;position:absolute;left:10px;right:10px;bottom:100%;margin-bottom:4px;background:var(--bg-card);border:1px solid var(--bd2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);max-height:240px;overflow-y:auto;z-index:30;padding:4px;"></div><div id="pi-at-menu" style="display:none;position:absolute;left:10px;right:10px;bottom:100%;margin-bottom:4px;background:var(--bg-card);border:1px solid var(--bd2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);max-height:240px;overflow-y:auto;z-index:31;padding:4px;"></div>
       <div class="pi2-status-pills"><button type="button" class="pi2-pill" data-pi-act="cycle-model">${esc(state.activeModel || "默认模型")} ▾</button><button type="button" class="pi2-pill ${state.approvalMode === "auto-edit" ? "accent" : ""}" id="pi2-pill-mode" data-pi-cycle-mode="1">${esc(state.approvalMode)} ▾</button><button type="button" class="pi2-pill" id="pi2-pill-ctx" data-pi-act="open-context-sheet">上下文 ${tk.pct}%</button>${pendingCount ? `<button type="button" class="pi2-pill warn" data-pi-act="open-sheet">待审 ${pendingCount}</button>` : ""}</div>
       <div class="pi2-composer"><textarea id="pi-input" rows="2" placeholder="输入想法，/ 呼出命令，@ 引用字段/世界书/正则/文档/会话正文...">${esc(state.inputDraft)}</textarea><div class="pi2-head-row"><div style="display:flex;gap:5px;"><button type="button" class="pi2-mini mono" data-pi-slash-toggle="1">/ 命令</button><button type="button" class="pi2-mini mono" data-pi-at-toggle="1">@ 引用</button><button type="button" class="pi2-mini mono" data-pi-act="toggle-chat-agents">AGENTS</button></div><div style="display:flex;gap:6px;"><button type="button" class="pi2-mini" id="pi2-abort-btn" data-pi-act="abort" style="${state.running ? "" : "display:none;"}">中止</button><button type="button" class="pi2-send" id="pi2-send-btn" data-pi-act="send">${state.running ? "纠偏" : "发送"}</button></div></div></div>
       ${state.pendingGlobalGrant ? `<div class="pi2-card" style="margin-top:6px;padding:8px 10px;border-color:var(--accent);"><div style="font-size:12px;font-weight:600;">需要全局${state.pendingGlobalGrant.scope === "write" ? "写入" : "读取"}永久授权</div><div style="font-size:11.5px;color:var(--tx2);">${esc(state.pendingGlobalGrant.reason)}</div><div class="pi2-row" style="margin-top:4px;"><button type="button" class="pi2-send" data-pi-act="approve-global-grant">永久允许</button><button type="button" class="pi2-mini" data-pi-act="deny-global-grant">暂不允许</button></div></div>` : ""}</div>`;
@@ -2715,6 +2794,15 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
     "toggle-plan-collapse": () => { state.planCollapsed = !state.planCollapsed; renderAll(); },
     "ask-submit": () => submitAskAnswers(state.askDraft),
     "ask-skip": () => submitAskAnswers({}),
+    "branch-sync-apply": async () => {
+      const b = state.pendingBranchSync;
+      if (!b?.snapId) return;
+      const res = await tools.rollback_snapshot({ snapId: b.snapId });
+      state.pendingBranchSync = null;
+      ctx.ui?.toast?.(res.ok ? `已同步恢复分支「${b.label}」对应的卡片状态 (v${res.rev})` : `卡片同步失败：${res.error}`);
+      renderAll();
+    },
+    "branch-sync-dismiss": () => { state.pendingBranchSync = null; renderAll(); },
     "toggle-branch-pop": () => { state.branchPopOpen = !state.branchPopOpen; renderAll(); },
     "close-branch-pop": () => { state.branchPopOpen = false; renderAll(); },
     "toggle-chat-agents": () => { state.chatAgentsOpen = !state.chatAgentsOpen; renderAll(); },
@@ -2741,6 +2829,19 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
       return;
     }
     if ((el = cl("[data-pi-plan-toggle]"))) { if (togglePlanStep(Number(el.getAttribute("data-pi-plan-toggle")))) renderAll(); return; }
+    if ((el = cl("[data-pi-q-pull]"))) {
+      const [kind, idxStr] = String(el.getAttribute("data-pi-q-pull") || "").split(":");
+      const arr = kind === "steer" ? state.steeringQueue : state.followupQueue;
+      const [pulled] = arr.splice(Number(idxStr), 1);
+      if (pulled) { state.inputDraft = [state.inputDraft.trim(), pulled].filter(Boolean).join("\n"); renderAll(); refs.container?.querySelector("#pi-input")?.focus(); }
+      return;
+    }
+    if ((el = cl("[data-pi-q-drop]"))) {
+      const [kind, idxStr] = String(el.getAttribute("data-pi-q-drop") || "").split(":");
+      const arr = kind === "steer" ? state.steeringQueue : state.followupQueue;
+      arr.splice(Number(idxStr), 1);
+      return renderAll();
+    }
     if ((el = cl("[data-pi-ask-opt]"))) {
       const [qid, oiStr] = String(el.getAttribute("data-pi-ask-opt") || "").split("::");
       const q = state.pendingAsk?.questions?.find((x) => x.id === qid);

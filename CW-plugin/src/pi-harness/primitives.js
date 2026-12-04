@@ -320,7 +320,9 @@ function createTokenTracker() {
       if (path[i].role === "compact") break;
       const u = path[i].role === "assistant" && path[i].usage ? path[i].usage : null;
       if (u && ((u.input || 0) > 0 || (u.cacheRead || 0) > 0)) {
-        const isInclusive = (u.input || 0) >= (u.cacheRead || 0) && !(u.cacheWrite > 0) && (!u.total || u.total === (u.input || 0) + (u.output || 0));
+        const isInclusive = u.cacheExclusive === true
+          ? false
+          : ((u.input || 0) >= (u.cacheRead || 0) && !(u.cacheWrite > 0) && (!u.total || u.total === (u.input || 0) + (u.output || 0)));
         lastUsagePrompt = isInclusive ? (u.input || 0) : (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
         lastUsageIdx = i;
         break;
