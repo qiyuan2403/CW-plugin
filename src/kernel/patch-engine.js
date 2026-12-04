@@ -180,24 +180,47 @@ export function diffText(from, to) {
   while (head < a.length && head < b.length && a[head] === b[head]) head++;
   while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
   const x = a.slice(head, a.length - tail), y = b.slice(head, b.length - tail), ops = [];
-  if (x.length * y.length <= 4e6) {
-    const w = y.length + 1, lcs = new Uint16Array((x.length + 1) * w);
-    for (let i = x.length - 1; i >= 0; i--) {
-      for (let j = y.length - 1; j >= 0; j--) {
-        lcs[i * w + j] = x[i] === y[j] ? lcs[(i + 1) * w + j + 1] + 1 : Math.max(lcs[(i + 1) * w + j], lcs[i * w + j + 1]);
-      }
-    }
-    let i = 0, j = 0;
-    while (i < x.length && j < y.length) {
-      if (x[i] === y[j]) { ops.push(["same", x[i]]); i++; j++; }
-      else if (lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) ops.push(["del", x[i++]]);
-      else ops.push(["add", y[j++]]);
-    }
-    while (i < x.length) ops.push(["del", x[i++]]);
-    while (j < y.length) ops.push(["add", y[j++]]);
+  const N = x.length, M = y.length, max = N + M;
+  if (N === 0) {
+    for (const t of y) ops.push(["add", t]);
+  } else if (M === 0) {
+    for (const t of x) ops.push(["del", t]);
   } else {
-    x.forEach((t) => ops.push(["del", t]));
-    y.forEach((t) => ops.push(["add", t]));
+    const maxD = Math.min(max, 4096);
+    const offset = maxD;
+    const v = new Int32Array(2 * maxD + 1);
+    const trace = [];
+    let foundD = -1;
+    for (let d = 0; d <= maxD; d++) {
+      trace.push(v.slice(offset - d, offset + d + 1));
+      for (let k = -d; k <= d; k += 2) {
+        let px = (k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]))
+          ? v[offset + k + 1]
+          : v[offset + k - 1] + 1;
+        let py = px - k;
+        while (px < N && py < M && x[px] === y[py]) { px++; py++; }
+        v[offset + k] = px;
+        if (px >= N && py >= M) { foundD = d; break; }
+      }
+      if (foundD >= 0) break;
+    }
+    if (foundD >= 0) {
+      let px = N, py = M;
+      const rev = [];
+      for (let d = foundD; d > 0; d--) {
+        const prevV = trace[d], k = px - py;
+        const prevK = (k === -d || (k !== d && prevV[d + k - 1] < prevV[d + k + 1])) ? k + 1 : k - 1;
+        const prevX = prevV[d + prevK], prevY = prevX - prevK;
+        while (px > prevX && py > prevY) { rev.push(["same", x[px - 1]]); px--; py--; }
+        if (px === prevX) { rev.push(["add", y[py - 1]]); py--; }
+        else { rev.push(["del", x[px - 1]]); px--; }
+      }
+      while (px > 0 && py > 0) { rev.push(["same", x[px - 1]]); px--; py--; }
+      for (let i = rev.length - 1; i >= 0; i--) ops.push(rev[i]);
+    } else {
+      x.forEach((t) => ops.push(["del", t]));
+      y.forEach((t) => ops.push(["add", t]));
+    }
   }
   const runs = [];
   for (const [type, token] of ops) {

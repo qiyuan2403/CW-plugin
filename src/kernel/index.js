@@ -2,12 +2,14 @@ import { createEventBus } from "./event-bus.js";
 import { createScheduler } from "./scheduler.js";
 import { createSecretVault } from "./secret-vault.js";
 import { exportRphubCard, normalizeRphubImport } from "./compat/rphub-profile.js";
-import { TARGET_FIELDS, flexMatch, replaceFirst, extractBalancedJson, fixAndParse } from "./patch-engine.js";
+import { TARGET_FIELDS, flexMatch, replaceFirst, extractBalancedJson, fixAndParse, diffText, compactDiffParts } from "./patch-engine.js";
+import { esc } from "./esc.js";
 import { simulateCardWorldbook, verifyCardDomain, simulateRegexPipeline, assembleCardPromptStack } from "./card-verifier.js";
 import { createRphubSourceIndex } from "./rphub-source-index.js";
 import { createWorkspaceNamespaceStore, createMarkdownSkillsStore } from "./workspace-ns.js";
-import { writeMerkleManifest, hydrateMerkleManifest, diffMerkleManifests } from "./merkle-store.js";
-import { createIncrementalSearchIndex } from "./search-index.js";
+import { hydrateMerkleManifest, diffMerkleManifests } from "./merkle-store.js";
+import { buildDeltaSnapshot, hydrateDeltaSnapshots, measureDeltaSnapshotBytes, diffCardStates } from "./delta-store.js";
+import { createIncrementalSearchIndex, tokenizeForIndex } from "./search-index.js";
 import { resolveModelMeta, mergeModelMeta, enrichModelsFromRemoteCatalogs } from "../runtime/model-catalog.js";
 import { createMemoryStorageHAL } from "../storage/dexie-schema.js";
 
@@ -82,8 +84,18 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     return current;
   }
 
-  async function hydrateSnapshot(rawSnap) {
+  const deltaSeqByCard = new Map();
+
+  async function hydrateSnapshot(rawSnap, hydratedDeltaMap = null) {
     if (!rawSnap) return null;
+    if (rawSnap.deltaV2 && !rawSnap.data) {
+      if (hydratedDeltaMap && hydratedDeltaMap.has(rawSnap.id)) {
+        return { ...rawSnap, data: hydratedDeltaMap.get(rawSnap.id) };
+      }
+      const [curShard, allRaw] = await Promise.all([storage.getShard(rawSnap.cardId), storage.listSnapshots(rawSnap.cardId)]);
+      const map = await hydrateDeltaSnapshots(curShard?.data || null, allRaw);
+      return { ...rawSnap, data: map.get(rawSnap.id) || null };
+    }
     if (rawSnap.merkle && !rawSnap.data && hasChunkStore) {
       const data = await hydrateMerkleManifest(storage, rawSnap.merkle);
       return { ...rawSnap, data };
@@ -91,16 +103,26 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     return rawSnap;
   }
 
-  async function createSnapshotFromState(cardId, rev, avatarHash, data, reason = "auto", precomputedManifest = null) {
-    if (hasChunkStore) {
-      const merkle = precomputedManifest || await writeMerkleManifest(storage, data);
-      const stored = { id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "", merkle, createdAt: Date.now() };
-      await storage.putSnapshot(stored);
-      return { ...stored, data: structuredClone(data) };
-    }
-    const snap = { id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "", data: structuredClone(data), createdAt: Date.now() };
-    await storage.putSnapshot(snap);
-    return snap;
+  async function nextDeltaSeq(cardId) {
+    const latest = storage.getLatestSnapshot ? await storage.getLatestSnapshot(cardId) : (await storage.listSnapshots(cardId))[0];
+    const base = latest?.deltaV2?.seq ?? (deltaSeqByCard.has(cardId) ? deltaSeqByCard.get(cardId) - 1 : -1);
+    const seq = base + 1;
+    deltaSeqByCard.set(cardId, seq + 1);
+    return seq;
+  }
+
+  async function prepareDeltaSnapshot(cardId, rev, avatarHash, prevData, nextData, reason = "auto", forceCheckpoint = false, knownSeq = null) {
+    const seq = knownSeq !== null ? (deltaSeqByCard.set(cardId, knownSeq + 1), knownSeq) : await nextDeltaSeq(cardId);
+    return buildDeltaSnapshot({
+      id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "",
+      prevData, nextData, forceCheckpoint, seq,
+    });
+  }
+
+  async function createSnapshotFromState(cardId, rev, avatarHash, data, reason = "auto") {
+    const stored = await prepareDeltaSnapshot(cardId, rev, avatarHash, null, data, reason, true);
+    await storage.putSnapshot(stored);
+    return { ...stored, data: structuredClone(data) };
   }
 
   async function finalizeCommit(id, res) {
@@ -133,23 +155,20 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
 
     const nextRev = curMeta.rev + 1;
     const meta = buildMeta(id, hookCtx.next, nextRev, finalAvatarHash);
-    await storage.putCardAtomic(meta, { id, data: hookCtx.next, updatedAt: meta.updatedAt });
+    const shard = { id, data: hookCtx.next, updatedAt: meta.updatedAt };
+    const wantSnapshot = skipSnapshot === false || (skipSnapshot === undefined && AUTO_SNAPSHOT_REASONS.test(String(reason)));
 
     let snapshot = null;
-    if (skipSnapshot === false || (skipSnapshot === undefined && AUTO_SNAPSHOT_REASONS.test(String(reason)))) {
-      const latestRaw = storage.getLatestSnapshot ? await storage.getLatestSnapshot(id) : (await storage.listSnapshots(id))[0];
-      if (hasChunkStore) {
-        const nextManifest = await writeMerkleManifest(storage, hookCtx.next);
-        const latestRoot = latestRaw?.merkle?.rootHash;
-        const isSame = latestRaw && latestRaw.avatarHash === finalAvatarHash && (
-          latestRoot ? latestRoot === nextManifest.rootHash : deepEqualCardData((await hydrateSnapshot(latestRaw))?.data, hookCtx.next)
-        );
-        if (!isSame) snapshot = await createSnapshotFromState(id, nextRev, finalAvatarHash, hookCtx.next, reason, nextManifest);
-      } else {
-        if (!latestRaw || latestRaw.avatarHash !== finalAvatarHash || !deepEqualCardData(latestRaw.data, hookCtx.next)) {
-          snapshot = await createSnapshotFromState(id, nextRev, finalAvatarHash, hookCtx.next, reason);
-        }
-      }
+    let storedSnap = null;
+    if (wantSnapshot) {
+      storedSnap = await prepareDeltaSnapshot(id, nextRev, finalAvatarHash, curShard.data, hookCtx.next, reason, false);
+      snapshot = { ...storedSnap, data: structuredClone(hookCtx.next) };
+    }
+    if (typeof storage.putCardWithSnapshotAtomic === "function") {
+      await storage.putCardWithSnapshotAtomic(meta, shard, storedSnap);
+    } else {
+      await storage.putCardAtomic(meta, shard);
+      if (storedSnap) await storage.putSnapshot(storedSnap);
     }
     return { card: wrapCardRecord(id, meta, hookCtx.next), __committedEvent: { rev: nextRev, reason, snapshot } };
   }
@@ -163,11 +182,17 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     async create(initial = {}, { reason = "create" } = {}) {
       const { card, report } = normalizeRphubImport(initial, reason);
       const id = makeId("card"), meta = buildMeta(id, card, 1, "");
-      await storage.putCardAtomic(meta, { id, data: card, updatedAt: meta.updatedAt });
+      const shard = { id, data: card, updatedAt: meta.updatedAt };
+      const initSnap = await prepareDeltaSnapshot(id, 1, "", null, card, reason, true, 0);
+      if (typeof storage.putCardWithSnapshotAtomic === "function") {
+        await storage.putCardWithSnapshotAtomic(meta, shard, initSnap);
+      } else {
+        await storage.putCardAtomic(meta, shard);
+        await storage.putSnapshot(initSnap);
+      }
       for (const q of report.quarantined || []) {
         await storage.putQuarantine({ id: makeId("q"), cardId: id, status: "pending", detail: q, createdAt: Date.now() });
       }
-      await createSnapshotFromState(id, 1, "", card, reason);
       bus.emit("card:created", { id, rev: 1 });
       return wrapCardRecord(id, meta, card);
     },
@@ -189,6 +214,7 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     },
     async remove(id) {
       await withCardLock(id, () => storage.deleteCardAtomic(id));
+      deltaSeqByCard.delete(id);
       bus.emit("card:deleted", { id });
     },
     importRphub: (rawPayload, source = "rphub-import") => cards.create(rawPayload, { reason: source }),
@@ -275,17 +301,19 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
       return cur ? createSnapshotFromState(cardId, cur.rev, cur.avatarHash, cur.data, reason) : null;
     }),
     list: async (cardId) => {
-      const raw = await storage.listSnapshots(cardId);
-      return Promise.all(raw.map(hydrateSnapshot));
+      const [curShard, raw] = await Promise.all([storage.getShard(cardId), storage.listSnapshots(cardId)]);
+      const deltaMap = await hydrateDeltaSnapshots(curShard?.data || null, raw);
+      return Promise.all(raw.map((item) => hydrateSnapshot(item, deltaMap)));
     },
     listMetaOnly: (cardId) => storage.listSnapshots(cardId),
     async diff(cardId, snapIdA, snapIdB) {
       const [a, b] = await Promise.all([storage.getSnapshot(snapIdA), storage.getSnapshot(snapIdB)]);
       if (!a || !b || a.cardId !== cardId || b.cardId !== cardId) throw new Error("Snapshot not found");
       if (a.merkle && b.merkle) return diffMerkleManifests(a.merkle, b.merkle);
-      const [ha, hb] = await Promise.all([hydrateSnapshot(a), hydrateSnapshot(b)]);
-      const [ma, mb] = await Promise.all([writeMerkleManifest(storage, ha.data), writeMerkleManifest(storage, hb.data)]);
-      return diffMerkleManifests(ma, mb);
+      const [curShard, raw] = await Promise.all([storage.getShard(cardId), storage.listSnapshots(cardId)]);
+      const deltaMap = await hydrateDeltaSnapshots(curShard?.data || null, raw);
+      const [ha, hb] = await Promise.all([hydrateSnapshot(a, deltaMap), hydrateSnapshot(b, deltaMap)]);
+      return diffCardStates(ha.data, hb.data);
     },
     async rollback(cardId, snapId) {
       const res = await withCardLock(cardId, async () => {
@@ -302,13 +330,14 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     }),
     stats: async (cardId) => {
       const raw = await storage.listSnapshots(cardId);
-      let manifestBytes = 0, merkleCount = 0;
+      let manifestBytes = 0, merkleCount = 0, deltaCount = 0;
       for (const s of raw) {
         if (s.merkle) merkleCount++;
-        manifestBytes += JSON.stringify(s).length;
+        if (s.deltaV2) { deltaCount++; manifestBytes += measureDeltaSnapshotBytes(s); }
+        else manifestBytes += JSON.stringify(s).length;
       }
-      const chunkInfo = typeof storage.chunkStats === "function" ? storage.chunkStats() : null;
-      return { count: raw.length, merkleCount, manifestBytes, chunkInfo };
+      const chunkInfo = typeof storage.chunkStats === "function" ? storage.chunkStats() : { count: 0, bytes: 0 };
+      return { count: raw.length, deltaCount, merkleCount, manifestBytes, chunkInfo };
     },
   });
 
@@ -396,8 +425,8 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     },
   });
 
-  const search = createIncrementalSearchIndex({ cards, events: bus });
-  const utils = Object.freeze({ flexMatch, replaceFirst, extractBalancedJson, fixAndParse, canonicalJson });
+  const search = createIncrementalSearchIndex({ cards, events: bus, kv });
+  const utils = Object.freeze({ esc, flexMatch, replaceFirst, extractBalancedJson, fixAndParse, canonicalJson, diffText, compactDiffParts, tokenizeForIndex });
 
   return Object.freeze({
     blobs, cards, patch, worldbook, verify, snapshots, search, utils, ai, kv, scheduler,

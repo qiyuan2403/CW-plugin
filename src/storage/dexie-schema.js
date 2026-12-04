@@ -77,6 +77,7 @@ export function createDexieStorageHAL(db) {
     getMeta: async (id) => (await db.meta.get(id)) || null,
     getShard: async (id) => (await db.shards.get(id)) || null,
     putCardAtomic: (meta, shard) => db.transaction("rw", db.meta, db.shards, async () => { await db.meta.put(meta); await db.shards.put(shard); }),
+    putCardWithSnapshotAtomic: (meta, shard, snap) => db.transaction("rw", db.meta, db.shards, db.snapshots, async () => { await db.meta.put(meta); await db.shards.put(shard); if (snap) await db.snapshots.put(snap); }),
     deleteCardAtomic: (id) => db.transaction("rw", db.meta, db.shards, db.snapshots, db.quarantine, async () => {
       await db.meta.delete(id); await db.shards.delete(id);
       await db.snapshots.where("cardId").equals(id).delete();
@@ -112,6 +113,11 @@ export function createMemoryStorageHAL() {
     putCardAtomic: async (m, s) => {
       const cm = cloneVal(m), cs = cloneVal(s);
       meta.set(cm.id, cm); shards.set(cs.id, cs);
+    },
+    putCardWithSnapshotAtomic: async (m, s, snap) => {
+      const cm = cloneVal(m), cs = cloneVal(s);
+      meta.set(cm.id, cm); shards.set(cs.id, cs);
+      if (snap) snapshots.set(snap.id, cloneVal(snap));
     },
     deleteCardAtomic: async (id) => {
       meta.delete(id); shards.delete(id);

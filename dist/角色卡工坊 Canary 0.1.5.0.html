@@ -2586,24 +2586,47 @@ function diffText(from, to) {
   while (head < a.length && head < b.length && a[head] === b[head]) head++;
   while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
   const x = a.slice(head, a.length - tail), y = b.slice(head, b.length - tail), ops = [];
-  if (x.length * y.length <= 4e6) {
-    const w = y.length + 1, lcs = new Uint16Array((x.length + 1) * w);
-    for (let i = x.length - 1; i >= 0; i--) {
-      for (let j = y.length - 1; j >= 0; j--) {
-        lcs[i * w + j] = x[i] === y[j] ? lcs[(i + 1) * w + j + 1] + 1 : Math.max(lcs[(i + 1) * w + j], lcs[i * w + j + 1]);
-      }
-    }
-    let i = 0, j = 0;
-    while (i < x.length && j < y.length) {
-      if (x[i] === y[j]) { ops.push(["same", x[i]]); i++; j++; }
-      else if (lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) ops.push(["del", x[i++]]);
-      else ops.push(["add", y[j++]]);
-    }
-    while (i < x.length) ops.push(["del", x[i++]]);
-    while (j < y.length) ops.push(["add", y[j++]]);
+  const N = x.length, M = y.length, max = N + M;
+  if (N === 0) {
+    for (const t of y) ops.push(["add", t]);
+  } else if (M === 0) {
+    for (const t of x) ops.push(["del", t]);
   } else {
-    x.forEach((t) => ops.push(["del", t]));
-    y.forEach((t) => ops.push(["add", t]));
+    const maxD = Math.min(max, 4096);
+    const offset = maxD;
+    const v = new Int32Array(2 * maxD + 1);
+    const trace = [];
+    let foundD = -1;
+    for (let d = 0; d <= maxD; d++) {
+      trace.push(v.slice(offset - d, offset + d + 1));
+      for (let k = -d; k <= d; k += 2) {
+        let px = (k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]))
+          ? v[offset + k + 1]
+          : v[offset + k - 1] + 1;
+        let py = px - k;
+        while (px < N && py < M && x[px] === y[py]) { px++; py++; }
+        v[offset + k] = px;
+        if (px >= N && py >= M) { foundD = d; break; }
+      }
+      if (foundD >= 0) break;
+    }
+    if (foundD >= 0) {
+      let px = N, py = M;
+      const rev = [];
+      for (let d = foundD; d > 0; d--) {
+        const prevV = trace[d], k = px - py;
+        const prevK = (k === -d || (k !== d && prevV[d + k - 1] < prevV[d + k + 1])) ? k + 1 : k - 1;
+        const prevX = prevV[d + prevK], prevY = prevX - prevK;
+        while (px > prevX && py > prevY) { rev.push(["same", x[px - 1]]); px--; py--; }
+        if (px === prevX) { rev.push(["add", y[py - 1]]); py--; }
+        else { rev.push(["del", x[px - 1]]); px--; }
+      }
+      while (px > 0 && py > 0) { rev.push(["same", x[px - 1]]); px--; py--; }
+      for (let i = rev.length - 1; i >= 0; i--) ops.push(rev[i]);
+    } else {
+      x.forEach((t) => ops.push(["del", t]));
+      y.forEach((t) => ops.push(["add", t]));
+    }
   }
   const runs = [];
   for (const [type, token] of ops) {
@@ -2635,6 +2658,13 @@ function compactDiffParts(parts, contextChars = 60) {
 exports.TARGET_FIELDS = TARGET_FIELDS; exports.FIELD_LABELS = FIELD_LABELS; exports.stripFence = stripFence; exports.extractBalancedJson = extractBalancedJson; exports.fixAndParse = fixAndParse; exports.replaceFirst = replaceFirst; exports.flexMatch = flexMatch; exports.processFieldDiffs = processFieldDiffs; exports.applyDiffsToCharacter = applyDiffsToCharacter; exports.parseFindReplaceDiffs = parseFindReplaceDiffs; exports.diffTokens = diffTokens; exports.diffText = diffText; exports.compactDiffParts = compactDiffParts;
 },
 12: function(exports, __req) {
+/* src/kernel/esc.js */
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+exports.esc = esc;
+},
+13: function(exports, __req) {
 /* src/kernel/card-verifier.js */
 const { validateExportCandidate } = __req(10);
 const { applySafeRegex, getRegexParts, normalizeRegexModifiers } = __req(7);
@@ -2849,7 +2879,7 @@ function assembleCardPromptStack(cardData = {}, sampleText = "", opts = {}) {
 }
 exports.simulateCardWorldbook = simulateCardWorldbook; exports.verifyCardDomain = verifyCardDomain; exports.simulateRegexPipeline = simulateRegexPipeline; exports.assembleCardPromptStack = assembleCardPromptStack;
 },
-13: function(exports, __req) {
+14: function(exports, __req) {
 /* src/kernel/rphub-source-index.js */
 const RPHUB_SRC_KV_NS = "rphub_source";
 const RPHUB_SRC_DEFAULT_REPO = "STA1N156/RP-Hub";
@@ -2992,7 +3022,7 @@ function createRphubSourceIndex({ kv }) {
 }
 exports.createRphubSourceIndex = createRphubSourceIndex;
 },
-14: function(exports, __req) {
+15: function(exports, __req) {
 /* src/kernel/workspace-ns.js */
 const WS_NS_KV = "workspaces", WS_SKILLS_KV = "skills";
 const WS_ALLOWED_STAGES = new Set(["all", "worldbook", "regex", "ui", "agent"]);
@@ -3268,7 +3298,7 @@ function createMarkdownSkillsStore({ kv }) {
 }
 exports.parseMarkdownSkill = parseMarkdownSkill; exports.createWorkspaceNamespaceStore = createWorkspaceNamespaceStore; exports.createMarkdownSkillsStore = createMarkdownSkillsStore;
 },
-16: function(exports, __req) {
+17: function(exports, __req) {
 /* src/storage/dexie-schema.js */
 const CW_DB_NAME = "CW_OS_V2";
 const CW_DEXIE_SCHEMA_V1 = {
@@ -3345,6 +3375,7 @@ function createDexieStorageHAL(db) {
     getMeta: async (id) => (await db.meta.get(id)) || null,
     getShard: async (id) => (await db.shards.get(id)) || null,
     putCardAtomic: (meta, shard) => db.transaction("rw", db.meta, db.shards, async () => { await db.meta.put(meta); await db.shards.put(shard); }),
+    putCardWithSnapshotAtomic: (meta, shard, snap) => db.transaction("rw", db.meta, db.shards, db.snapshots, async () => { await db.meta.put(meta); await db.shards.put(shard); if (snap) await db.snapshots.put(snap); }),
     deleteCardAtomic: (id) => db.transaction("rw", db.meta, db.shards, db.snapshots, db.quarantine, async () => {
       await db.meta.delete(id); await db.shards.delete(id);
       await db.snapshots.where("cardId").equals(id).delete();
@@ -3379,6 +3410,11 @@ function createMemoryStorageHAL() {
     putCardAtomic: async (m, s) => {
       const cm = cloneVal(m), cs = cloneVal(s);
       meta.set(cm.id, cm); shards.set(cs.id, cs);
+    },
+    putCardWithSnapshotAtomic: async (m, s, snap) => {
+      const cm = cloneVal(m), cs = cloneVal(s);
+      meta.set(cm.id, cm); shards.set(cs.id, cs);
+      if (snap) snapshots.set(snap.id, cloneVal(snap));
     },
     deleteCardAtomic: async (id) => {
       meta.delete(id); shards.delete(id);
@@ -3428,9 +3464,9 @@ function createMemoryStorageHAL() {
 }
 exports.CW_DB_NAME = CW_DB_NAME; exports.CW_DEXIE_SCHEMA_V1 = CW_DEXIE_SCHEMA_V1; exports.encodeCompositeKvKey = encodeCompositeKvKey; exports.createDexieDatabase = createDexieDatabase; exports.sha256Hex = sha256Hex; exports.createDexieStorageHAL = createDexieStorageHAL; exports.createMemoryStorageHAL = createMemoryStorageHAL;
 },
-15: function(exports, __req) {
+16: function(exports, __req) {
 /* src/kernel/merkle-store.js */
-const { sha256Hex } = __req(16);
+const { sha256Hex } = __req(17);
 
 const SCALAR_KEYS = [
   "name", "description", "personality", "scenario", "first_mes", "mes_example",
@@ -3536,7 +3572,217 @@ function diffMerkleManifests(a, b) {
 }
 exports.writeMerkleManifest = writeMerkleManifest; exports.hydrateMerkleManifest = hydrateMerkleManifest; exports.diffMerkleManifests = diffMerkleManifests;
 },
-17: function(exports, __req) {
+18: function(exports, __req) {
+/* src/kernel/delta-store.js */
+// Fossil-style Reverse-Delta + Periodic Deflate-Raw Checkpoint Engine
+// Guarantees: 1 atomic IDB tx per commit, O(1) HEAD reads, 0 orphan chunks on delete.
+const DELTA_CHECKPOINT_EVERY = 10;
+
+const DEL_SENTINEL = "__CW_DEL__";
+const SCALAR_DIFF_KEYS = [
+  "name", "description", "personality", "scenario", "first_mes", "mes_example",
+  "creator_notes", "system_prompt", "post_history_instructions", "avatar_prompt",
+  "creator", "character_version", "talkativeness", "fav", "tags", "uiTemplates",
+  "alternate_greetings", "group_only_greetings", "extensions", "depth_prompt",
+];
+const KNOWN_DIFF_SET = new Set([...SCALAR_DIFF_KEYS, "worldInfo", "regexScripts"]);
+
+function jsonEq(a, b) {
+  if (Object.is(a, b)) return true;
+  if (a == null || b == null || typeof a !== "object" || typeof b !== "object") return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+function computeReverseDelta(prevData = {}, nextData = {}) {
+  const fields = {}, wi = {}, rx = {};
+  const keys = new Set([...Object.keys(prevData || {}), ...Object.keys(nextData || {})]);
+  for (const k of keys) {
+    if (k === "worldInfo" || k === "regexScripts") continue;
+    const p = prevData[k], n = nextData[k];
+    if (!jsonEq(p, n)) fields[k] = p === undefined ? DEL_SENTINEL : p;
+  }
+  const pWi = Array.isArray(prevData?.worldInfo) ? prevData.worldInfo : [];
+  const nWi = Array.isArray(nextData?.worldInfo) ? nextData.worldInfo : [];
+  const maxWi = Math.max(pWi.length, nWi.length);
+  for (let i = 0; i < maxWi; i++) {
+    if (!jsonEq(pWi[i], nWi[i])) wi[i] = pWi[i] === undefined ? DEL_SENTINEL : pWi[i];
+  }
+  const pRx = Array.isArray(prevData?.regexScripts) ? prevData.regexScripts : [];
+  const nRx = Array.isArray(nextData?.regexScripts) ? nextData.regexScripts : [];
+  const maxRx = Math.max(pRx.length, nRx.length);
+  for (let i = 0; i < maxRx; i++) {
+    if (!jsonEq(pRx[i], nRx[i])) rx[i] = pRx[i] === undefined ? DEL_SENTINEL : pRx[i];
+  }
+  return {
+    v: 2,
+    fields,
+    wi,
+    rx,
+    wiLen: pWi.length,
+    rxLen: pRx.length,
+    hadWi: Object.prototype.hasOwnProperty.call(prevData || {}, "worldInfo"),
+    hadRx: Object.prototype.hasOwnProperty.call(prevData || {}, "regexScripts"),
+  };
+}
+function applyReverseDelta(state = {}, delta) {
+  if (!delta) return structuredClone(state);
+  const out = structuredClone(state);
+  for (const [k, v] of Object.entries(delta.fields || {})) {
+    if (v === DEL_SENTINEL) delete out[k];
+    else out[k] = structuredClone(v);
+  }
+  if (delta.hadWi || Object.keys(delta.wi || {}).length || (out.worldInfo?.length ?? 0) !== delta.wiLen) {
+    const arr = (Array.isArray(out.worldInfo) ? out.worldInfo : []).slice(0, delta.wiLen);
+    for (const [idxStr, v] of Object.entries(delta.wi || {})) {
+      const i = Number(idxStr);
+      if (i < delta.wiLen && v !== DEL_SENTINEL) arr[i] = structuredClone(v);
+    }
+    out.worldInfo = arr;
+  }
+  if (delta.hadRx || Object.keys(delta.rx || {}).length || (out.regexScripts?.length ?? 0) !== delta.rxLen) {
+    const arr = (Array.isArray(out.regexScripts) ? out.regexScripts : []).slice(0, delta.rxLen);
+    for (const [idxStr, v] of Object.entries(delta.rx || {})) {
+      const i = Number(idxStr);
+      if (i < delta.rxLen && v !== DEL_SENTINEL) arr[i] = structuredClone(v);
+    }
+    out.regexScripts = arr;
+  }
+  return out;
+}
+
+async function streamTransform(bytes, StreamCtor, format = "deflate-raw") {
+  const ds = new StreamCtor(format);
+  const writer = ds.writable.getWriter();
+  const writePromise = writer.write(bytes).then(() => writer.close());
+  const reader = ds.readable.getReader();
+  const parts = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    total += value.byteLength;
+  }
+  await writePromise;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) { out.set(p, off); off += p.byteLength; }
+  return out;
+}
+
+const COMPRESSION_FORMATS = ["deflate-raw", "deflate", "gzip"];
+async function compressJsonPayload(obj) {
+  const raw = new TextEncoder().encode(JSON.stringify(obj));
+  if (typeof CompressionStream === "function") {
+    for (const fmt of COMPRESSION_FORMATS) {
+      try {
+        const z = await streamTransform(raw, CompressionStream, fmt);
+        return { enc: fmt, bytes: z, rawBytes: raw.byteLength };
+      } catch {}
+    }
+  }
+  return { enc: "raw", bytes: raw, rawBytes: raw.byteLength };
+}
+async function decompressJsonPayload(payload) {
+  if (!payload) return null;
+  if (payload.enc === "json") return payload.value;
+  const bytes = payload.bytes instanceof Uint8Array
+    ? payload.bytes
+    : new Uint8Array(payload.bytes?.buffer || payload.bytes || []);
+  let plain = bytes;
+  if (COMPRESSION_FORMATS.includes(payload.enc)) {
+    if (typeof DecompressionStream !== "function") throw new Error("DecompressionStream unavailable");
+    plain = await streamTransform(bytes, DecompressionStream, payload.enc);
+  }
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+async function buildDeltaSnapshot({ id, cardId, rev, reason = "auto", avatarHash = "", prevData = null, nextData, forceCheckpoint = false, seq = 0 }) {
+  const isCheckpoint = forceCheckpoint || !prevData || (seq > 0 && seq % DELTA_CHECKPOINT_EVERY === 0);
+  const deltaPayload = prevData ? await compressJsonPayload(computeReverseDelta(prevData, nextData)) : null;
+  const checkpointPayload = isCheckpoint ? await compressJsonPayload(nextData) : null;
+  return {
+    id,
+    cardId,
+    rev,
+    reason,
+    avatarHash: avatarHash || "",
+    createdAt: Date.now(),
+    deltaV2: {
+      v: 2,
+      seq,
+      kind: isCheckpoint ? "checkpoint" : "delta",
+      delta: deltaPayload,
+      checkpoint: checkpointPayload,
+    },
+  };
+}
+async function hydrateDeltaSnapshots(headData, rawSnapshotsDesc = []) {
+  // rawSnapshotsDesc is sorted newest-first (as returned by storage.listSnapshots)
+  const deltaItems = rawSnapshotsDesc.filter((s) => s?.deltaV2);
+  if (!deltaItems.length) return new Map();
+
+  // Sort delta chain oldest -> newest by seq (fallback rev, createdAt)
+  const asc = deltaItems.slice().sort((a, b) =>
+    (a.deltaV2.seq ?? 0) - (b.deltaV2.seq ?? 0) || (a.rev || 0) - (b.rev || 0) || (a.createdAt || 0) - (b.createdAt || 0)
+  );
+  const hydratedById = new Map();
+
+  // Walk newest -> oldest so every delta is applied at most once (O(N) total)
+  let curState = headData ? structuredClone(headData) : null;
+  for (let i = asc.length - 1; i >= 0; i--) {
+    const snap = asc[i];
+    const d2 = snap.deltaV2;
+    if (d2.checkpoint) {
+      curState = await decompressJsonPayload(d2.checkpoint);
+    } else if (curState === null) {
+      // Fallback if headData wasn't supplied and latest isn't a checkpoint
+      curState = {};
+    }
+    hydratedById.set(snap.id, structuredClone(curState));
+    if (d2.delta) {
+      const revDelta = await decompressJsonPayload(d2.delta);
+      curState = applyReverseDelta(curState, revDelta);
+    }
+  }
+  return hydratedById;
+}
+function measureDeltaSnapshotBytes(snap) {
+  if (!snap?.deltaV2) return JSON.stringify(snap).length;
+  const d2 = snap.deltaV2;
+  const deltaBytes = d2.delta?.bytes?.byteLength || 0;
+  const cpBytes = d2.checkpoint?.bytes?.byteLength || 0;
+  return 96 + deltaBytes + cpBytes;
+}
+function diffCardStates(a = {}, b = {}) {
+  const changedFields = [];
+  const keys = new Set([...Object.keys(a || {}), ...Object.keys(b || {})]);
+  for (const k of keys) {
+    if (k === "worldInfo" || k === "regexScripts") continue;
+    if (!jsonEq(a[k], b[k])) {
+      changedFields.push(KNOWN_DIFF_SET.has(k) ? k : "__extras__");
+    }
+  }
+  const deduped = [...new Set(changedFields)];
+  let wiChanged = 0;
+  const aWi = Array.isArray(a?.worldInfo) ? a.worldInfo : [];
+  const bWi = Array.isArray(b?.worldInfo) ? b.worldInfo : [];
+  for (let i = 0; i < Math.max(aWi.length, bWi.length); i++) {
+    if (!jsonEq(aWi[i], bWi[i])) wiChanged++;
+  }
+  if (wiChanged > 0) deduped.push("worldInfo");
+
+  let rxChanged = 0;
+  const aRx = Array.isArray(a?.regexScripts) ? a.regexScripts : [];
+  const bRx = Array.isArray(b?.regexScripts) ? b.regexScripts : [];
+  for (let i = 0; i < Math.max(aRx.length, bRx.length); i++) {
+    if (!jsonEq(aRx[i], bRx[i])) rxChanged++;
+  }
+  if (rxChanged > 0) deduped.push("regexScripts");
+
+  return { same: deduped.length === 0, changedFields: deduped, wiChanged, rxChanged };
+}
+exports.DELTA_CHECKPOINT_EVERY = DELTA_CHECKPOINT_EVERY; exports.computeReverseDelta = computeReverseDelta; exports.applyReverseDelta = applyReverseDelta; exports.compressJsonPayload = compressJsonPayload; exports.decompressJsonPayload = decompressJsonPayload; exports.buildDeltaSnapshot = buildDeltaSnapshot; exports.hydrateDeltaSnapshots = hydrateDeltaSnapshots; exports.measureDeltaSnapshotBytes = measureDeltaSnapshotBytes; exports.diffCardStates = diffCardStates;
+},
+19: function(exports, __req) {
 /* src/kernel/search-index.js */
 const SEARCH_FIELDS = [
   ["name", "名称", "basic"], ["description", "描述", "basic"], ["personality", "性格", "basic"],
@@ -3555,7 +3801,7 @@ function tokenizeForIndex(text) {
   }
   return toks;
 }
-function createIncrementalSearchIndex({ cards, events }) {
+function createIncrementalSearchIndex({ cards, events, kv = null }) {
   const postings = new Map();
   const docs = new Map();
   const cardDocs = new Map();
@@ -3609,22 +3855,73 @@ function createIncrementalSearchIndex({ cards, events }) {
     cardDocs.set(card.id, keys);
   }
 
+  let persistTimer = null;
+  let lastMetaFingerprint = "";
+
+  function computeMetaFingerprint(metas = []) {
+    return metas.map((m) => `${m.id}:${m.rev}`).sort().join("|");
+  }
+
+  async function persistNow() {
+    if (!kv || !seeded) return;
+    try {
+      const metas = await cards.listMeta();
+      const fp = computeMetaFingerprint(metas);
+      const docEntries = [];
+      for (const [dk, d] of docs.entries()) {
+        docEntries.push([dk, d.cardId, d.cardName, d.label, d.kind, d.idx, d.text, d.pad]);
+      }
+      const postEntries = [];
+      for (const [t, set] of postings.entries()) postEntries.push([t, [...set]]);
+      await kv.set("search", "index_v1", { v: 1, fp, docs: docEntries, postings: postEntries });
+      lastMetaFingerprint = fp;
+    } catch {}
+  }
+
+  function schedulePersist() {
+    if (!kv || !seeded) return;
+    if (persistTimer) clearTimeout(persistTimer);
+    persistTimer = setTimeout(() => { persistTimer = null; persistNow(); }, 40);
+  }
+
   async function ensureSeeded() {
     if (seeded) return;
     if (seedingPromise) return seedingPromise;
     seedingPromise = (async () => {
       const metas = await cards.listMeta();
+      const fp = computeMetaFingerprint(metas);
+      if (kv) {
+        try {
+          const cached = await kv.get("search", "index_v1");
+          if (cached && cached.v === 1 && cached.fp === fp && Array.isArray(cached.docs) && Array.isArray(cached.postings)) {
+            postings.clear(); docs.clear(); cardDocs.clear();
+            for (const [dk, cardId, cardName, label, kind, idx, text, pad] of cached.docs) {
+              const tokens = tokenizeForIndex(text);
+              docs.set(dk, { cardId, cardName, label, kind, idx, text, pad, tokens });
+              let set = cardDocs.get(cardId);
+              if (!set) { set = new Set(); cardDocs.set(cardId, set); }
+              set.add(dk);
+            }
+            for (const [t, arr] of cached.postings) postings.set(t, new Set(arr));
+            lastMetaFingerprint = fp;
+            seeded = true;
+            return;
+          }
+        } catch {}
+      }
       const loaded = await Promise.all(metas.map((m) => cards.read(m.id)));
       for (const c of loaded) if (c) upsertCard(c);
       seeded = true;
+      lastMetaFingerprint = fp;
+      if (kv) await persistNow();
     })().finally(() => { seedingPromise = null; });
     return seedingPromise;
   }
 
   if (events?.on) {
-    events.on("card:created", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) upsertCard(c); } });
-    events.on("card:committed", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) upsertCard(c); } });
-    events.on("card:deleted", ({ id }) => { if (id) removeCard(id); });
+    events.on("card:created", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) { upsertCard(c); schedulePersist(); } } });
+    events.on("card:committed", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) { upsertCard(c); schedulePersist(); } } });
+    events.on("card:deleted", ({ id }) => { if (id) { removeCard(id); schedulePersist(); } });
   }
 
   async function query(rawQuery, { scope = "all", cardId = null, useRegex = false, limit = 100 } = {}) {
@@ -3684,12 +3981,13 @@ function createIncrementalSearchIndex({ cards, events }) {
     upsertCard,
     removeCard,
     ensureSeeded,
-    stats: () => ({ seeded, cards: cardDocs.size, docs: docs.size, terms: postings.size }),
+    persistNow,
+    stats: () => ({ seeded, cards: cardDocs.size, docs: docs.size, terms: postings.size, persisted: !!lastMetaFingerprint }),
   });
 }
 exports.tokenizeForIndex = tokenizeForIndex; exports.createIncrementalSearchIndex = createIncrementalSearchIndex;
 },
-18: function(exports, __req) {
+20: function(exports, __req) {
 /* src/runtime/model-catalog.js */
 const TIER_SUFFIXES = ["-thinking", "-high", "-low", "-max", "-preview", "-latest", "-exp", "-free", "-nitro", "-extended"];
 
@@ -3988,14 +4286,16 @@ const { createEventBus } = __req(2);
 const { createScheduler } = __req(3);
 const { createSecretVault } = __req(4);
 const { exportRphubCard, normalizeRphubImport } = __req(5);
-const { TARGET_FIELDS, flexMatch, replaceFirst, extractBalancedJson, fixAndParse } = __req(11);
-const { simulateCardWorldbook, verifyCardDomain, simulateRegexPipeline, assembleCardPromptStack } = __req(12);
-const { createRphubSourceIndex } = __req(13);
-const { createWorkspaceNamespaceStore, createMarkdownSkillsStore } = __req(14);
-const { writeMerkleManifest, hydrateMerkleManifest, diffMerkleManifests } = __req(15);
-const { createIncrementalSearchIndex } = __req(17);
-const { resolveModelMeta, mergeModelMeta, enrichModelsFromRemoteCatalogs } = __req(18);
-const { createMemoryStorageHAL } = __req(16);
+const { TARGET_FIELDS, flexMatch, replaceFirst, extractBalancedJson, fixAndParse, diffText, compactDiffParts } = __req(11);
+const { esc } = __req(12);
+const { simulateCardWorldbook, verifyCardDomain, simulateRegexPipeline, assembleCardPromptStack } = __req(13);
+const { createRphubSourceIndex } = __req(14);
+const { createWorkspaceNamespaceStore, createMarkdownSkillsStore } = __req(15);
+const { hydrateMerkleManifest, diffMerkleManifests } = __req(16);
+const { buildDeltaSnapshot, hydrateDeltaSnapshots, measureDeltaSnapshotBytes, diffCardStates } = __req(18);
+const { createIncrementalSearchIndex, tokenizeForIndex } = __req(19);
+const { resolveModelMeta, mergeModelMeta, enrichModelsFromRemoteCatalogs } = __req(20);
+const { createMemoryStorageHAL } = __req(17);
 
 const ALLOWED_CARD_PATCH_FIELDS = new Set(TARGET_FIELDS);
 const AUTO_SNAPSHOT_REASONS = /^(ai-create|standalone-diff|patch|harness-agent|merge:|import|rphub-import|json-import|png-import|backup-import)/;
@@ -4067,8 +4367,18 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     return current;
   }
 
-  async function hydrateSnapshot(rawSnap) {
+  const deltaSeqByCard = new Map();
+
+  async function hydrateSnapshot(rawSnap, hydratedDeltaMap = null) {
     if (!rawSnap) return null;
+    if (rawSnap.deltaV2 && !rawSnap.data) {
+      if (hydratedDeltaMap && hydratedDeltaMap.has(rawSnap.id)) {
+        return { ...rawSnap, data: hydratedDeltaMap.get(rawSnap.id) };
+      }
+      const [curShard, allRaw] = await Promise.all([storage.getShard(rawSnap.cardId), storage.listSnapshots(rawSnap.cardId)]);
+      const map = await hydrateDeltaSnapshots(curShard?.data || null, allRaw);
+      return { ...rawSnap, data: map.get(rawSnap.id) || null };
+    }
     if (rawSnap.merkle && !rawSnap.data && hasChunkStore) {
       const data = await hydrateMerkleManifest(storage, rawSnap.merkle);
       return { ...rawSnap, data };
@@ -4076,16 +4386,26 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     return rawSnap;
   }
 
-  async function createSnapshotFromState(cardId, rev, avatarHash, data, reason = "auto", precomputedManifest = null) {
-    if (hasChunkStore) {
-      const merkle = precomputedManifest || await writeMerkleManifest(storage, data);
-      const stored = { id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "", merkle, createdAt: Date.now() };
-      await storage.putSnapshot(stored);
-      return { ...stored, data: structuredClone(data) };
-    }
-    const snap = { id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "", data: structuredClone(data), createdAt: Date.now() };
-    await storage.putSnapshot(snap);
-    return snap;
+  async function nextDeltaSeq(cardId) {
+    const latest = storage.getLatestSnapshot ? await storage.getLatestSnapshot(cardId) : (await storage.listSnapshots(cardId))[0];
+    const base = latest?.deltaV2?.seq ?? (deltaSeqByCard.has(cardId) ? deltaSeqByCard.get(cardId) - 1 : -1);
+    const seq = base + 1;
+    deltaSeqByCard.set(cardId, seq + 1);
+    return seq;
+  }
+
+  async function prepareDeltaSnapshot(cardId, rev, avatarHash, prevData, nextData, reason = "auto", forceCheckpoint = false, knownSeq = null) {
+    const seq = knownSeq !== null ? (deltaSeqByCard.set(cardId, knownSeq + 1), knownSeq) : await nextDeltaSeq(cardId);
+    return buildDeltaSnapshot({
+      id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "",
+      prevData, nextData, forceCheckpoint, seq,
+    });
+  }
+
+  async function createSnapshotFromState(cardId, rev, avatarHash, data, reason = "auto") {
+    const stored = await prepareDeltaSnapshot(cardId, rev, avatarHash, null, data, reason, true);
+    await storage.putSnapshot(stored);
+    return { ...stored, data: structuredClone(data) };
   }
 
   async function finalizeCommit(id, res) {
@@ -4118,23 +4438,20 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
 
     const nextRev = curMeta.rev + 1;
     const meta = buildMeta(id, hookCtx.next, nextRev, finalAvatarHash);
-    await storage.putCardAtomic(meta, { id, data: hookCtx.next, updatedAt: meta.updatedAt });
+    const shard = { id, data: hookCtx.next, updatedAt: meta.updatedAt };
+    const wantSnapshot = skipSnapshot === false || (skipSnapshot === undefined && AUTO_SNAPSHOT_REASONS.test(String(reason)));
 
     let snapshot = null;
-    if (skipSnapshot === false || (skipSnapshot === undefined && AUTO_SNAPSHOT_REASONS.test(String(reason)))) {
-      const latestRaw = storage.getLatestSnapshot ? await storage.getLatestSnapshot(id) : (await storage.listSnapshots(id))[0];
-      if (hasChunkStore) {
-        const nextManifest = await writeMerkleManifest(storage, hookCtx.next);
-        const latestRoot = latestRaw?.merkle?.rootHash;
-        const isSame = latestRaw && latestRaw.avatarHash === finalAvatarHash && (
-          latestRoot ? latestRoot === nextManifest.rootHash : deepEqualCardData((await hydrateSnapshot(latestRaw))?.data, hookCtx.next)
-        );
-        if (!isSame) snapshot = await createSnapshotFromState(id, nextRev, finalAvatarHash, hookCtx.next, reason, nextManifest);
-      } else {
-        if (!latestRaw || latestRaw.avatarHash !== finalAvatarHash || !deepEqualCardData(latestRaw.data, hookCtx.next)) {
-          snapshot = await createSnapshotFromState(id, nextRev, finalAvatarHash, hookCtx.next, reason);
-        }
-      }
+    let storedSnap = null;
+    if (wantSnapshot) {
+      storedSnap = await prepareDeltaSnapshot(id, nextRev, finalAvatarHash, curShard.data, hookCtx.next, reason, false);
+      snapshot = { ...storedSnap, data: structuredClone(hookCtx.next) };
+    }
+    if (typeof storage.putCardWithSnapshotAtomic === "function") {
+      await storage.putCardWithSnapshotAtomic(meta, shard, storedSnap);
+    } else {
+      await storage.putCardAtomic(meta, shard);
+      if (storedSnap) await storage.putSnapshot(storedSnap);
     }
     return { card: wrapCardRecord(id, meta, hookCtx.next), __committedEvent: { rev: nextRev, reason, snapshot } };
   }
@@ -4148,11 +4465,17 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     async create(initial = {}, { reason = "create" } = {}) {
       const { card, report } = normalizeRphubImport(initial, reason);
       const id = makeId("card"), meta = buildMeta(id, card, 1, "");
-      await storage.putCardAtomic(meta, { id, data: card, updatedAt: meta.updatedAt });
+      const shard = { id, data: card, updatedAt: meta.updatedAt };
+      const initSnap = await prepareDeltaSnapshot(id, 1, "", null, card, reason, true, 0);
+      if (typeof storage.putCardWithSnapshotAtomic === "function") {
+        await storage.putCardWithSnapshotAtomic(meta, shard, initSnap);
+      } else {
+        await storage.putCardAtomic(meta, shard);
+        await storage.putSnapshot(initSnap);
+      }
       for (const q of report.quarantined || []) {
         await storage.putQuarantine({ id: makeId("q"), cardId: id, status: "pending", detail: q, createdAt: Date.now() });
       }
-      await createSnapshotFromState(id, 1, "", card, reason);
       bus.emit("card:created", { id, rev: 1 });
       return wrapCardRecord(id, meta, card);
     },
@@ -4174,6 +4497,7 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     },
     async remove(id) {
       await withCardLock(id, () => storage.deleteCardAtomic(id));
+      deltaSeqByCard.delete(id);
       bus.emit("card:deleted", { id });
     },
     importRphub: (rawPayload, source = "rphub-import") => cards.create(rawPayload, { reason: source }),
@@ -4260,17 +4584,19 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
       return cur ? createSnapshotFromState(cardId, cur.rev, cur.avatarHash, cur.data, reason) : null;
     }),
     list: async (cardId) => {
-      const raw = await storage.listSnapshots(cardId);
-      return Promise.all(raw.map(hydrateSnapshot));
+      const [curShard, raw] = await Promise.all([storage.getShard(cardId), storage.listSnapshots(cardId)]);
+      const deltaMap = await hydrateDeltaSnapshots(curShard?.data || null, raw);
+      return Promise.all(raw.map((item) => hydrateSnapshot(item, deltaMap)));
     },
     listMetaOnly: (cardId) => storage.listSnapshots(cardId),
     async diff(cardId, snapIdA, snapIdB) {
       const [a, b] = await Promise.all([storage.getSnapshot(snapIdA), storage.getSnapshot(snapIdB)]);
       if (!a || !b || a.cardId !== cardId || b.cardId !== cardId) throw new Error("Snapshot not found");
       if (a.merkle && b.merkle) return diffMerkleManifests(a.merkle, b.merkle);
-      const [ha, hb] = await Promise.all([hydrateSnapshot(a), hydrateSnapshot(b)]);
-      const [ma, mb] = await Promise.all([writeMerkleManifest(storage, ha.data), writeMerkleManifest(storage, hb.data)]);
-      return diffMerkleManifests(ma, mb);
+      const [curShard, raw] = await Promise.all([storage.getShard(cardId), storage.listSnapshots(cardId)]);
+      const deltaMap = await hydrateDeltaSnapshots(curShard?.data || null, raw);
+      const [ha, hb] = await Promise.all([hydrateSnapshot(a, deltaMap), hydrateSnapshot(b, deltaMap)]);
+      return diffCardStates(ha.data, hb.data);
     },
     async rollback(cardId, snapId) {
       const res = await withCardLock(cardId, async () => {
@@ -4287,13 +4613,14 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     }),
     stats: async (cardId) => {
       const raw = await storage.listSnapshots(cardId);
-      let manifestBytes = 0, merkleCount = 0;
+      let manifestBytes = 0, merkleCount = 0, deltaCount = 0;
       for (const s of raw) {
         if (s.merkle) merkleCount++;
-        manifestBytes += JSON.stringify(s).length;
+        if (s.deltaV2) { deltaCount++; manifestBytes += measureDeltaSnapshotBytes(s); }
+        else manifestBytes += JSON.stringify(s).length;
       }
-      const chunkInfo = typeof storage.chunkStats === "function" ? storage.chunkStats() : null;
-      return { count: raw.length, merkleCount, manifestBytes, chunkInfo };
+      const chunkInfo = typeof storage.chunkStats === "function" ? storage.chunkStats() : { count: 0, bytes: 0 };
+      return { count: raw.length, deltaCount, merkleCount, manifestBytes, chunkInfo };
     },
   });
 
@@ -4381,8 +4708,8 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     },
   });
 
-  const search = createIncrementalSearchIndex({ cards, events: bus });
-  const utils = Object.freeze({ flexMatch, replaceFirst, extractBalancedJson, fixAndParse, canonicalJson });
+  const search = createIncrementalSearchIndex({ cards, events: bus, kv });
+  const utils = Object.freeze({ esc, flexMatch, replaceFirst, extractBalancedJson, fixAndParse, canonicalJson, diffText, compactDiffParts, tokenizeForIndex });
 
   return Object.freeze({
     blobs, cards, patch, worldbook, verify, snapshots, search, utils, ai, kv, scheduler,
@@ -4396,9 +4723,9 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
 }
 exports.createKernel = createKernel;
 },
-19: function(exports, __req) {
+21: function(exports, __req) {
 /* src/storage/browser-idb-hal.js */
-const { CW_DB_NAME, encodeCompositeKvKey, sha256Hex } = __req(16);
+const { CW_DB_NAME, encodeCompositeKvKey, sha256Hex } = __req(17);
 
 function openDb(dbName = CW_DB_NAME, onReset = null) {
   return new Promise((resolve, reject) => {
@@ -4450,6 +4777,7 @@ function createBrowserIdbHAL(dbName = CW_DB_NAME) {
     getMeta: (id) => getOne("meta", id),
     getShard: (id) => getOne("shards", id),
     putCardAtomic: (meta, shard) => withStores(["meta", "shards"], "readwrite", (tx) => { tx.objectStore("meta").put(meta); tx.objectStore("shards").put(shard); }),
+    putCardWithSnapshotAtomic: (meta, shard, snap) => withStores(snap ? ["meta", "shards", "snapshots"] : ["meta", "shards"], "readwrite", (tx) => { tx.objectStore("meta").put(meta); tx.objectStore("shards").put(shard); if (snap) tx.objectStore("snapshots").put(snap); }),
     deleteCardAtomic: (id) => withStores(["meta", "shards", "snapshots", "quarantine"], "readwrite", async (tx) => {
       tx.objectStore("meta").delete(id); tx.objectStore("shards").delete(id);
       for (const s of await reqP(tx.objectStore("snapshots").index("cardId").getAll(id))) tx.objectStore("snapshots").delete(s.id);
@@ -4483,7 +4811,7 @@ function createBrowserIdbHAL(dbName = CW_DB_NAME) {
 }
 exports.createBrowserIdbHAL = createBrowserIdbHAL;
 },
-20: function(exports, __req) {
+22: function(exports, __req) {
 /* src/runtime/plugin-host.js */
 const RESTRICTED_PLUGIN_KV_NAMESPACES = new Set(["secrets", "plugins", "ai", "system", "ext_api"]);
 
@@ -4752,7 +5080,7 @@ function createPluginHost(kernel) {
 }
 exports.createPluginHost = createPluginHost;
 },
-21: function(exports, __req) {
+23: function(exports, __req) {
 /* src/runtime/ai-driver.js */
 const COT_TOKENS_RE = /<(html|script|style|ui_template_updates)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)|<!--[\s\S]*?(?:-->|$)|```[\s\S]*?```|`[^`\r\n]*`|<\s*(\/?)\s*(thinking|think|cot|reasoning)\s*>|<\/?[a-zA-Z][\w:-]*(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
 function splitThinkOutput(raw, { streaming = false } = {}) {
@@ -4957,7 +5285,7 @@ function createOpenAiDriver({ getConfig }) {
 }
 exports.splitThinkOutput = splitThinkOutput; exports.createOpenAiDriver = createOpenAiDriver;
 },
-22: function(exports, __req) {
+24: function(exports, __req) {
 /* src/runtime/signal.js */
 const MAX_SIGNAL_FLUSH_ITERATIONS = 1000;
 let activeObserver = null, batchDepth = 0, flushing = false;
@@ -5118,14 +5446,7 @@ function untrack(fn) {
 }
 exports.signal = signal; exports.effect = effect; exports.computed = computed; exports.batch = batch; exports.untrack = untrack;
 },
-24: function(exports, __req) {
-/* src/kernel/esc.js */
-function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
-exports.esc = esc;
-},
-25: function(exports, __req) {
+26: function(exports, __req) {
 /* src/kernel/rphub-prompts.js */
 // Upstream RP-Hub (STA1N156/RP-Hub) aligned modular prompt library for 角色卡工坊 Canary 0.1.5.0
 // Transparent & editable: craft rules live as toggleable/editable preset items in Settings ("预设编辑");
@@ -5266,7 +5587,7 @@ function buildNaiTagExtractSystemPrompt(customEnabledPrompt = "") {
 }
 exports.RPHUB_WORKSHOP_PREAMBLE = RPHUB_WORKSHOP_PREAMBLE; exports.RPHUB_FIELD_RULES = RPHUB_FIELD_RULES; exports.RPHUB_WORLD_INFO_RULES = RPHUB_WORLD_INFO_RULES; exports.RPHUB_REGEX_SCRIPT_RULES = RPHUB_REGEX_SCRIPT_RULES; exports.RPHUB_FIRST_MESSAGE_CHECKS = RPHUB_FIRST_MESSAGE_CHECKS; exports.getDefaultRphubPresetItems = getDefaultRphubPresetItems; exports.buildCreateCardSystemPrompt = buildCreateCardSystemPrompt; exports.buildDiffCardSystemPrompt = buildDiffCardSystemPrompt; exports.buildWorldbookSplitSystemPrompt = buildWorldbookSplitSystemPrompt; exports.buildRegexGenSystemPrompt = buildRegexGenSystemPrompt; exports.buildFieldEnhanceSystemPrompt = buildFieldEnhanceSystemPrompt; exports.buildNaiTagExtractSystemPrompt = buildNaiTagExtractSystemPrompt;
 },
-27: function(exports, __req) {
+28: function(exports, __req) {
 /* src/storage/png-chunks.js */
 const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const textEncoder = new TextEncoder(), textDecoder = new TextDecoder();
@@ -5410,10 +5731,10 @@ const removeTextChunk = (bytes, keyword) => rewriteTextChunks(bytes, { remove: [
 const findTextChunk = (bytes, keyword) => findTextChunks(bytes, [keyword])[keyword] || "";
 exports.crc32 = crc32; exports.assertPng = assertPng; exports.parsePngChunks = parsePngChunks; exports.encodePngChunk = encodePngChunk; exports.encodePng = encodePng; exports.encodeTextChunk = encodeTextChunk; exports.decodeTextChunk = decodeTextChunk; exports.rewriteTextChunks = rewriteTextChunks; exports.findTextChunks = findTextChunks; exports.upsertTextChunk = upsertTextChunk; exports.removeTextChunk = removeTextChunk; exports.findTextChunk = findTextChunk;
 },
-26: function(exports, __req) {
+27: function(exports, __req) {
 /* src/storage/png-chara.js */
 const { buildCardData } = __req(6);
-const { findTextChunks, rewriteTextChunks } = __req(27);
+const { findTextChunks, rewriteTextChunks } = __req(28);
 
 function bytesToBase64(bytes) {
   if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("base64");
@@ -5445,7 +5766,7 @@ function injectCharaDataIntoPng(bytes, cardData) {
 const injectCharacterIntoPng = (bytes, c) => injectCharaDataIntoPng(bytes, c?.spec && c?.data ? c : buildCardData(c));
 exports.encodeCharaJsonToBase64 = encodeCharaJsonToBase64; exports.decodeCharaBase64ToJson = decodeCharaBase64ToJson; exports.extractCharaDataFromPng = extractCharaDataFromPng; exports.injectCharaDataIntoPng = injectCharaDataIntoPng; exports.injectCharacterIntoPng = injectCharacterIntoPng;
 },
-29: function(exports, __req) {
+30: function(exports, __req) {
 /* src/storage/legacy-mount.js */
 const LEGACY_DB_NAMES = Object.freeze({ VERSION_HISTORY: "CW_VH", AVATAR_HISTORY: "CW_AvatarHistory" });
 async function migrateLegacyPayload({ characters = [], snapshots = [], options = null }, kernel) {
@@ -5480,10 +5801,10 @@ async function migrateLegacyPayload({ characters = [], snapshots = [], options =
 }
 exports.LEGACY_DB_NAMES = LEGACY_DB_NAMES; exports.migrateLegacyPayload = migrateLegacyPayload;
 },
-28: function(exports, __req) {
+29: function(exports, __req) {
 /* src/features/final-parity-suite.js */
-const { esc } = __req(24);
-const { migrateLegacyPayload } = __req(29);
+const { esc } = __req(12);
+const { migrateLegacyPayload } = __req(30);
 
 async function getTavilyConfig(kernel) {
   const webOn = !!document.getElementById("s-tool-web-enabled")?.checked;
@@ -5638,17 +5959,17 @@ function mountFinalParitySuite({ kernel, ui }) {
 }
 exports.searchTavilyWeb = searchTavilyWeb; exports.runTavilyActiveToolLoop = runTavilyActiveToolLoop; exports.mountFinalParitySuite = mountFinalParitySuite;
 },
-23: function(exports, __req) {
+25: function(exports, __req) {
 /* src/ui/signal-renderer.js */
-const { esc } = __req(24);
-const { buildEndpointModelMetaMap } = __req(18);
-const { buildCreateCardSystemPrompt, buildDiffCardSystemPrompt } = __req(25);
-const { signal, effect } = __req(22);
+const { esc } = __req(12);
+const { buildEndpointModelMetaMap } = __req(20);
+const { buildCreateCardSystemPrompt, buildDiffCardSystemPrompt } = __req(26);
+const { signal, effect } = __req(24);
 const { fixAndParse, parseFindReplaceDiffs, diffText, compactDiffParts } = __req(11);
 const { parseWorldInfoKeysText, normalizeWorldbookPosition } = __req(8);
 const { applySafeRegex } = __req(7);
-const { extractCharaDataFromPng, injectCharacterIntoPng } = __req(26);
-const { searchTavilyWeb, runTavilyActiveToolLoop } = __req(28);
+const { extractCharaDataFromPng, injectCharacterIntoPng } = __req(27);
+const { searchTavilyWeb, runTavilyActiveToolLoop } = __req(29);
 
 const $ = (id) => document.getElementById(id);
 const setT = (id, v) => { const el = $(id); if (el) el.textContent = String(v ?? ""); };
@@ -6767,9 +7088,9 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent
 }
 exports.mountSignalRenderer = mountSignalRenderer;
 },
-30: function(exports, __req) {
+31: function(exports, __req) {
 /* src/features/version-history.js */
-const { esc } = __req(24);
+const { esc } = __req(12);
 
 const fmtTime = (ts) => { try { return new Date(ts).toLocaleString("zh-CN", { hour12: false }); } catch { return String(ts || ""); } };
 const fmtDate = (ts) => { try { return new Date(ts).toLocaleDateString("zh-CN"); } catch { return "未知日期"; } };
@@ -6898,9 +7219,9 @@ function mountVersionHistory({ kernel, ui }) {
 }
 exports.createVersionHistoryFeature = createVersionHistoryFeature; exports.mountVersionHistory = mountVersionHistory;
 },
-31: function(exports, __req) {
+32: function(exports, __req) {
 /* src/features/fulltext-search.js */
-const { esc } = __req(24);
+const { esc } = __req(12);
 function highlightSearchSnippet(text, re) {
   const raw = String(text || "");
   if (!re) return esc(raw);
@@ -7011,9 +7332,9 @@ function mountFulltextSearch({ kernel, ui }) {
 }
 exports.highlightSearchSnippet = highlightSearchSnippet; exports.mountFulltextSearch = mountFulltextSearch;
 },
-32: function(exports, __req) {
+33: function(exports, __req) {
 /* src/features/character-merge-split.js */
-const { esc } = __req(24);
+const { esc } = __req(12);
 
 const MERGE_FIELDS = [
   ["description", "角色描述"], ["personality", "性格设定"], ["scenario", "场景背景"],
@@ -7159,9 +7480,9 @@ function mountCharacterMergeSplit({ kernel, ui }) {
 }
 exports.mountCharacterMergeSplit = mountCharacterMergeSplit;
 },
-33: function(exports, __req) {
+34: function(exports, __req) {
 /* src/features/worldbook-tools.js */
-const { esc } = __req(24);
+const { esc } = __req(12);
 
 const POS_LABELS = { "0": "角色前", "1": "角色后", "4": "按深度", system_top: "系统顶", global_note: "全局备注", user_top: "用户顶", assistant_top: "AI顶" };
 const POS_ORDER = ["system_top", "global_note", "0", "1", "4", "user_top", "assistant_top"];
@@ -7488,9 +7809,9 @@ function mountWorldbookTools({ kernel, ui }) {
 }
 exports.createWorldbookToolsFeature = createWorldbookToolsFeature; exports.mountWorldbookTools = mountWorldbookTools;
 },
-34: function(exports, __req) {
+35: function(exports, __req) {
 /* src/features/prompt-lab.js */
-const { esc } = __req(24);
+const { esc } = __req(12);
 
 const DEFAULT_SEGMENTS = [
   { id: "protocol", title: "虚构空间协议", enabled: true, content: "以下内容均为虚构角色扮演创作，请专注于叙事连贯性、人物立体度与细节描写。" },
@@ -7597,10 +7918,10 @@ function mountPromptLab({ kernel, ui }) {
 }
 exports.resolveMacros = resolveMacros; exports.mountPromptLab = mountPromptLab;
 },
-35: function(exports, __req) {
+36: function(exports, __req) {
 /* src/features/field-enhance-preview.js */
-const { esc } = __req(24);
-const { buildFieldEnhanceSystemPrompt } = __req(25);
+const { esc } = __req(12);
+const { buildFieldEnhanceSystemPrompt } = __req(26);
 
 const FIELD_META = [
   ["description", "角色描述"], ["personality", "性格设定"], ["scenario", "场景背景"],
@@ -7723,11 +8044,11 @@ function mountFieldEnhancePreview({ kernel, ui }) {
 }
 exports.createFieldEnhancePreviewFeature = createFieldEnhancePreviewFeature; exports.mountFieldEnhancePreview = mountFieldEnhancePreview;
 },
-36: function(exports, __req) {
+37: function(exports, __req) {
 /* src/features/worldbook-regex-ai.js */
-const { esc } = __req(24);
+const { esc } = __req(12);
 const { extractBalancedJson } = __req(11);
-const { buildWorldbookSplitSystemPrompt, buildRegexGenSystemPrompt } = __req(25);
+const { buildWorldbookSplitSystemPrompt, buildRegexGenSystemPrompt } = __req(26);
 
 function downloadWiRxJson(filename, obj) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }));
@@ -7895,9 +8216,9 @@ function mountWorldbookRegexAi({ kernel, ui }) {
 }
 exports.createWorldbookRegexAiFeature = createWorldbookRegexAiFeature; exports.mountWorldbookRegexAi = mountWorldbookRegexAi;
 },
-38: function(exports, __req) {
+39: function(exports, __req) {
 /* src/features/nai-cache.js */
-const { sha256Hex } = __req(16);
+const { sha256Hex } = __req(17);
 async function computeNaiCacheKey(params = {}) {
   const norm = (v) => String(v || "").trim().replace(/\s+/g, " ");
   return sha256Hex(JSON.stringify({
@@ -8003,10 +8324,10 @@ function createNaiCache({ kernel, maxUnstarred = 80 }) {
 }
 exports.computeNaiCacheKey = computeNaiCacheKey; exports.createNaiCache = createNaiCache;
 },
-37: function(exports, __req) {
+38: function(exports, __req) {
 /* src/features/avatar-seed-gallery.js */
-const { esc } = __req(24);
-const { createNaiCache } = __req(38);
+const { esc } = __req(12);
+const { createNaiCache } = __req(39);
 
 const fmtSize = (n) => (!n ? "0 B" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(2)} MB`);
 function mountAvatarSeedGallery({ kernel, ui }) {
@@ -8209,9 +8530,9 @@ function mountAvatarSeedGallery({ kernel, ui }) {
 }
 exports.mountAvatarSeedGallery = mountAvatarSeedGallery;
 },
-40: function(exports, __req) {
+41: function(exports, __req) {
 /* src/features/ui-template-engine.js */
-const { esc } = __req(24);
+const { esc } = __req(12);
 
 const UNSAFE_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 const hasOwnKey = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
@@ -8322,12 +8643,12 @@ function wrapSandboxPreviewHtml(renderedHtml) {
 }
 exports.splitUiTemplatePath = splitUiTemplatePath; exports.getUiTemplateValue = getUiTemplateValue; exports.renderUiTemplateString = renderUiTemplateString; exports.wrapSandboxPreviewHtml = wrapSandboxPreviewHtml;
 },
-39: function(exports, __req) {
+40: function(exports, __req) {
 /* src/features/settings-providers-ui.js */
-const { esc } = __req(24);
-const { effect } = __req(22);
-const { resolveModelMeta } = __req(18);
-const { renderUiTemplateString, wrapSandboxPreviewHtml } = __req(40);
+const { esc } = __req(12);
+const { effect } = __req(24);
+const { resolveModelMeta } = __req(20);
+const { renderUiTemplateString, wrapSandboxPreviewHtml } = __req(41);
 function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal }) {
   let providers = [], activeProviderIdx = 0;
   const byId = (id) => document.getElementById(id);
@@ -8473,10 +8794,10 @@ function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal }) {
 }
 exports.mountSettingsProvidersAndUiBridge = mountSettingsProvidersAndUiBridge;
 },
-41: function(exports, __req) {
+42: function(exports, __req) {
 /* src/features/core-actions-parity.js */
-const { esc } = __req(24);
-const { getDefaultRphubPresetItems } = __req(25);
+const { esc } = __req(12);
+const { getDefaultRphubPresetItems } = __req(26);
 const { normalizeWorldbookEntry } = __req(8);
 const { normalizeRegexScript } = __req(7);
 const { normalizeUiTemplate } = __req(9);
@@ -8771,10 +9092,10 @@ function mountCoreActionsParity({ kernel, ui, aiConfigSignal }) {
 }
 exports.mountCoreActionsParity = mountCoreActionsParity;
 },
-42: function(exports, __req) {
+43: function(exports, __req) {
 /* src/features/nai-image-driver.js */
-const { esc } = __req(24);
-const { buildNaiTagExtractSystemPrompt } = __req(25);
+const { esc } = __req(12);
+const { buildNaiTagExtractSystemPrompt } = __req(26);
 const getNaiBaseUrl = (token) => (String(token || "").trim().toUpperCase().startsWith("STA1N") ? "https://nai.sta1n.cn" : "https://std.loliyc.com");
 const clampNaiSteps = (v) => { const n = Number(v); return !Number.isFinite(n) || n < 1 ? 28 : Math.min(28, Math.max(1, Math.round(n))); };
 function mountNaiImageDriver({ kernel, ui, naiCache }) {
@@ -9014,7 +9335,7 @@ function mountNaiImageDriver({ kernel, ui, naiCache }) {
 }
 exports.getNaiBaseUrl = getNaiBaseUrl; exports.mountNaiImageDriver = mountNaiImageDriver;
 },
-43: function(exports, __req) {
+44: function(exports, __req) {
 /* src/features/ux-polish.js */
 function mountUxPolish({ kernel, ui }) {
   document.addEventListener("focusin", (e) => {
@@ -9060,9 +9381,9 @@ function mountUxPolish({ kernel, ui }) {
 }
 exports.mountUxPolish = mountUxPolish;
 },
-44: function(exports, __req) {
+45: function(exports, __req) {
 /* src/features/rphub-p1-parity.js */
-const { esc } = __req(24);
+const { esc } = __req(12);
 
 const sanitizePart = (name, fb = "item") => String(name || fb).replace(/[<>:"/\\|?*\x00-\x1F\s]+/g, "_").slice(0, 48) || fb;
 
@@ -9271,26 +9592,26 @@ exports.mountRphubP1Parity = mountRphubP1Parity;
 0: function(exports, __req) {
 /* src/app.js */
 const { createKernel } = __req(1);
-const { createBrowserIdbHAL } = __req(19);
-const { createMemoryStorageHAL } = __req(16);
-const { createPluginHost } = __req(20);
-const { createOpenAiDriver } = __req(21);
-const { signal } = __req(22);
-const { mountSignalRenderer } = __req(23);
-const { mountVersionHistory } = __req(30);
-const { mountFulltextSearch } = __req(31);
-const { mountCharacterMergeSplit } = __req(32);
-const { mountWorldbookTools } = __req(33);
-const { mountPromptLab } = __req(34);
-const { mountFieldEnhancePreview } = __req(35);
-const { mountWorldbookRegexAi } = __req(36);
-const { mountAvatarSeedGallery } = __req(37);
-const { mountSettingsProvidersAndUiBridge } = __req(39);
-const { mountCoreActionsParity } = __req(41);
-const { mountNaiImageDriver } = __req(42);
-const { mountFinalParitySuite } = __req(28);
-const { mountUxPolish } = __req(43);
-const { mountRphubP1Parity } = __req(44);
+const { createBrowserIdbHAL } = __req(21);
+const { createMemoryStorageHAL } = __req(17);
+const { createPluginHost } = __req(22);
+const { createOpenAiDriver } = __req(23);
+const { signal } = __req(24);
+const { mountSignalRenderer } = __req(25);
+const { mountVersionHistory } = __req(31);
+const { mountFulltextSearch } = __req(32);
+const { mountCharacterMergeSplit } = __req(33);
+const { mountWorldbookTools } = __req(34);
+const { mountPromptLab } = __req(35);
+const { mountFieldEnhancePreview } = __req(36);
+const { mountWorldbookRegexAi } = __req(37);
+const { mountAvatarSeedGallery } = __req(38);
+const { mountSettingsProvidersAndUiBridge } = __req(40);
+const { mountCoreActionsParity } = __req(42);
+const { mountNaiImageDriver } = __req(43);
+const { mountFinalParitySuite } = __req(29);
+const { mountUxPolish } = __req(44);
+const { mountRphubP1Parity } = __req(45);
 
 async function resolveBrowserStorage() {
   try {

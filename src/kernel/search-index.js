@@ -17,7 +17,7 @@ export function tokenizeForIndex(text) {
   return toks;
 }
 
-export function createIncrementalSearchIndex({ cards, events }) {
+export function createIncrementalSearchIndex({ cards, events, kv = null }) {
   const postings = new Map();
   const docs = new Map();
   const cardDocs = new Map();
@@ -71,22 +71,73 @@ export function createIncrementalSearchIndex({ cards, events }) {
     cardDocs.set(card.id, keys);
   }
 
+  let persistTimer = null;
+  let lastMetaFingerprint = "";
+
+  function computeMetaFingerprint(metas = []) {
+    return metas.map((m) => `${m.id}:${m.rev}`).sort().join("|");
+  }
+
+  async function persistNow() {
+    if (!kv || !seeded) return;
+    try {
+      const metas = await cards.listMeta();
+      const fp = computeMetaFingerprint(metas);
+      const docEntries = [];
+      for (const [dk, d] of docs.entries()) {
+        docEntries.push([dk, d.cardId, d.cardName, d.label, d.kind, d.idx, d.text, d.pad]);
+      }
+      const postEntries = [];
+      for (const [t, set] of postings.entries()) postEntries.push([t, [...set]]);
+      await kv.set("search", "index_v1", { v: 1, fp, docs: docEntries, postings: postEntries });
+      lastMetaFingerprint = fp;
+    } catch {}
+  }
+
+  function schedulePersist() {
+    if (!kv || !seeded) return;
+    if (persistTimer) clearTimeout(persistTimer);
+    persistTimer = setTimeout(() => { persistTimer = null; persistNow(); }, 40);
+  }
+
   async function ensureSeeded() {
     if (seeded) return;
     if (seedingPromise) return seedingPromise;
     seedingPromise = (async () => {
       const metas = await cards.listMeta();
+      const fp = computeMetaFingerprint(metas);
+      if (kv) {
+        try {
+          const cached = await kv.get("search", "index_v1");
+          if (cached && cached.v === 1 && cached.fp === fp && Array.isArray(cached.docs) && Array.isArray(cached.postings)) {
+            postings.clear(); docs.clear(); cardDocs.clear();
+            for (const [dk, cardId, cardName, label, kind, idx, text, pad] of cached.docs) {
+              const tokens = tokenizeForIndex(text);
+              docs.set(dk, { cardId, cardName, label, kind, idx, text, pad, tokens });
+              let set = cardDocs.get(cardId);
+              if (!set) { set = new Set(); cardDocs.set(cardId, set); }
+              set.add(dk);
+            }
+            for (const [t, arr] of cached.postings) postings.set(t, new Set(arr));
+            lastMetaFingerprint = fp;
+            seeded = true;
+            return;
+          }
+        } catch {}
+      }
       const loaded = await Promise.all(metas.map((m) => cards.read(m.id)));
       for (const c of loaded) if (c) upsertCard(c);
       seeded = true;
+      lastMetaFingerprint = fp;
+      if (kv) await persistNow();
     })().finally(() => { seedingPromise = null; });
     return seedingPromise;
   }
 
   if (events?.on) {
-    events.on("card:created", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) upsertCard(c); } });
-    events.on("card:committed", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) upsertCard(c); } });
-    events.on("card:deleted", ({ id }) => { if (id) removeCard(id); });
+    events.on("card:created", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) { upsertCard(c); schedulePersist(); } } });
+    events.on("card:committed", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) { upsertCard(c); schedulePersist(); } } });
+    events.on("card:deleted", ({ id }) => { if (id) { removeCard(id); schedulePersist(); } });
   }
 
   async function query(rawQuery, { scope = "all", cardId = null, useRegex = false, limit = 100 } = {}) {
@@ -146,6 +197,7 @@ export function createIncrementalSearchIndex({ cards, events }) {
     upsertCard,
     removeCard,
     ensureSeeded,
-    stats: () => ({ seeded, cards: cardDocs.size, docs: docs.size, terms: postings.size }),
+    persistNow,
+    stats: () => ({ seeded, cards: cardDocs.size, docs: docs.size, terms: postings.size, persisted: !!lastMetaFingerprint }),
   });
 }

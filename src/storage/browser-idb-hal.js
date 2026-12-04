@@ -51,6 +51,7 @@ export function createBrowserIdbHAL(dbName = CW_DB_NAME) {
     getMeta: (id) => getOne("meta", id),
     getShard: (id) => getOne("shards", id),
     putCardAtomic: (meta, shard) => withStores(["meta", "shards"], "readwrite", (tx) => { tx.objectStore("meta").put(meta); tx.objectStore("shards").put(shard); }),
+    putCardWithSnapshotAtomic: (meta, shard, snap) => withStores(snap ? ["meta", "shards", "snapshots"] : ["meta", "shards"], "readwrite", (tx) => { tx.objectStore("meta").put(meta); tx.objectStore("shards").put(shard); if (snap) tx.objectStore("snapshots").put(snap); }),
     deleteCardAtomic: (id) => withStores(["meta", "shards", "snapshots", "quarantine"], "readwrite", async (tx) => {
       tx.objectStore("meta").delete(id); tx.objectStore("shards").delete(id);
       for (const s of await reqP(tx.objectStore("snapshots").index("cardId").getAll(id))) tx.objectStore("snapshots").delete(s.id);
