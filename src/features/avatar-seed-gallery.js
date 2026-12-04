@@ -61,14 +61,22 @@ export function mountAvatarSeedGallery({ kernel, ui }) {
       if (e.target.id === "ah-prune") { const n = await naiCache.pruneUnstarred(); await loadData(); await renderGallery(); return ui.toast(`已清理 ${n} 条未星标缓存（星标收藏已保留）`); }
       if (e.target.id === "ah-save-cur") {
         const card = ui.getActiveCard();
-        let bytes = null;
-        if (card?.avatarHash) { const c = await kernel.kv.get("blobs_cache", card.avatarHash); if (Array.isArray(c)) bytes = new Uint8Array(c); }
+        let bytes = null, mime = "image/png";
+        if (card?.avatarHash) {
+          const blobRec = await kernel.blobs.get(card.avatarHash);
+          if (blobRec?.data) {
+            mime = blobRec.mime || mime;
+            bytes = blobRec.data instanceof Uint8Array
+              ? blobRec.data
+              : (typeof blobRec.data.arrayBuffer === "function" ? new Uint8Array(await blobRec.data.arrayBuffer()) : null);
+          }
+        }
         if (!bytes) {
-          const img = document.querySelector("#avatar-preview img, #c-avatar-img");
+          const img = document.getElementById("avatar-img");
           if (img?.src?.startsWith("data:image")) bytes = Uint8Array.from(atob(img.src.split(",")[1] || ""), (ch) => ch.charCodeAt(0));
         }
         if (!bytes) return ui.toast("当前角色尚未上传或生成图片头像", "err");
-        await naiCache.put({ bytes, mime: "image/png", cardId: card?.id || "", cardName: card?.data?.name || "未命名", source: "manual", fav: true, params: { seed: String(document.getElementById("s-nai-seed")?.value || "") } });
+        await naiCache.put({ bytes, mime, cardId: card?.id || "", cardName: card?.data?.name || "未命名", source: "manual", fav: true, params: { seed: String(document.getElementById("s-nai-seed")?.value || "") } });
         await loadData();
         await renderGallery();
         return ui.toast("已将当前头像以 CAS 二进制写入画廊缓存");
@@ -99,6 +107,7 @@ export function mountAvatarSeedGallery({ kernel, ui }) {
       } else if (act === "regen") {
         if (!item.prompt) return ui.toast("该图片无 Prompt 记录，无法重绘", "err");
         if (item.seed && document.getElementById("s-nai-seed")) document.getElementById("s-nai-seed").value = item.seed;
+        revokeObjUrls();
         ahModal.classList.remove("open");
         await window.CWNaiDriver?.generateNaiAvatar?.(item.prompt);
       } else if (act === "save-seed") {
@@ -123,6 +132,7 @@ export function mountAvatarSeedGallery({ kernel, ui }) {
         ui.toast("已从本地缓存应用为当前头像");
       }
     });
+    document.addEventListener("cw:modal-closed", (ev) => { if (!ev.detail || ev.detail.id === "modal-ah") revokeObjUrls(); });
     return ahModal;
   }
 

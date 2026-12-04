@@ -1,5 +1,5 @@
 import { validateExportCandidate } from "./integrity-gate.js";
-import { applySafeRegex, getRegexParts, normalizeRegexModifiers } from "./compat/regex.js";
+import { applySafeRegex, getRegexParts, normalizeRegexModifiers, isPotentiallyUnsafeRegex } from "./compat/regex.js";
 import { exportWorldbookPosition, normalizeWorldbookEntry } from "./compat/worldbook.js";
 
 const VERIFY_ALLOWED_WI_POSITIONS = new Set(["before_char", "after_char", "at_depth"]);
@@ -12,6 +12,7 @@ function matchWorldbookKey(key, rawText, lowerText, useRegex, caseSensitive) {
   if (useRegex) {
     try {
       const parts = getRegexParts(k);
+      if (isPotentiallyUnsafeRegex(parts.pattern)) return false;
       return new RegExp(parts.pattern, parts.flags || (caseSensitive ? "" : "i")).test(rawText);
     } catch { return false; }
   }

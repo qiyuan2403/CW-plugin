@@ -117,8 +117,15 @@ export function mountRphubP1Parity({ kernel, ui, aiConfigSignal }) {
   });
 
   if (typeof window !== "undefined" && window.parent && window.parent !== window) {
+    let trustedParentOrigin = "";
+    try { if (document.referrer) trustedParentOrigin = new URL(document.referrer).origin; } catch {}
+    const isAllowedParentOrigin = (origin) => {
+      if (!origin || origin === "null") return false;
+      if (trustedParentOrigin) return origin === trustedParentOrigin;
+      return origin === window.location?.origin;
+    };
     window.addEventListener("message", async (event) => {
-      if (event.source !== window.parent || !event.data) return;
+      if (event.source !== window.parent || !event.data || !isAllowedParentOrigin(event.origin)) return;
       const { type, settings, error } = event.data;
       if (type === "WORKSHOP_IMPORT_RESULT") return ui.toast(error ? `导入 RP-Hub 失败：${error}` : "已成功导入 RP-Hub 并准备游玩", error ? "error" : "success");
       if (type === "SYNC_SETTINGS" && settings) {
@@ -128,11 +135,19 @@ export function mountRphubP1Parity({ kernel, ui, aiConfigSignal }) {
           slots: { quality: settings.qualityModel || cur.slots?.quality || "", balanced: settings.balancedModel || cur.slots?.balanced || "", fast: settings.fastModel || cur.slots?.fast || "" },
         });
         if (settings.apiKey) kernel.vault.set("apiKey", String(settings.apiKey));
-        if (settings.imageGenKey) kernel.vault.set("naiKey", String(settings.imageGenKey));
+        if (settings.imageGenKey) {
+          kernel.vault.set("naiKey", String(settings.imageGenKey));
+          const prevSecs = (await kernel.kv.get("secrets", "keys")) || {};
+          await kernel.kv.set("secrets", "keys", { ...prevSecs, imgKeyRphub: String(settings.imageGenKey) });
+        }
         if (byId("s-nai-model") && settings.imageModel) byId("s-nai-model").value = settings.imageModel;
         ui.toast("已同步 RP-Hub 主站 API 与生图配置", "success");
       }
     });
+    const postToParent = (payload) => {
+      const targetOrigin = trustedParentOrigin || (window.location?.origin && window.location.origin !== "null" ? window.location.origin : "");
+      if (targetOrigin) window.parent.postMessage(payload, targetOrigin);
+    };
     const modeBtn = byId("mode-toggle");
     if (modeBtn?.parentNode && !byId("btn-rphub-play")) {
       const playBtn = document.createElement("button");
@@ -140,12 +155,12 @@ export function mountRphubP1Parity({ kernel, ui, aiConfigSignal }) {
       playBtn.addEventListener("click", async () => {
         const cur = ui.getActiveCard?.();
         if (!cur) return;
-        window.parent.postMessage({ type: "WORKSHOP_IMPORT_AND_PLAY", card: (await kernel.cards.exportRphub(cur.id)).payload, avatar: null }, "*");
+        postToParent({ type: "WORKSHOP_IMPORT_AND_PLAY", card: (await kernel.cards.exportRphub(cur.id)).payload, avatar: null });
         ui.toast("已发送角色卡至 RP-Hub 主站");
       });
       modeBtn.parentNode.insertBefore(playBtn, modeBtn);
     }
-    try { window.parent.postMessage({ type: "WORKSHOP_READY" }, "*"); } catch {}
+    try { postToParent({ type: "WORKSHOP_READY" }); } catch {}
   }
 
   (async () => {

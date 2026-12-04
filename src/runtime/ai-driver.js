@@ -63,9 +63,9 @@ function applySlidingCacheControl(messages, tools) {
     }
   };
   if (outMsgs.length > 0 && outMsgs[0]?.role === "system") markContent(outMsgs[0]);
-  // Sliding breakpoint on the last non-system message before the tail (or last message if >2)
+  // Sliding breakpoint on the last user message (skip role:"tool" to stay compliant with OpenAI string-only tool content)
   for (let i = outMsgs.length - 1; i >= 1; i--) {
-    if (outMsgs[i]?.role === "user" || outMsgs[i]?.role === "tool") {
+    if (outMsgs[i]?.role === "user") {
       markContent(outMsgs[i]);
       break;
     }
@@ -78,13 +78,14 @@ function applySlidingCacheControl(messages, tools) {
 }
 
 export function createOpenAiDriver({ getConfig }) {
-  const unsupportedCacheHosts = new Set();
+  const unsupportedCacheControlHosts = new Set();
+  const unsupportedCacheKeyHosts = new Set();
   return async function aiDriver(req, { getSecret }) {
     const cfg = getConfig(), baseUrl = String(cfg.baseUrl || "").replace(/\/+$/, ""), apiKey = getSecret("apiKey"), model = req.model || cfg.model;
     if (!baseUrl || !apiKey || !model) throw new Error("请先在设置中配置 API 地址、密钥与默认模型");
-    const buildBody = (withCacheHints) => {
+    const buildBody = ({ withCacheControl, withCacheKey }) => {
       let reqMessages = req.messages, reqTools = req.tools;
-      if (withCacheHints && req.enableCacheControl) {
+      if (withCacheControl && req.enableCacheControl) {
         const applied = applySlidingCacheControl(reqMessages, reqTools);
         reqMessages = applied.messages;
         reqTools = applied.tools;
@@ -96,25 +97,46 @@ export function createOpenAiDriver({ getConfig }) {
         if (req.tool_choice !== undefined) b.tool_choice = req.tool_choice;
       }
       if (req.stream !== false && req.includeUsage) b.stream_options = { include_usage: true };
-      if (withCacheHints && req.promptCacheKey) b.prompt_cache_key = String(req.promptCacheKey);
+      if (withCacheKey && req.promptCacheKey) b.prompt_cache_key = String(req.promptCacheKey);
       return b;
     };
 
     const hostKey = `${baseUrl}::${model}`;
-    const useCacheHints = !unsupportedCacheHosts.has(hostKey) && Boolean(req.promptCacheKey || req.enableCacheControl);
-    const doFetch = (bodyObj) => fetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-      signal: req.signal,
-      body: JSON.stringify(bodyObj),
-    });
+    let withCacheControl = !unsupportedCacheControlHosts.has(hostKey) && Boolean(req.enableCacheControl);
+    let withCacheKey = !unsupportedCacheKeyHosts.has(hostKey) && Boolean(req.promptCacheKey);
+    const timeoutMs = Number.isFinite(Number(req.timeoutMs)) && Number(req.timeoutMs) > 0 ? Number(req.timeoutMs) : 120000;
 
-    let resp = await doFetch(buildBody(useCacheHints));
-    if (!resp.ok && useCacheHints && (resp.status === 400 || resp.status === 422)) {
+    const doFetch = async (bodyObj) => {
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      const onExtAbort = () => ctrl?.abort(req.signal?.reason);
+      if (req.signal?.aborted) ctrl?.abort(req.signal.reason);
+      else req.signal?.addEventListener?.("abort", onExtAbort, { once: true });
+      const timer = ctrl ? setTimeout(() => ctrl.abort(new Error(`AI 请求超时 (${timeoutMs}ms)`)), timeoutMs) : null;
+      try {
+        return await fetch(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+          signal: ctrl ? ctrl.signal : req.signal,
+          body: JSON.stringify(bodyObj),
+        });
+      } finally {
+        if (timer) clearTimeout(timer);
+        req.signal?.removeEventListener?.("abort", onExtAbort);
+      }
+    };
+
+    let resp = await doFetch(buildBody({ withCacheControl, withCacheKey }));
+    if (!resp.ok && (withCacheControl || withCacheKey) && (resp.status === 400 || resp.status === 422)) {
       const errTxt = await resp.text().catch(() => resp.statusText);
-      if (/cache_control|prompt_cache_key|extra_forbidden|unrecognized|unknown field|invalid.*content/i.test(errTxt)) {
-        unsupportedCacheHosts.add(hostKey);
-        resp = await doFetch(buildBody(false));
+      if (/cache_control|prompt_cache_key|extra_forbidden|unrecognized|unknown field|invalid.*content|must be a string/i.test(errTxt)) {
+        const onlyCtrl = /cache_control|invalid.*content|must be a string/i.test(errTxt) && !/prompt_cache_key|unknown field|extra_forbidden/i.test(errTxt);
+        if (onlyCtrl) {
+          unsupportedCacheControlHosts.add(hostKey); withCacheControl = false;
+        } else {
+          unsupportedCacheKeyHosts.add(hostKey); withCacheKey = false;
+          unsupportedCacheControlHosts.add(hostKey); withCacheControl = false;
+        }
+        resp = await doFetch(buildBody({ withCacheControl, withCacheKey }));
       } else {
         throw new Error(`API 错误 (${resp.status}): ${errTxt.slice(0, 180)}`);
       }
@@ -128,7 +150,9 @@ export function createOpenAiDriver({ getConfig }) {
       return { text: rawText, think, output: sp.output, toolCalls, usage, finishReason, streamCompleted };
     };
 
-    if (req.stream === false || !resp.body || typeof resp.body.getReader !== "function") {
+    const contentType = String(resp.headers?.get?.("content-type") || "").toLowerCase();
+    const isJsonResp = contentType.includes("application/json");
+    if (req.stream === false || isJsonResp || !resp.body || typeof resp.body.getReader !== "function") {
       const data = await resp.json();
       if (data?.error) throw new Error(data.error.message || JSON.stringify(data.error));
       const choice0 = data.choices?.[0] || {}, msg = choice0.message || {};
@@ -155,8 +179,10 @@ export function createOpenAiDriver({ getConfig }) {
         if (Array.isArray(delta.tool_calls)) {
           for (const tc of delta.tool_calls) {
             let idx;
+            const prevAcc = lastToolIdx >= 0 ? streamToolMap.get(lastToolIdx) : null;
             if (Number.isInteger(tc?.index)) idx = tc.index;
-            else if (tc?.id || tc?.function?.name || lastToolIdx < 0) idx = streamToolMap.size;
+            else if (tc?.id && prevAcc?.id && String(tc.id) === prevAcc.id) idx = lastToolIdx;
+            else if (tc?.id || (tc?.function?.name && (!prevAcc || prevAcc.function.name !== String(tc.function.name))) || lastToolIdx < 0) idx = streamToolMap.size;
             else idx = lastToolIdx;
             lastToolIdx = idx;
             let acc = streamToolMap.get(idx);
@@ -180,7 +206,12 @@ export function createOpenAiDriver({ getConfig }) {
 
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        let chunkTimer = null;
+        const readRes = await Promise.race([
+          reader.read(),
+          new Promise((_, rej) => { chunkTimer = setTimeout(() => rej(new Error(`流式读取超时 (${timeoutMs}ms)`)), timeoutMs); }),
+        ]).finally(() => { if (chunkTimer) clearTimeout(chunkTimer); });
+        const { done, value } = readRes;
         if (done) break;
         buf += decoder.decode(value, { stream: true });
         const lines = buf.split("\n");

@@ -6,11 +6,15 @@ export function mountUxPolish({ kernel, ui }) {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     const opened = [...document.querySelectorAll(".modal-backdrop.open")];
-    opened[opened.length - 1]?.classList.remove("open");
+    const top = opened[opened.length - 1];
+    if (top) { top.classList.remove("open"); document.dispatchEvent(new CustomEvent("cw:modal-closed", { detail: { id: top.id } })); }
   });
 
   document.addEventListener("click", (e) => {
-    if (e.target?.classList?.contains("modal-backdrop") && e.target.classList.contains("open")) e.target.classList.remove("open");
+    if (e.target?.classList?.contains("modal-backdrop") && e.target.classList.contains("open")) {
+      e.target.classList.remove("open");
+      document.dispatchEvent(new CustomEvent("cw:modal-closed", { detail: { id: e.target.id } }));
+    }
   });
 
   const syncExtras = (card) => {

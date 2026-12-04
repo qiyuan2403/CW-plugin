@@ -38,11 +38,19 @@ export function normalizeRphubImport(rawPayload, source = "rphub-import") {
 
   const str = (k) => String(root[k] ?? raw[k] ?? "");
   const talkVal = root.talkativeness ?? ext.talkativeness ?? raw.talkativeness;
+  const groupOnly = Array.isArray(root.group_only_greetings) ? root.group_only_greetings : Array.isArray(raw.group_only_greetings) ? raw.group_only_greetings : [];
+  const htmlPages = Array.isArray(root.htmlPluginPages) ? root.htmlPluginPages : Array.isArray(raw.htmlPluginPages) ? raw.htmlPluginPages : [];
+  const bookName = String(root.character_book?.name ?? root.characterBook?.name ?? raw.character_book?.name ?? "").trim();
   const card = {
     name: str("name"), description: str("description"), personality: str("personality"), scenario: str("scenario"),
     first_mes: str("first_mes"), mes_example: str("mes_example"), creator_notes: str("creator_notes"),
     system_prompt: str("system_prompt"), post_history_instructions: str("post_history_instructions"),
     alternate_greetings: (Array.isArray(root.alternate_greetings) ? root.alternate_greetings : Array.isArray(raw.alternate_greetings) ? raw.alternate_greetings : []).map((g) => String(g ?? "")),
+    ...(groupOnly.length ? { group_only_greetings: groupOnly.map((g) => String(g ?? "")) } : {}),
+    ...(str("creator").trim() ? { creator: str("creator").trim() } : {}),
+    ...(str("character_version").trim() ? { character_version: str("character_version").trim() } : {}),
+    ...(htmlPages.length ? { htmlPluginPages: structuredClone(htmlPages) } : {}),
+    ...(bookName ? { character_book_name: bookName } : {}),
     talkativeness: talkVal != null ? String(talkVal) : "0.5",
     fav: toBool(root.fav ?? ext.fav ?? raw.fav, false),
     avatar_prompt: String(root.avatar_prompt ?? ext.avatar_prompt ?? raw.avatar_prompt ?? ""),

@@ -109,7 +109,7 @@ export function rewriteTextChunks(bytes, { set = {}, remove = [] } = {}) {
     if (type === "IEND") { iendPart = repairOrSliceChunk(bytes, off, typeOff, crcOff, end); break; }
     let skip = false;
     if (type === "tEXt") skip = removeSet.has(decodeTextChunk(bytes.subarray(dataOff, crcOff))?.keyword);
-    else if (type === "iTXt") {
+    else if (type === "iTXt" || type === "zTXt") {
       const sub = bytes.subarray(dataOff, crcOff), z1 = sub.indexOf(0);
       if (z1 > 0) skip = removeSet.has(textDecoder.decode(sub.subarray(0, z1)));
     }

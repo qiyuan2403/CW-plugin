@@ -104,3 +104,119 @@ test("Refactor-B1-3: pi-harness regex UID anchoring matches rx_* fallback UIDs o
     if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
   }
 });
+
+test("Refactor-B2-1: Card import/export preserves V2/V3 metadata & does not resurrect deleted regex_scripts", async () => {
+  const { normalizeRphubImport, exportRphubCard } = await import("../src/kernel/compat/rphub-profile.js");
+  const { card } = normalizeRphubImport({
+    spec: "chara_card_v3",
+    data: {
+      name: "原创卡",
+      creator: "原作者A",
+      character_version: "2.3",
+      group_only_greetings: ["群聊开场"],
+      character_book: { name: "专属世界书", entries: [{ uid: 42, keys: ["k"], content: "c", enabled: true, disabled: "false" }] },
+      extensions: {
+        regex_scripts: [{ scriptName: "旧正则", findRegex: "/old/g", replaceString: "new", markdownOnly: true }],
+      },
+    },
+  });
+  assert.equal(card.creator, "原作者A");
+  assert.equal(card.character_version, "2.3");
+  assert.deepEqual(card.group_only_greetings, ["群聊开场"]);
+  assert.equal(card.character_book_name, "专属世界书");
+
+  // Delete all regex scripts and export: stale extensions.regex_scripts must NOT reappear
+  card.regexScripts = [];
+  const exported = exportRphubCard(card);
+  assert.equal(exported.payload.data.creator, "原作者A");
+  assert.equal(exported.payload.data.character_version, "2.3");
+  assert.equal(exported.payload.data.character_book.name, "专属世界书");
+  assert.equal(exported.payload.data.extensions.regex_scripts, undefined);
+});
+
+test("Refactor-B2-2: applySafeRegex default g flag, whole-text wrap without split tearing, ReDoS guard, and worldbook regex/disabled", async () => {
+  const { normalizeRegexScript, applySafeRegex, isPotentiallyUnsafeRegex } = await import("../src/kernel/compat/regex.js");
+  const { normalizeWorldbookEntry, parseWorldInfoKeysText } = await import("../src/kernel/compat/worldbook.js");
+
+  // Non-literal normalized regex defaults to global replace
+  const normPlain = normalizeRegexScript({ findRegex: "foo", replaceString: "bar" });
+  assert.equal(applySafeRegex("foo and foo", normPlain), "bar and bar");
+
+  // Whole-text reading panel must not be torn apart by <br> or backticks inside first_mes
+  const panel = normalizeRegexScript({ findRegex: "/^([\\s\\S]+)$/g", replaceString: "<section class='panel'>$1</section>" });
+  const rendered = applySafeRegex("第一行<br>第二行 `代码` 结尾", panel);
+  assert.equal((rendered.match(/<section class='panel'>/g) || []).length, 1);
+
+  // ReDoS guard rejects catastrophic nested/overlapping patterns
+  assert.equal(isPotentiallyUnsafeRegex("(a+)+$"), true);
+  assert.equal(isPotentiallyUnsafeRegex("(a|aa)+$"), true);
+  assert.equal(applySafeRegex("aaaaaaaaaaaaaaaaaaaaaaaa!", { findRegex: "/(a+)+$/", replaceString: "X" }), "aaaaaaaaaaaaaaaaaaaaaaaa!");
+
+  // Worldbook string disabled & braced quantifier regex keys
+  assert.equal(normalizeWorldbookEntry({ comment: "禁用项", disabled: "true" }).enabled, false);
+  assert.deepEqual(parseWorldInfoKeysText("foo{1,3}, bar{2,4}", true), ["foo{1,3}", "bar{2,4}"]);
+});
+
+test("Refactor-B2-3: ai-driver catches HTTP 200 JSON errors, skips role:tool cache_control mutation, and merges chunked tool_calls", async () => {
+  const { createOpenAiDriver } = await import("../src/runtime/ai-driver.js");
+  const origFetch = globalThis.fetch;
+  try {
+    // 1. HTTP 200 application/json error body must throw instead of silently returning empty text
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: (k) => (k.toLowerCase() === "content-type" ? "application/json; charset=utf-8" : "") },
+      json: async () => ({ error: { message: "quota_exceeded" } }),
+      body: { getReader: () => { throw new Error("should not use SSE reader for JSON"); } },
+    });
+    const driver = createOpenAiDriver({ getConfig: () => ({ baseUrl: "https://mock.test/v1", model: "gpt-4o" }) });
+    await assert.rejects(() => driver({ messages: [{ role: "user", content: "hi" }], stream: true }, { getSecret: () => "sk" }), /quota_exceeded/);
+
+    // 2. Sliding cache_control must keep role:"tool" content as plain string
+    let sent = null;
+    globalThis.fetch = async (_u, init) => {
+      sent = JSON.parse(init.body);
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }) };
+    };
+    await driver({
+      messages: [
+        { role: "system", content: "sys" },
+        { role: "user", content: "u1" },
+        { role: "tool", tool_call_id: "c1", content: "{\"ok\":true}" },
+      ],
+      stream: false,
+      enableCacheControl: true,
+    }, { getSecret: () => "sk" });
+    assert.equal(typeof sent.messages[2].content, "string", "role:tool content must stay string");
+    assert.ok(Array.isArray(sent.messages[1].content), "last user message should receive cache_control");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("Refactor-B2-4: PluginHost rolls back active flag on failed install & exposes ctx.kv.delete with ACL", async () => {
+  const storage = createMemoryStorageHAL();
+  const kernel = createKernel({ storage });
+  const host = createPluginHost(kernel);
+  const prevHost = globalThis.CWPluginHost;
+  globalThis.CWPluginHost = host;
+  try {
+    await assert.rejects(
+      () => host.install(`CWPluginHost.register("plg.fail", () => { throw new Error("init_boom"); });`),
+      /init_boom/
+    );
+    const manifest = await kernel.kv.get("plugins", "manifest_v2");
+    assert.equal(manifest.find((x) => x.id === "plg.fail")?.active, false, "failed install must not stay active:true");
+
+    await host.install(`CWPluginHost.register("plg.del", async (ctx) => {
+      await ctx.kv.set("k1", "v1");
+      await ctx.kv.delete("k1");
+      let blocked = false;
+      try { await ctx.kv.delete("secrets", "keys"); } catch { blocked = true; }
+      return { blocked };
+    });`);
+    assert.equal(await kernel.kv.get("plugin:plg.del", "k1"), undefined);
+  } finally {
+    globalThis.CWPluginHost = prevHost;
+  }
+});

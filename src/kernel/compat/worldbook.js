@@ -48,7 +48,7 @@ export function parseWorldInfoKeysText(text, preserveRegex = false) {
   const raw = String(text || "");
   if (!preserveRegex) return raw.split(/[\n,，、]+/).map((k) => k.trim()).filter(Boolean);
   const parts = [];
-  let cur = "", inRegex = false, inClass = false, escaped = false;
+  let cur = "", inRegex = false, inClass = false, braceDepth = 0, escaped = false;
   for (const ch of raw) {
     if (escaped) { cur += ch; escaped = false; }
     else if (inRegex) {
@@ -57,7 +57,13 @@ export function parseWorldInfoKeysText(text, preserveRegex = false) {
       else if (ch === "[") inClass = true;
       else if (ch === "]") inClass = false;
       else if (ch === "/" && !inClass) inRegex = false;
-    } else if (ch === "," || ch === "，" || ch === "\n" || ch === "、") {
+    } else if (ch === "\\") {
+      cur += ch; escaped = true;
+    } else if (ch === "{") {
+      cur += ch; braceDepth++;
+    } else if (ch === "}" && braceDepth > 0) {
+      cur += ch; braceDepth--;
+    } else if (braceDepth === 0 && (ch === "," || ch === "，" || ch === "\n" || ch === "、")) {
       parts.push(cur); cur = "";
     } else {
       if (ch === "/" && !cur.trim()) inRegex = true;
@@ -87,7 +93,7 @@ export function normalizeWorldbookEntry(entry = {}) {
   ).map((k) => String(k).trim()).filter(Boolean);
   const keys = parseList(entry.keys, entry.key, entry.keyInput);
   const keysecondary = parseList(entry.keysecondary, entry.secondary_keys, entry.keysecondaryInput);
-  const disabled = entry.disable === true || entry.disabled === true;
+  const disabled = toBool(entry.disable, false) || toBool(entry.disabled, false);
   return {
     uid: entry.uid != null ? toNumber(entry.uid, null) : null,
     keys, keyInput: typeof entry.keyInput === "string" ? entry.keyInput.replace(/、/g, ", ") : keys.join(", "),
@@ -135,7 +141,7 @@ export function exportWorldbookEntry(entry, index) {
   const useProb = entry.useProbability !== false, useRx = !!entry.useRegex;
   const ctxPct = toNumber(entry.contextPercent, 100), cap = toNumber(entry.budgetCap, 0), ov = !!entry.overflowAlert;
   return {
-    uid: index, key: entry.keys, keysecondary: Array.isArray(entry.keysecondary) ? entry.keysecondary : [], keys: entry.keys,
+    uid: entry.uid != null ? entry.uid : index, key: entry.keys, keysecondary: Array.isArray(entry.keysecondary) ? entry.keysecondary : [], keys: entry.keys,
     comment: entry.comment, content: entry.content, enabled: entry.enabled !== false, constant: !!entry.constant,
     selective: !!entry.selective, order, position: entry.position, disable: entry.enabled === false,
     probability: toNumber(entry.probability, 100), useProbability: useProb, use_probability: useProb,

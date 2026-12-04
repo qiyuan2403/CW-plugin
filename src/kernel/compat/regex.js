@@ -110,9 +110,23 @@ export function normalizeRegexModifiers(pattern, flags = "g") {
   return { pattern: np, flags: nf };
 }
 
+const UNSAFE_REDOS_PATTERNS = [
+  /\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*{]/, // nested quantifiers e.g. (a+)+
+  /\((?:[^()|\\]|\\.)+\|(?:[^()|\\]|\\.)*\)[+*{]/, // alternation under quantifier e.g. (a|aa)+
+  /\\[1-9]\s*[+*{]/,                                 // quantified backreference e.g. (\w+)\1+
+];
+
+export function isPotentiallyUnsafeRegex(pattern) {
+  const s = String(pattern || "");
+  if (s.length > 1200) return true;
+  return UNSAFE_REDOS_PATTERNS.some((r) => r.test(s));
+}
+
 export function splitProtectedText(text) {
   return String(text || "").split(PROTECTED_CONTENT_RE).filter(Boolean).map((t) => ({ text: t, protected: EXACT_PROTECTED_RE.test(t) }));
 }
+
+const WHOLE_TEXT_WRAP_RE = /^\^\s*\(?\s*\[\\s\\S\][+*]\s*\)?\s*\$$/;
 
 export function applySafeRegex(text, script) {
   if (!script || script.disabled || script.enabled === false) return String(text || "");
@@ -121,10 +135,13 @@ export function applySafeRegex(text, script) {
   const parsed = getRegexParts(rawFind);
   const hasLit = /^\/[\s\S]*\/([gimsuy]*)$/.test(String(rawFind).trim());
   const explicit = script.flags != null ? String(script.flags) : "";
-  const rawFlags = hasLit ? parsed.flags : (explicit || (script.flags != null ? "" : (parsed.flags || "g")));
+  const rawFlags = hasLit ? parsed.flags : (explicit || parsed.flags || "g");
   const mod = normalizeRegexModifiers(parsed.pattern, rawFlags);
+  if (isPotentiallyUnsafeRegex(mod.pattern)) return String(text || "");
   try {
     const re = new RegExp(mod.pattern, mod.flags), rep = script.replaceString ?? script.replacement ?? "";
-    return splitProtectedText(text).map((p) => (p.protected ? p.text : p.text.replace(re, rep))).join("");
+    const src = String(text || "");
+    if (WHOLE_TEXT_WRAP_RE.test(mod.pattern.trim())) return src.replace(re, rep);
+    return splitProtectedText(src).map((p) => (p.protected ? p.text : p.text.replace(re, rep))).join("");
   } catch { return String(text || ""); }
 }

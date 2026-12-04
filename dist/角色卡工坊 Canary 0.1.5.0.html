@@ -1631,7 +1631,7 @@ function parseWorldInfoKeysText(text, preserveRegex = false) {
   const raw = String(text || "");
   if (!preserveRegex) return raw.split(/[\n,，、]+/).map((k) => k.trim()).filter(Boolean);
   const parts = [];
-  let cur = "", inRegex = false, inClass = false, escaped = false;
+  let cur = "", inRegex = false, inClass = false, braceDepth = 0, escaped = false;
   for (const ch of raw) {
     if (escaped) { cur += ch; escaped = false; }
     else if (inRegex) {
@@ -1640,7 +1640,13 @@ function parseWorldInfoKeysText(text, preserveRegex = false) {
       else if (ch === "[") inClass = true;
       else if (ch === "]") inClass = false;
       else if (ch === "/" && !inClass) inRegex = false;
-    } else if (ch === "," || ch === "，" || ch === "\n" || ch === "、") {
+    } else if (ch === "\\") {
+      cur += ch; escaped = true;
+    } else if (ch === "{") {
+      cur += ch; braceDepth++;
+    } else if (ch === "}" && braceDepth > 0) {
+      cur += ch; braceDepth--;
+    } else if (braceDepth === 0 && (ch === "," || ch === "，" || ch === "\n" || ch === "、")) {
       parts.push(cur); cur = "";
     } else {
       if (ch === "/" && !cur.trim()) inRegex = true;
@@ -1669,7 +1675,7 @@ function normalizeWorldbookEntry(entry = {}) {
   ).map((k) => String(k).trim()).filter(Boolean);
   const keys = parseList(entry.keys, entry.key, entry.keyInput);
   const keysecondary = parseList(entry.keysecondary, entry.secondary_keys, entry.keysecondaryInput);
-  const disabled = entry.disable === true || entry.disabled === true;
+  const disabled = toBool(entry.disable, false) || toBool(entry.disabled, false);
   return {
     uid: entry.uid != null ? toNumber(entry.uid, null) : null,
     keys, keyInput: typeof entry.keyInput === "string" ? entry.keyInput.replace(/、/g, ", ") : keys.join(", "),
@@ -1714,7 +1720,7 @@ function exportWorldbookEntry(entry, index) {
   const useProb = entry.useProbability !== false, useRx = !!entry.useRegex;
   const ctxPct = toNumber(entry.contextPercent, 100), cap = toNumber(entry.budgetCap, 0), ov = !!entry.overflowAlert;
   return {
-    uid: index, key: entry.keys, keysecondary: Array.isArray(entry.keysecondary) ? entry.keysecondary : [], keys: entry.keys,
+    uid: entry.uid != null ? entry.uid : index, key: entry.keys, keysecondary: Array.isArray(entry.keysecondary) ? entry.keysecondary : [], keys: entry.keys,
     comment: entry.comment, content: entry.content, enabled: entry.enabled !== false, constant: !!entry.constant,
     selective: !!entry.selective, order, position: entry.position, disable: entry.enabled === false,
     probability: toNumber(entry.probability, 100), useProbability: useProb, use_probability: useProb,
@@ -1905,9 +1911,22 @@ function normalizeRegexModifiers(pattern, flags = "g") {
   });
   return { pattern: np, flags: nf };
 }
+
+const UNSAFE_REDOS_PATTERNS = [
+  /\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*{]/, // nested quantifiers e.g. (a+)+
+  /\((?:[^()|\\]|\\.)+\|(?:[^()|\\]|\\.)*\)[+*{]/, // alternation under quantifier e.g. (a|aa)+
+  /\\[1-9]\s*[+*{]/,                                 // quantified backreference e.g. (\w+)\1+
+];
+function isPotentiallyUnsafeRegex(pattern) {
+  const s = String(pattern || "");
+  if (s.length > 1200) return true;
+  return UNSAFE_REDOS_PATTERNS.some((r) => r.test(s));
+}
 function splitProtectedText(text) {
   return String(text || "").split(PROTECTED_CONTENT_RE).filter(Boolean).map((t) => ({ text: t, protected: EXACT_PROTECTED_RE.test(t) }));
 }
+
+const WHOLE_TEXT_WRAP_RE = /^\^\s*\(?\s*\[\\s\\S\][+*]\s*\)?\s*\$$/;
 function applySafeRegex(text, script) {
   if (!script || script.disabled || script.enabled === false) return String(text || "");
   const rawFind = script.findRegex || script.regex || "";
@@ -1915,14 +1934,17 @@ function applySafeRegex(text, script) {
   const parsed = getRegexParts(rawFind);
   const hasLit = /^\/[\s\S]*\/([gimsuy]*)$/.test(String(rawFind).trim());
   const explicit = script.flags != null ? String(script.flags) : "";
-  const rawFlags = hasLit ? parsed.flags : (explicit || (script.flags != null ? "" : (parsed.flags || "g")));
+  const rawFlags = hasLit ? parsed.flags : (explicit || parsed.flags || "g");
   const mod = normalizeRegexModifiers(parsed.pattern, rawFlags);
+  if (isPotentiallyUnsafeRegex(mod.pattern)) return String(text || "");
   try {
     const re = new RegExp(mod.pattern, mod.flags), rep = script.replaceString ?? script.replacement ?? "";
-    return splitProtectedText(text).map((p) => (p.protected ? p.text : p.text.replace(re, rep))).join("");
+    const src = String(text || "");
+    if (WHOLE_TEXT_WRAP_RE.test(mod.pattern.trim())) return src.replace(re, rep);
+    return splitProtectedText(src).map((p) => (p.protected ? p.text : p.text.replace(re, rep))).join("");
   } catch { return String(text || ""); }
 }
-exports.normalizeRegexPlacement = normalizeRegexPlacement; exports.getRegexParts = getRegexParts; exports.normalizeRegexScript = normalizeRegexScript; exports.exportRegexScript = exportRegexScript; exports.mergePreserveRegexScript = mergePreserveRegexScript; exports.isDowngradedRphubRegex = isDowngradedRphubRegex; exports.findDowngradedRphubRegexScripts = findDowngradedRphubRegexScripts; exports.extractCardRegexScripts = extractCardRegexScripts; exports.normalizeRegexModifiers = normalizeRegexModifiers; exports.splitProtectedText = splitProtectedText; exports.applySafeRegex = applySafeRegex;
+exports.normalizeRegexPlacement = normalizeRegexPlacement; exports.getRegexParts = getRegexParts; exports.normalizeRegexScript = normalizeRegexScript; exports.exportRegexScript = exportRegexScript; exports.mergePreserveRegexScript = mergePreserveRegexScript; exports.isDowngradedRphubRegex = isDowngradedRphubRegex; exports.findDowngradedRphubRegexScripts = findDowngradedRphubRegexScripts; exports.extractCardRegexScripts = extractCardRegexScripts; exports.normalizeRegexModifiers = normalizeRegexModifiers; exports.isPotentiallyUnsafeRegex = isPotentiallyUnsafeRegex; exports.splitProtectedText = splitProtectedText; exports.applySafeRegex = applySafeRegex;
 },
 9: function(exports, __req) {
 /* src/kernel/compat/ui-template.js */
@@ -1991,8 +2013,11 @@ const { exportUiTemplate } = __req(9);
 const { exportWorldbookPosition, toNumber } = __req(8);
 const getCardDataRoot = (raw) => (raw?.data && typeof raw.data === "object" ? raw.data : raw);
 function buildCardData(c = {}) {
+  const baseExt = c.extensions && typeof c.extensions === "object" ? { ...c.extensions } : {};
+  delete baseExt.regex_scripts;
+  delete baseExt.ui_templates;
   const extensions = {
-    ...(c.extensions && typeof c.extensions === "object" ? c.extensions : {}),
+    ...baseExt,
     talkativeness: c.talkativeness, fav: c.fav, avatar_prompt: c.avatar_prompt, depth_prompt: c.depth_prompt,
     ...(c.regexScripts?.length ? { regex_scripts: c.regexScripts.map(exportRegexScript) } : {}),
     rp_hub_ui_templates: (c.uiTemplates || []).map(exportUiTemplate),
@@ -2004,11 +2029,16 @@ function buildCardData(c = {}) {
       name: c.name, description: c.description, personality: c.personality, scenario: c.scenario,
       first_mes: c.first_mes, mes_example: c.mes_example, creator_notes: c.creator_notes,
       system_prompt: c.system_prompt, post_history_instructions: c.post_history_instructions,
-      tags: c.tags, creator: "角色卡工坊", character_version: "1.0",
+      tags: c.tags,
+      creator: String(c.creator || "").trim() || "角色卡工坊",
+      character_version: String(c.character_version || "").trim() || "1.0",
       ...(Array.isArray(c.alternate_greetings) && c.alternate_greetings.length ? { alternate_greetings: c.alternate_greetings.map((g) => String(g ?? "")) } : {}),
+      ...(Array.isArray(c.group_only_greetings) && c.group_only_greetings.length ? { group_only_greetings: c.group_only_greetings.map((g) => String(g ?? "")) } : {}),
+      ...(Array.isArray(c.htmlPluginPages) && c.htmlPluginPages.length ? { htmlPluginPages: structuredClone(c.htmlPluginPages) } : {}),
       extensions,
       ...(c.worldInfo?.length ? {
         character_book: {
+          ...(c.character_book_name ? { name: c.character_book_name } : {}),
           entries: c.worldInfo.map((e, id) => {
             const order = toNumber(e.order, toNumber(e.insertion_order, toNumber(e.priority, 0)));
             const scanDepth = toNumber(e.scanDepth, toNumber(e.scan_depth, 2));
@@ -2049,7 +2079,7 @@ const DEFAULT_EXTENSION_ALLOWLIST = Object.freeze([
   "extensions.avatar_prompt", "extensions.world", "extensions.rp_hub_watermark",
 ]);
 
-const CANONICAL_CHARACTER_FIELDS = toSet("id name description personality scenario first_mes mes_example creator_notes system_prompt post_history_instructions alternate_greetings avatar_prompt talkativeness fav tags avatar extensions depth_prompt worldInfo regexScripts uiTemplates htmlPluginPages");
+const CANONICAL_CHARACTER_FIELDS = toSet("id name description personality scenario first_mes mes_example creator_notes system_prompt post_history_instructions alternate_greetings group_only_greetings creator character_version character_book_name avatar_prompt talkativeness fav tags avatar extensions depth_prompt worldInfo regexScripts uiTemplates htmlPluginPages");
 const RAW_CARD_FIELDS = toSet("id name description personality scenario first_mes mes_example creator_notes system_prompt post_history_instructions alternate_greetings avatar_prompt talkativeness fav tags avatar extensions depth_prompt character_book characterBook worldInfo world_info entries regexScripts regex_scripts scripts uiTemplates ui_templates templates htmlPluginPages htmlPlugins creator character_version group_only_greetings");
 const CHARACTER_BOOK_FIELDS = toSet("name entries");
 const WORLDBOOK_ENTRY_FIELDS = toSet("uid id key keys keyInput keysecondary keysecondaryInput secondary_keys name content comment enabled disable disabled constant selective order insertion_order priority position depth probability useProbability use_probability useRegex use_regex caseSensitive case_sensitive preventRecursion prevent_recursion delayUntilRecursion delay_until_recursion excludeRecursion exclude_recursion extensions secondaryKeys scanDepth scan_depth group contextPercent context_percent budgetCap budget_cap overflowAlert overflow_alert scope");
@@ -2395,11 +2425,19 @@ function normalizeRphubImport(rawPayload, source = "rphub-import") {
 
   const str = (k) => String(root[k] ?? raw[k] ?? "");
   const talkVal = root.talkativeness ?? ext.talkativeness ?? raw.talkativeness;
+  const groupOnly = Array.isArray(root.group_only_greetings) ? root.group_only_greetings : Array.isArray(raw.group_only_greetings) ? raw.group_only_greetings : [];
+  const htmlPages = Array.isArray(root.htmlPluginPages) ? root.htmlPluginPages : Array.isArray(raw.htmlPluginPages) ? raw.htmlPluginPages : [];
+  const bookName = String(root.character_book?.name ?? root.characterBook?.name ?? raw.character_book?.name ?? "").trim();
   const card = {
     name: str("name"), description: str("description"), personality: str("personality"), scenario: str("scenario"),
     first_mes: str("first_mes"), mes_example: str("mes_example"), creator_notes: str("creator_notes"),
     system_prompt: str("system_prompt"), post_history_instructions: str("post_history_instructions"),
     alternate_greetings: (Array.isArray(root.alternate_greetings) ? root.alternate_greetings : Array.isArray(raw.alternate_greetings) ? raw.alternate_greetings : []).map((g) => String(g ?? "")),
+    ...(groupOnly.length ? { group_only_greetings: groupOnly.map((g) => String(g ?? "")) } : {}),
+    ...(str("creator").trim() ? { creator: str("creator").trim() } : {}),
+    ...(str("character_version").trim() ? { character_version: str("character_version").trim() } : {}),
+    ...(htmlPages.length ? { htmlPluginPages: structuredClone(htmlPages) } : {}),
+    ...(bookName ? { character_book_name: bookName } : {}),
     talkativeness: talkVal != null ? String(talkVal) : "0.5",
     fav: toBool(root.fav ?? ext.fav ?? raw.fav, false),
     avatar_prompt: String(root.avatar_prompt ?? ext.avatar_prompt ?? raw.avatar_prompt ?? ""),
@@ -2674,7 +2712,7 @@ exports.esc = esc;
 13: function(exports, __req) {
 /* src/kernel/card-verifier.js */
 const { validateExportCandidate } = __req(10);
-const { applySafeRegex, getRegexParts, normalizeRegexModifiers } = __req(7);
+const { applySafeRegex, getRegexParts, normalizeRegexModifiers, isPotentiallyUnsafeRegex } = __req(7);
 const { exportWorldbookPosition, normalizeWorldbookEntry } = __req(8);
 
 const VERIFY_ALLOWED_WI_POSITIONS = new Set(["before_char", "after_char", "at_depth"]);
@@ -2687,6 +2725,7 @@ function matchWorldbookKey(key, rawText, lowerText, useRegex, caseSensitive) {
   if (useRegex) {
     try {
       const parts = getRegexParts(k);
+      if (isPotentiallyUnsafeRegex(parts.pattern)) return false;
       return new RegExp(parts.pattern, parts.flags || (caseSensitive ? "" : "i")).test(rawText);
     } catch { return false; }
   }
@@ -4894,6 +4933,7 @@ function createPluginHost(kernel) {
   let uiBridge = null, activeWorkspaceId = null;
   let persistChain = Promise.resolve();
   let registerCollector = null;
+  let scopedRestoreTarget = null;
 
   const withPersistLock = (fn) => {
     const next = persistChain.catch(() => {}).then(fn);
@@ -5018,6 +5058,7 @@ function createPluginHost(kernel) {
       kv: Object.freeze({
         get(a, b) { return arguments.length >= 2 ? (assertPluginKvAccess(pluginId, a), kernel.kv.get(String(a).trim(), b)) : kernel.kv.get(`plugin:${pluginId}`, a); },
         set(a, b, c) { return arguments.length >= 3 ? (assertPluginKvAccess(pluginId, a), kernel.kv.set(String(a).trim(), b, c)) : kernel.kv.set(`plugin:${pluginId}`, a, b); },
+        delete(a, b) { return arguments.length >= 2 ? (assertPluginKvAccess(pluginId, a), kernel.kv.delete(String(a).trim(), b)) : kernel.kv.delete(`plugin:${pluginId}`, a); },
       }),
       on: (ev, fn) => track(kernel.events.on(ev, fn)),
       events: Object.freeze({ on: (ev, fn) => track(kernel.events.on(ev, fn)), emit: (ev, payload) => kernel.events.emit(ev, payload) }),
@@ -5044,6 +5085,7 @@ function createPluginHost(kernel) {
   function register(id, activateFn) {
     const pid = String(id || "").trim();
     if (!pid || typeof activateFn !== "function") throw new Error("Plugin register requires (id, activateFn)");
+    if (scopedRestoreTarget && pid !== scopedRestoreTarget && registry.has(pid)) return pid;
     if (registry.has(pid)) deactivate(pid);
     registry.set(pid, { id: pid, activateFn, active: false, handles: [], exports: null, sandboxed: false, gen: 0, activatingPromise: null, lastError: null });
     if (registerCollector) registerCollector.add(pid);
@@ -5073,6 +5115,7 @@ function createPluginHost(kernel) {
       "skills.load": (name) => ctx.skills.load(name),
       "kv.get": (k) => ctx.kv.get(k),
       "kv.set": (k, v) => ctx.kv.set(k, v),
+      "kv.delete": (k) => ctx.kv.delete(k),
       "ui.toast": (m, t) => { ctx.ui.toast(m, t); return true; },
     });
 
@@ -5126,7 +5169,7 @@ function createPluginHost(kernel) {
 
       const escScript = (v) => JSON.stringify(v).replace(/<\/script/gi, "<\\/script");
       const methodsJson = escScript(Object.keys(rpc));
-      iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><script>(function(){"use strict";const T=${escScript(token)};let seq=0;const P=new Map();window.addEventListener("message",e=>{const d=e.data;if(!d||d.token!==T||d.type!=="cw:sandbox:res")return;const p=P.get(d.reqId);if(!p)return;P.delete(d.reqId);d.ok?p.resolve(d.result):p.reject(new Error(d.error||"RPC error"));});const call=(m,...a)=>new Promise((resolve,reject)=>{const reqId=++seq;P.set(reqId,{resolve,reject});parent.postMessage({token:T,type:"cw:sandbox:rpc",reqId,method:m,args:a},"*");});const cw={pluginId:${escScript(pid)}};for(const k of ${methodsJson}){const[n,m]=k.split(".");(cw[n]||(cw[n]={}))[m]=(...a)=>call(k,...a);}for(const k of Object.keys(cw))if(typeof cw[k]==="object")Object.freeze(cw[k]);Object.freeze(cw);(async()=>{try{await(new Function("cw",${escScript(wrappedSource)}))(cw);parent.postMessage({token:T,type:"cw:sandbox:ready"},"*");}catch(err){parent.postMessage({token:T,type:"cw:sandbox:error",error:String(err&&err.message||err)},"*");}})();})();<\/script></body></html>`;
+      iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval';"></head><body><script>(function(){"use strict";const T=${escScript(token)};let seq=0;const P=new Map();window.addEventListener("message",e=>{const d=e.data;if(!d||d.token!==T||d.type!=="cw:sandbox:res")return;const p=P.get(d.reqId);if(!p)return;P.delete(d.reqId);d.ok?p.resolve(d.result):p.reject(new Error(d.error||"RPC error"));});const call=(m,...a)=>new Promise((resolve,reject)=>{const reqId=++seq;P.set(reqId,{resolve,reject});parent.postMessage({token:T,type:"cw:sandbox:rpc",reqId,method:m,args:a},"*");});const cw={pluginId:${escScript(pid)}};for(const k of ${methodsJson}){const[n,m]=k.split(".");(cw[n]||(cw[n]={}))[m]=(...a)=>call(k,...a);}for(const k of Object.keys(cw))if(typeof cw[k]==="object")Object.freeze(cw[k]);Object.freeze(cw);(async()=>{try{await(new Function("cw",${escScript(wrappedSource)}))(cw);parent.postMessage({token:T,type:"cw:sandbox:ready"},"*");}catch(err){parent.postMessage({token:T,type:"cw:sandbox:error",error:String(err&&err.message||err)},"*");}})();})();<\/script></body></html>`;
       document.body.appendChild(iframe);
     });
     register(pid, activateSandboxed);
@@ -5204,6 +5247,9 @@ function createPluginHost(kernel) {
         } catch (err) {
           const e = registry.get(pid);
           if (e) e.lastError = String(err?.message || err);
+          // Roll back active flag on activation failure to prevent boot-crash loops
+          const rec = byId.get(pid);
+          if (rec) { byId.set(pid, { ...rec, active: false }); await writeManifestUnlocked([...byId.values()]); }
           throw err;
         }
       }
@@ -5224,7 +5270,11 @@ function createPluginHost(kernel) {
           const manifest = await readManifestUnlocked();
           const meta = manifest.find((x) => x.id === pid);
           if (meta?.sandboxed) registerSandboxed(pid, code);
-          else new Function(code)();
+          else {
+            const prevTarget = scopedRestoreTarget;
+            scopedRestoreTarget = pid;
+            try { new Function(code)(); } finally { scopedRestoreTarget = prevTarget; }
+          }
         }
         await activate(pid);
         const e = registry.get(pid);
@@ -5264,7 +5314,11 @@ function createPluginHost(kernel) {
           const code = await kernel.kv.get("plugins", `code:${pid}`);
           if (!code) throw new Error("插件源码缺失");
           if (item.sandboxed) registerSandboxed(pid, code);
-          else new Function(code)();
+          else {
+            const prevTarget = scopedRestoreTarget;
+            scopedRestoreTarget = pid;
+            try { new Function(code)(); } finally { scopedRestoreTarget = prevTarget; }
+          }
           if (item.active !== false) await activate(pid);
           const e = registry.get(pid);
           if (e) e.lastError = null;
@@ -5389,9 +5443,9 @@ function applySlidingCacheControl(messages, tools) {
     }
   };
   if (outMsgs.length > 0 && outMsgs[0]?.role === "system") markContent(outMsgs[0]);
-  // Sliding breakpoint on the last non-system message before the tail (or last message if >2)
+  // Sliding breakpoint on the last user message (skip role:"tool" to stay compliant with OpenAI string-only tool content)
   for (let i = outMsgs.length - 1; i >= 1; i--) {
-    if (outMsgs[i]?.role === "user" || outMsgs[i]?.role === "tool") {
+    if (outMsgs[i]?.role === "user") {
       markContent(outMsgs[i]);
       break;
     }
@@ -5403,13 +5457,14 @@ function applySlidingCacheControl(messages, tools) {
   return { messages: outMsgs, tools: outTools };
 }
 function createOpenAiDriver({ getConfig }) {
-  const unsupportedCacheHosts = new Set();
+  const unsupportedCacheControlHosts = new Set();
+  const unsupportedCacheKeyHosts = new Set();
   return async function aiDriver(req, { getSecret }) {
     const cfg = getConfig(), baseUrl = String(cfg.baseUrl || "").replace(/\/+$/, ""), apiKey = getSecret("apiKey"), model = req.model || cfg.model;
     if (!baseUrl || !apiKey || !model) throw new Error("请先在设置中配置 API 地址、密钥与默认模型");
-    const buildBody = (withCacheHints) => {
+    const buildBody = ({ withCacheControl, withCacheKey }) => {
       let reqMessages = req.messages, reqTools = req.tools;
-      if (withCacheHints && req.enableCacheControl) {
+      if (withCacheControl && req.enableCacheControl) {
         const applied = applySlidingCacheControl(reqMessages, reqTools);
         reqMessages = applied.messages;
         reqTools = applied.tools;
@@ -5421,25 +5476,46 @@ function createOpenAiDriver({ getConfig }) {
         if (req.tool_choice !== undefined) b.tool_choice = req.tool_choice;
       }
       if (req.stream !== false && req.includeUsage) b.stream_options = { include_usage: true };
-      if (withCacheHints && req.promptCacheKey) b.prompt_cache_key = String(req.promptCacheKey);
+      if (withCacheKey && req.promptCacheKey) b.prompt_cache_key = String(req.promptCacheKey);
       return b;
     };
 
     const hostKey = `${baseUrl}::${model}`;
-    const useCacheHints = !unsupportedCacheHosts.has(hostKey) && Boolean(req.promptCacheKey || req.enableCacheControl);
-    const doFetch = (bodyObj) => fetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-      signal: req.signal,
-      body: JSON.stringify(bodyObj),
-    });
+    let withCacheControl = !unsupportedCacheControlHosts.has(hostKey) && Boolean(req.enableCacheControl);
+    let withCacheKey = !unsupportedCacheKeyHosts.has(hostKey) && Boolean(req.promptCacheKey);
+    const timeoutMs = Number.isFinite(Number(req.timeoutMs)) && Number(req.timeoutMs) > 0 ? Number(req.timeoutMs) : 120000;
 
-    let resp = await doFetch(buildBody(useCacheHints));
-    if (!resp.ok && useCacheHints && (resp.status === 400 || resp.status === 422)) {
+    const doFetch = async (bodyObj) => {
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      const onExtAbort = () => ctrl?.abort(req.signal?.reason);
+      if (req.signal?.aborted) ctrl?.abort(req.signal.reason);
+      else req.signal?.addEventListener?.("abort", onExtAbort, { once: true });
+      const timer = ctrl ? setTimeout(() => ctrl.abort(new Error(`AI 请求超时 (${timeoutMs}ms)`)), timeoutMs) : null;
+      try {
+        return await fetch(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+          signal: ctrl ? ctrl.signal : req.signal,
+          body: JSON.stringify(bodyObj),
+        });
+      } finally {
+        if (timer) clearTimeout(timer);
+        req.signal?.removeEventListener?.("abort", onExtAbort);
+      }
+    };
+
+    let resp = await doFetch(buildBody({ withCacheControl, withCacheKey }));
+    if (!resp.ok && (withCacheControl || withCacheKey) && (resp.status === 400 || resp.status === 422)) {
       const errTxt = await resp.text().catch(() => resp.statusText);
-      if (/cache_control|prompt_cache_key|extra_forbidden|unrecognized|unknown field|invalid.*content/i.test(errTxt)) {
-        unsupportedCacheHosts.add(hostKey);
-        resp = await doFetch(buildBody(false));
+      if (/cache_control|prompt_cache_key|extra_forbidden|unrecognized|unknown field|invalid.*content|must be a string/i.test(errTxt)) {
+        const onlyCtrl = /cache_control|invalid.*content|must be a string/i.test(errTxt) && !/prompt_cache_key|unknown field|extra_forbidden/i.test(errTxt);
+        if (onlyCtrl) {
+          unsupportedCacheControlHosts.add(hostKey); withCacheControl = false;
+        } else {
+          unsupportedCacheKeyHosts.add(hostKey); withCacheKey = false;
+          unsupportedCacheControlHosts.add(hostKey); withCacheControl = false;
+        }
+        resp = await doFetch(buildBody({ withCacheControl, withCacheKey }));
       } else {
         throw new Error(`API 错误 (${resp.status}): ${errTxt.slice(0, 180)}`);
       }
@@ -5453,7 +5529,9 @@ function createOpenAiDriver({ getConfig }) {
       return { text: rawText, think, output: sp.output, toolCalls, usage, finishReason, streamCompleted };
     };
 
-    if (req.stream === false || !resp.body || typeof resp.body.getReader !== "function") {
+    const contentType = String(resp.headers?.get?.("content-type") || "").toLowerCase();
+    const isJsonResp = contentType.includes("application/json");
+    if (req.stream === false || isJsonResp || !resp.body || typeof resp.body.getReader !== "function") {
       const data = await resp.json();
       if (data?.error) throw new Error(data.error.message || JSON.stringify(data.error));
       const choice0 = data.choices?.[0] || {}, msg = choice0.message || {};
@@ -5480,8 +5558,10 @@ function createOpenAiDriver({ getConfig }) {
         if (Array.isArray(delta.tool_calls)) {
           for (const tc of delta.tool_calls) {
             let idx;
+            const prevAcc = lastToolIdx >= 0 ? streamToolMap.get(lastToolIdx) : null;
             if (Number.isInteger(tc?.index)) idx = tc.index;
-            else if (tc?.id || tc?.function?.name || lastToolIdx < 0) idx = streamToolMap.size;
+            else if (tc?.id && prevAcc?.id && String(tc.id) === prevAcc.id) idx = lastToolIdx;
+            else if (tc?.id || (tc?.function?.name && (!prevAcc || prevAcc.function.name !== String(tc.function.name))) || lastToolIdx < 0) idx = streamToolMap.size;
             else idx = lastToolIdx;
             lastToolIdx = idx;
             let acc = streamToolMap.get(idx);
@@ -5505,7 +5585,12 @@ function createOpenAiDriver({ getConfig }) {
 
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        let chunkTimer = null;
+        const readRes = await Promise.race([
+          reader.read(),
+          new Promise((_, rej) => { chunkTimer = setTimeout(() => rej(new Error(`流式读取超时 (${timeoutMs}ms)`)), timeoutMs); }),
+        ]).finally(() => { if (chunkTimer) clearTimeout(chunkTimer); });
+        const { done, value } = readRes;
         if (done) break;
         buf += decoder.decode(value, { stream: true });
         const lines = buf.split("\n");
@@ -5935,7 +6020,7 @@ function rewriteTextChunks(bytes, { set = {}, remove = [] } = {}) {
     if (type === "IEND") { iendPart = repairOrSliceChunk(bytes, off, typeOff, crcOff, end); break; }
     let skip = false;
     if (type === "tEXt") skip = removeSet.has(decodeTextChunk(bytes.subarray(dataOff, crcOff))?.keyword);
-    else if (type === "iTXt") {
+    else if (type === "iTXt" || type === "zTXt") {
       const sub = bytes.subarray(dataOff, crcOff), z1 = sub.indexOf(0);
       if (z1 > 0) skip = removeSet.has(textDecoder.decode(sub.subarray(0, z1)));
     }
@@ -7249,7 +7334,17 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent
             }
             const snapSource = parsed.snapshotsByIndex ? Object.entries(parsed.snapshotsByIndex).map(([k, v]) => [importedByIndex[Number(k)], v]) : parsed.snapshots ? Object.entries(parsed.snapshots).map(([k, v]) => [importedByName.get(k), v]) : [];
             for (const [target, snapList] of snapSource) if (target && Array.isArray(snapList)) for (const sp of snapList) await kernel.snapshots.importLegacy(target.id, sp);
-            if (parsed.kv && typeof parsed.kv === "object") { for (const [alias, ns, k] of BACKUP_KV_KEYS) if (parsed.kv[alias] != null) await kernel.kv.set(ns, k, parsed.kv[alias]); if (Array.isArray(parsed.kv.plugins) && plugins.importBackup) await plugins.importBackup(parsed.kv.plugins); }
+            if (parsed.kv && typeof parsed.kv === "object") {
+              for (const [alias, ns, k] of BACKUP_KV_KEYS) if (parsed.kv[alias] != null) await kernel.kv.set(ns, k, parsed.kv[alias]);
+              if (parsed.kv.ai_config && typeof parsed.kv.ai_config === "object") aiConfigSignal.set({ ...aiConfigSignal.peek(), ...parsed.kv.ai_config });
+              if (parsed.kv.ui_theme) theme.set(parsed.kv.ui_theme);
+              if (Array.isArray(parsed.kv.plugins) && parsed.kv.plugins.length && plugins.importBackup) {
+                const hostCount = parsed.kv.plugins.filter((p) => p && !p.sandboxed).length;
+                const allowImport = !hostCount || typeof window === "undefined" || typeof window.confirm !== "function"
+                  || window.confirm(`备份包含 ${hostCount} 个主壳权限插件（拥有完整页面执行权限）。仅在确认备份可信时点确定导入；取消将跳过插件并仅恢复角色卡与配置。`);
+                if (allowImport) await plugins.importBackup(parsed.kv.plugins);
+              }
+            }
             await refreshList(); toast(`已恢复全量备份（${parsed.characters.length} 角色 + 配置/模板/插件）`, "success");
           } else {
             showImportPreview(parsed, null, async () => { const created = await kernel.cards.importRphub(parsed, "json-import"); await refreshList(created.id); toast(`已导入角色卡：${created.data.name}`, "success"); });
@@ -8611,14 +8706,22 @@ function mountAvatarSeedGallery({ kernel, ui }) {
       if (e.target.id === "ah-prune") { const n = await naiCache.pruneUnstarred(); await loadData(); await renderGallery(); return ui.toast(`已清理 ${n} 条未星标缓存（星标收藏已保留）`); }
       if (e.target.id === "ah-save-cur") {
         const card = ui.getActiveCard();
-        let bytes = null;
-        if (card?.avatarHash) { const c = await kernel.kv.get("blobs_cache", card.avatarHash); if (Array.isArray(c)) bytes = new Uint8Array(c); }
+        let bytes = null, mime = "image/png";
+        if (card?.avatarHash) {
+          const blobRec = await kernel.blobs.get(card.avatarHash);
+          if (blobRec?.data) {
+            mime = blobRec.mime || mime;
+            bytes = blobRec.data instanceof Uint8Array
+              ? blobRec.data
+              : (typeof blobRec.data.arrayBuffer === "function" ? new Uint8Array(await blobRec.data.arrayBuffer()) : null);
+          }
+        }
         if (!bytes) {
-          const img = document.querySelector("#avatar-preview img, #c-avatar-img");
+          const img = document.getElementById("avatar-img");
           if (img?.src?.startsWith("data:image")) bytes = Uint8Array.from(atob(img.src.split(",")[1] || ""), (ch) => ch.charCodeAt(0));
         }
         if (!bytes) return ui.toast("当前角色尚未上传或生成图片头像", "err");
-        await naiCache.put({ bytes, mime: "image/png", cardId: card?.id || "", cardName: card?.data?.name || "未命名", source: "manual", fav: true, params: { seed: String(document.getElementById("s-nai-seed")?.value || "") } });
+        await naiCache.put({ bytes, mime, cardId: card?.id || "", cardName: card?.data?.name || "未命名", source: "manual", fav: true, params: { seed: String(document.getElementById("s-nai-seed")?.value || "") } });
         await loadData();
         await renderGallery();
         return ui.toast("已将当前头像以 CAS 二进制写入画廊缓存");
@@ -8649,6 +8752,7 @@ function mountAvatarSeedGallery({ kernel, ui }) {
       } else if (act === "regen") {
         if (!item.prompt) return ui.toast("该图片无 Prompt 记录，无法重绘", "err");
         if (item.seed && document.getElementById("s-nai-seed")) document.getElementById("s-nai-seed").value = item.seed;
+        revokeObjUrls();
         ahModal.classList.remove("open");
         await window.CWNaiDriver?.generateNaiAvatar?.(item.prompt);
       } else if (act === "save-seed") {
@@ -8673,6 +8777,7 @@ function mountAvatarSeedGallery({ kernel, ui }) {
         ui.toast("已从本地缓存应用为当前头像");
       }
     });
+    document.addEventListener("cw:modal-closed", (ev) => { if (!ev.detail || ev.detail.id === "modal-ah") revokeObjUrls(); });
     return ahModal;
   }
 
@@ -9348,8 +9453,7 @@ function mountNaiImageDriver({ kernel, ui, naiCache }) {
     const domVal = byId("s-img-key")?.value?.trim();
     if (domVal) return domVal;
     const secs = (await kernel.kv.get("secrets", "keys")) || {};
-    const vaultKey = kernel.vault?.getInternal?.("naiKey") || "";
-    return String((naiMode === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || vaultKey || "").trim();
+    return String((naiMode === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || secs.imgKeyRphub || "").trim();
   }
 
   function readNaiParams(promptText) {
@@ -9377,8 +9481,9 @@ function mountNaiImageDriver({ kernel, ui, naiCache }) {
   }
 
   async function applyAvatarBytes(card, bytes, mime = "image/png") {
-    const res = await kernel.cards.setAvatar(card.id, card.rev, bytes, mime);
-    ui.setActiveCard(res.card);
+    const latest = (await kernel.cards.read(card.id)) || card;
+    const res = await kernel.cards.setAvatar(latest.id, latest.rev, bytes, mime);
+    if (ui.getActiveCard?.()?.id === latest.id) ui.setActiveCard(res.card);
     return res;
   }
 
@@ -9570,11 +9675,15 @@ function mountUxPolish({ kernel, ui }) {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     const opened = [...document.querySelectorAll(".modal-backdrop.open")];
-    opened[opened.length - 1]?.classList.remove("open");
+    const top = opened[opened.length - 1];
+    if (top) { top.classList.remove("open"); document.dispatchEvent(new CustomEvent("cw:modal-closed", { detail: { id: top.id } })); }
   });
 
   document.addEventListener("click", (e) => {
-    if (e.target?.classList?.contains("modal-backdrop") && e.target.classList.contains("open")) e.target.classList.remove("open");
+    if (e.target?.classList?.contains("modal-backdrop") && e.target.classList.contains("open")) {
+      e.target.classList.remove("open");
+      document.dispatchEvent(new CustomEvent("cw:modal-closed", { detail: { id: e.target.id } }));
+    }
   });
 
   const syncExtras = (card) => {
@@ -9726,8 +9835,15 @@ function mountRphubP1Parity({ kernel, ui, aiConfigSignal }) {
   });
 
   if (typeof window !== "undefined" && window.parent && window.parent !== window) {
+    let trustedParentOrigin = "";
+    try { if (document.referrer) trustedParentOrigin = new URL(document.referrer).origin; } catch {}
+    const isAllowedParentOrigin = (origin) => {
+      if (!origin || origin === "null") return false;
+      if (trustedParentOrigin) return origin === trustedParentOrigin;
+      return origin === window.location?.origin;
+    };
     window.addEventListener("message", async (event) => {
-      if (event.source !== window.parent || !event.data) return;
+      if (event.source !== window.parent || !event.data || !isAllowedParentOrigin(event.origin)) return;
       const { type, settings, error } = event.data;
       if (type === "WORKSHOP_IMPORT_RESULT") return ui.toast(error ? `导入 RP-Hub 失败：${error}` : "已成功导入 RP-Hub 并准备游玩", error ? "error" : "success");
       if (type === "SYNC_SETTINGS" && settings) {
@@ -9737,11 +9853,19 @@ function mountRphubP1Parity({ kernel, ui, aiConfigSignal }) {
           slots: { quality: settings.qualityModel || cur.slots?.quality || "", balanced: settings.balancedModel || cur.slots?.balanced || "", fast: settings.fastModel || cur.slots?.fast || "" },
         });
         if (settings.apiKey) kernel.vault.set("apiKey", String(settings.apiKey));
-        if (settings.imageGenKey) kernel.vault.set("naiKey", String(settings.imageGenKey));
+        if (settings.imageGenKey) {
+          kernel.vault.set("naiKey", String(settings.imageGenKey));
+          const prevSecs = (await kernel.kv.get("secrets", "keys")) || {};
+          await kernel.kv.set("secrets", "keys", { ...prevSecs, imgKeyRphub: String(settings.imageGenKey) });
+        }
         if (byId("s-nai-model") && settings.imageModel) byId("s-nai-model").value = settings.imageModel;
         ui.toast("已同步 RP-Hub 主站 API 与生图配置", "success");
       }
     });
+    const postToParent = (payload) => {
+      const targetOrigin = trustedParentOrigin || (window.location?.origin && window.location.origin !== "null" ? window.location.origin : "");
+      if (targetOrigin) window.parent.postMessage(payload, targetOrigin);
+    };
     const modeBtn = byId("mode-toggle");
     if (modeBtn?.parentNode && !byId("btn-rphub-play")) {
       const playBtn = document.createElement("button");
@@ -9749,12 +9873,12 @@ function mountRphubP1Parity({ kernel, ui, aiConfigSignal }) {
       playBtn.addEventListener("click", async () => {
         const cur = ui.getActiveCard?.();
         if (!cur) return;
-        window.parent.postMessage({ type: "WORKSHOP_IMPORT_AND_PLAY", card: (await kernel.cards.exportRphub(cur.id)).payload, avatar: null }, "*");
+        postToParent({ type: "WORKSHOP_IMPORT_AND_PLAY", card: (await kernel.cards.exportRphub(cur.id)).payload, avatar: null });
         ui.toast("已发送角色卡至 RP-Hub 主站");
       });
       modeBtn.parentNode.insertBefore(playBtn, modeBtn);
     }
-    try { window.parent.postMessage({ type: "WORKSHOP_READY" }, "*"); } catch {}
+    try { postToParent({ type: "WORKSHOP_READY" }); } catch {}
   }
 
   (async () => {

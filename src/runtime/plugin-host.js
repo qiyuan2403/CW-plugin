@@ -14,6 +14,7 @@ export function createPluginHost(kernel) {
   let uiBridge = null, activeWorkspaceId = null;
   let persistChain = Promise.resolve();
   let registerCollector = null;
+  let scopedRestoreTarget = null;
 
   const withPersistLock = (fn) => {
     const next = persistChain.catch(() => {}).then(fn);
@@ -138,6 +139,7 @@ export function createPluginHost(kernel) {
       kv: Object.freeze({
         get(a, b) { return arguments.length >= 2 ? (assertPluginKvAccess(pluginId, a), kernel.kv.get(String(a).trim(), b)) : kernel.kv.get(`plugin:${pluginId}`, a); },
         set(a, b, c) { return arguments.length >= 3 ? (assertPluginKvAccess(pluginId, a), kernel.kv.set(String(a).trim(), b, c)) : kernel.kv.set(`plugin:${pluginId}`, a, b); },
+        delete(a, b) { return arguments.length >= 2 ? (assertPluginKvAccess(pluginId, a), kernel.kv.delete(String(a).trim(), b)) : kernel.kv.delete(`plugin:${pluginId}`, a); },
       }),
       on: (ev, fn) => track(kernel.events.on(ev, fn)),
       events: Object.freeze({ on: (ev, fn) => track(kernel.events.on(ev, fn)), emit: (ev, payload) => kernel.events.emit(ev, payload) }),
@@ -164,6 +166,7 @@ export function createPluginHost(kernel) {
   function register(id, activateFn) {
     const pid = String(id || "").trim();
     if (!pid || typeof activateFn !== "function") throw new Error("Plugin register requires (id, activateFn)");
+    if (scopedRestoreTarget && pid !== scopedRestoreTarget && registry.has(pid)) return pid;
     if (registry.has(pid)) deactivate(pid);
     registry.set(pid, { id: pid, activateFn, active: false, handles: [], exports: null, sandboxed: false, gen: 0, activatingPromise: null, lastError: null });
     if (registerCollector) registerCollector.add(pid);
@@ -193,6 +196,7 @@ export function createPluginHost(kernel) {
       "skills.load": (name) => ctx.skills.load(name),
       "kv.get": (k) => ctx.kv.get(k),
       "kv.set": (k, v) => ctx.kv.set(k, v),
+      "kv.delete": (k) => ctx.kv.delete(k),
       "ui.toast": (m, t) => { ctx.ui.toast(m, t); return true; },
     });
 
@@ -246,7 +250,7 @@ export function createPluginHost(kernel) {
 
       const escScript = (v) => JSON.stringify(v).replace(/<\/script/gi, "<\\/script");
       const methodsJson = escScript(Object.keys(rpc));
-      iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><script>(function(){"use strict";const T=${escScript(token)};let seq=0;const P=new Map();window.addEventListener("message",e=>{const d=e.data;if(!d||d.token!==T||d.type!=="cw:sandbox:res")return;const p=P.get(d.reqId);if(!p)return;P.delete(d.reqId);d.ok?p.resolve(d.result):p.reject(new Error(d.error||"RPC error"));});const call=(m,...a)=>new Promise((resolve,reject)=>{const reqId=++seq;P.set(reqId,{resolve,reject});parent.postMessage({token:T,type:"cw:sandbox:rpc",reqId,method:m,args:a},"*");});const cw={pluginId:${escScript(pid)}};for(const k of ${methodsJson}){const[n,m]=k.split(".");(cw[n]||(cw[n]={}))[m]=(...a)=>call(k,...a);}for(const k of Object.keys(cw))if(typeof cw[k]==="object")Object.freeze(cw[k]);Object.freeze(cw);(async()=>{try{await(new Function("cw",${escScript(wrappedSource)}))(cw);parent.postMessage({token:T,type:"cw:sandbox:ready"},"*");}catch(err){parent.postMessage({token:T,type:"cw:sandbox:error",error:String(err&&err.message||err)},"*");}})();})();<\/script></body></html>`;
+      iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval';"></head><body><script>(function(){"use strict";const T=${escScript(token)};let seq=0;const P=new Map();window.addEventListener("message",e=>{const d=e.data;if(!d||d.token!==T||d.type!=="cw:sandbox:res")return;const p=P.get(d.reqId);if(!p)return;P.delete(d.reqId);d.ok?p.resolve(d.result):p.reject(new Error(d.error||"RPC error"));});const call=(m,...a)=>new Promise((resolve,reject)=>{const reqId=++seq;P.set(reqId,{resolve,reject});parent.postMessage({token:T,type:"cw:sandbox:rpc",reqId,method:m,args:a},"*");});const cw={pluginId:${escScript(pid)}};for(const k of ${methodsJson}){const[n,m]=k.split(".");(cw[n]||(cw[n]={}))[m]=(...a)=>call(k,...a);}for(const k of Object.keys(cw))if(typeof cw[k]==="object")Object.freeze(cw[k]);Object.freeze(cw);(async()=>{try{await(new Function("cw",${escScript(wrappedSource)}))(cw);parent.postMessage({token:T,type:"cw:sandbox:ready"},"*");}catch(err){parent.postMessage({token:T,type:"cw:sandbox:error",error:String(err&&err.message||err)},"*");}})();})();<\/script></body></html>`;
       document.body.appendChild(iframe);
     });
     register(pid, activateSandboxed);
@@ -324,6 +328,9 @@ export function createPluginHost(kernel) {
         } catch (err) {
           const e = registry.get(pid);
           if (e) e.lastError = String(err?.message || err);
+          // Roll back active flag on activation failure to prevent boot-crash loops
+          const rec = byId.get(pid);
+          if (rec) { byId.set(pid, { ...rec, active: false }); await writeManifestUnlocked([...byId.values()]); }
           throw err;
         }
       }
@@ -344,7 +351,11 @@ export function createPluginHost(kernel) {
           const manifest = await readManifestUnlocked();
           const meta = manifest.find((x) => x.id === pid);
           if (meta?.sandboxed) registerSandboxed(pid, code);
-          else new Function(code)();
+          else {
+            const prevTarget = scopedRestoreTarget;
+            scopedRestoreTarget = pid;
+            try { new Function(code)(); } finally { scopedRestoreTarget = prevTarget; }
+          }
         }
         await activate(pid);
         const e = registry.get(pid);
@@ -384,7 +395,11 @@ export function createPluginHost(kernel) {
           const code = await kernel.kv.get("plugins", `code:${pid}`);
           if (!code) throw new Error("插件源码缺失");
           if (item.sandboxed) registerSandboxed(pid, code);
-          else new Function(code)();
+          else {
+            const prevTarget = scopedRestoreTarget;
+            scopedRestoreTarget = pid;
+            try { new Function(code)(); } finally { scopedRestoreTarget = prevTarget; }
+          }
           if (item.active !== false) await activate(pid);
           const e = registry.get(pid);
           if (e) e.lastError = null;

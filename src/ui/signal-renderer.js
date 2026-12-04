@@ -1044,7 +1044,17 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
             }
             const snapSource = parsed.snapshotsByIndex ? Object.entries(parsed.snapshotsByIndex).map(([k, v]) => [importedByIndex[Number(k)], v]) : parsed.snapshots ? Object.entries(parsed.snapshots).map(([k, v]) => [importedByName.get(k), v]) : [];
             for (const [target, snapList] of snapSource) if (target && Array.isArray(snapList)) for (const sp of snapList) await kernel.snapshots.importLegacy(target.id, sp);
-            if (parsed.kv && typeof parsed.kv === "object") { for (const [alias, ns, k] of BACKUP_KV_KEYS) if (parsed.kv[alias] != null) await kernel.kv.set(ns, k, parsed.kv[alias]); if (Array.isArray(parsed.kv.plugins) && plugins.importBackup) await plugins.importBackup(parsed.kv.plugins); }
+            if (parsed.kv && typeof parsed.kv === "object") {
+              for (const [alias, ns, k] of BACKUP_KV_KEYS) if (parsed.kv[alias] != null) await kernel.kv.set(ns, k, parsed.kv[alias]);
+              if (parsed.kv.ai_config && typeof parsed.kv.ai_config === "object") aiConfigSignal.set({ ...aiConfigSignal.peek(), ...parsed.kv.ai_config });
+              if (parsed.kv.ui_theme) theme.set(parsed.kv.ui_theme);
+              if (Array.isArray(parsed.kv.plugins) && parsed.kv.plugins.length && plugins.importBackup) {
+                const hostCount = parsed.kv.plugins.filter((p) => p && !p.sandboxed).length;
+                const allowImport = !hostCount || typeof window === "undefined" || typeof window.confirm !== "function"
+                  || window.confirm(`备份包含 ${hostCount} 个主壳权限插件（拥有完整页面执行权限）。仅在确认备份可信时点确定导入；取消将跳过插件并仅恢复角色卡与配置。`);
+                if (allowImport) await plugins.importBackup(parsed.kv.plugins);
+              }
+            }
             await refreshList(); toast(`已恢复全量备份（${parsed.characters.length} 角色 + 配置/模板/插件）`, "success");
           } else {
             showImportPreview(parsed, null, async () => { const created = await kernel.cards.importRphub(parsed, "json-import"); await refreshList(created.id); toast(`已导入角色卡：${created.data.name}`, "success"); });

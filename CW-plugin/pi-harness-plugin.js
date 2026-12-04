@@ -1656,7 +1656,7 @@
         await new Promise((resolve) => {
           const timer = setTimeout(resolve, 600);
           iframe.onload = () => { clearTimeout(timer); resolve(); };
-          iframe.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box}html,body{margin:0;padding:10px;width:${vw}px;background:#141418;color:#ececf2;font:14px/1.6 system-ui,-apple-system,sans-serif;overflow-x:auto;word-break:break-word;}</style></head><body><div id="cw-probe-root">${trace.renderedHtml || ""}</div></body></html>`;
+          iframe.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;"><style>*{box-sizing:border-box}html,body{margin:0;padding:10px;width:${vw}px;background:#141418;color:#ececf2;font:14px/1.6 system-ui,-apple-system,sans-serif;overflow-x:auto;word-break:break-word;}</style></head><body><div id="cw-probe-root">${trace.renderedHtml || ""}</div></body></html>`;
           document.body.appendChild(iframe);
         });
         const idoc = iframe.contentDocument, root = idoc?.getElementById("cw-probe-root");

@@ -29,8 +29,7 @@ export function mountNaiImageDriver({ kernel, ui, naiCache }) {
     const domVal = byId("s-img-key")?.value?.trim();
     if (domVal) return domVal;
     const secs = (await kernel.kv.get("secrets", "keys")) || {};
-    const vaultKey = kernel.vault?.getInternal?.("naiKey") || "";
-    return String((naiMode === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || vaultKey || "").trim();
+    return String((naiMode === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || secs.imgKeyRphub || "").trim();
   }
 
   function readNaiParams(promptText) {
@@ -58,8 +57,9 @@ export function mountNaiImageDriver({ kernel, ui, naiCache }) {
   }
 
   async function applyAvatarBytes(card, bytes, mime = "image/png") {
-    const res = await kernel.cards.setAvatar(card.id, card.rev, bytes, mime);
-    ui.setActiveCard(res.card);
+    const latest = (await kernel.cards.read(card.id)) || card;
+    const res = await kernel.cards.setAvatar(latest.id, latest.rev, bytes, mime);
+    if (ui.getActiveCard?.()?.id === latest.id) ui.setActiveCard(res.card);
     return res;
   }
 

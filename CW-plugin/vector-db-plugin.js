@@ -123,13 +123,19 @@
 
     async function fetchEmbedding(inputList) {
       if (!cfg.url || !cfg.key || !cfg.model) return null;
-      const res = await fetch(`${cfg.url.replace(/\/+$/, "")}/embeddings`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.key}` },
-        body: JSON.stringify({ model: cfg.model, input: inputList }),
-      });
-      if (!res.ok) throw new Error(`Embedding HTTP ${res.status}`);
-      return ((await res.json()).data || []).map((d) => d.embedding);
+      const BATCH_SIZE = 32, out = [];
+      for (let i = 0; i < inputList.length; i += BATCH_SIZE) {
+        const chunk = inputList.slice(i, i + BATCH_SIZE);
+        const res = await fetch(`${cfg.url.replace(/\/+$/, "")}/embeddings`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.key}` },
+          body: JSON.stringify({ model: cfg.model, input: chunk }),
+        });
+        if (!res.ok) throw new Error(`Embedding HTTP ${res.status}`);
+        const batch = ((await res.json()).data || []).map((d) => d.embedding);
+        for (let j = 0; j < chunk.length; j++) out.push(batch[j] || null);
+      }
+      return out;
     }
 
     function hybridSearch(query, topK = 6, queryVec = null) {
@@ -185,8 +191,17 @@
     }
 
     async function loadState() {
-      const [meta, sc] = await Promise.all([ctx.kv.get("vector", "index_v2"), ctx.kv.get("vector", "cfg")]);
+      const [meta, privCfg, legacyCfg] = await Promise.all([
+        ctx.kv.get("vector", "index_v2"),
+        ctx.kv.get("cfg"),
+        ctx.kv.get("vector", "cfg"),
+      ]);
+      const sc = (privCfg && typeof privCfg === "object") ? privCfg : legacyCfg;
       if (sc && typeof sc === "object") cfg = { ...cfg, ...sc };
+      if (!privCfg && legacyCfg && typeof legacyCfg === "object") {
+        ctx.kv.set("cfg", cfg).catch(() => {});
+        if (legacyCfg.key) ctx.kv.set("vector", "cfg", { ...legacyCfg, key: "" }).catch(() => {});
+      }
       if (meta && Array.isArray(meta.docs)) {
         docs = meta.docs.map((d) => ({ id: d.id, title: d.title, text: d.text, tokens: tokenize(d.text) }));
         dims = Number(meta.dims) || 0;
@@ -197,6 +212,8 @@
           if (blobRec?.data) {
             const u8 = blobRec.data instanceof Uint8Array ? blobRec.data : new Uint8Array(await blobRec.data.arrayBuffer());
             int8Mat = new Int8Array(u8.buffer, u8.byteOffset, u8.byteLength);
+          } else {
+            dims = 0; int8Mat = new Int8Array(0); hasVec = new Uint8Array(docs.length); norms = new Float32Array(docs.length);
           }
         }
         rebuildBm25Index();
@@ -221,7 +238,7 @@
       const compactDocs = docs.map((d) => ({ id: d.id, title: d.title, text: d.text }));
       await Promise.all([
         ctx.kv.set("vector", "index_v2", { v: 2, dims, matBlobHash, norms: Array.from(norms), hasVec: Array.from(hasVec), docs: compactDocs }),
-        ctx.kv.set("vector", "cfg", cfg),
+        ctx.kv.set("cfg", cfg),
       ]);
     }
 
