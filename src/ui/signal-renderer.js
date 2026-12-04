@@ -31,7 +31,7 @@ const BACKUP_KV_KEYS = [
   ["presets_fw", "presets", "frameworks"], ["presets_ext", "presets", "ext_prompts"],
   ["profiles", "profiles", "list"], ["prompt_lab", "prompt_lab", "segments"],
   ["avatar_gallery", "media", "avatar_gallery"], ["seed_list", "media", "seed_list"],
-  ["nai_mode", "image", "nai_mode"], ["plugins", "plugins", "installed"],
+  ["nai_mode", "image", "nai_mode"],
 ];
 const DIFF_FIELDS = [
   ["description", "角色描述"], ["personality", "性格"], ["scenario", "场景"], ["first_mes", "开场白"],
@@ -491,7 +491,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
     const ids = plugins.list ? plugins.list() : [];
     box.innerHTML = !ids.length
       ? '<div class="muted" style="font-size:13px;">尚未安装外部插件。所有插件均按需从外部加载，不嵌入主文件。</div>'
-      : ids.map((st) => `<div class="entry-row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:default;"><div class="entry-main" style="flex:1;min-width:0;"><div class="entry-title" style="white-space:normal;word-break:break-word;line-height:1.35;">${esc(st.id)}</div><div class="entry-sub" style="white-space:normal;word-break:break-word;line-height:1.4;margin-top:2px;">${st.active ? `运行中 · 句柄 ${st.handles}` : "已停用"}${st.sandboxed ? " · 沙箱隔离" : " · 主上下文"}</div></div><div style="display:flex;gap:6px;flex-shrink:0;"><button class="btn btn-o btn-sm" data-toggle-plugin="${esc(st.id)}">${st.active ? "停用" : "启用"}</button><button class="btn btn-o btn-sm" data-remove-plugin="${esc(st.id)}" style="color:var(--err);">卸载</button></div></div>`).join("");
+      : ids.map((st) => `<div class="entry-row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:default;"><div class="entry-main" style="flex:1;min-width:0;"><div class="entry-title" style="white-space:normal;word-break:break-word;line-height:1.35;">${esc(st.id)}</div><div class="entry-sub" style="white-space:normal;word-break:break-word;line-height:1.4;margin-top:2px;${st.lastError ? "color:var(--err);" : ""}">${st.lastError ? `加载失败: ${esc(st.lastError)}` : (st.active ? `运行中 · 句柄 ${st.handles}` : "已停用")}${st.sandboxed ? " · 沙箱隔离" : " · 主上下文"}</div></div><div style="display:flex;gap:6px;flex-shrink:0;"><button class="btn btn-o btn-sm" data-toggle-plugin="${esc(st.id)}">${st.active ? "停用" : "启用"}</button><button class="btn btn-o btn-sm" data-remove-plugin="${esc(st.id)}" style="color:var(--err);">卸载</button></div></div>`).join("");
   }
 
   const toJsDelivrFallback = (rawUrl) => {
@@ -516,27 +516,9 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
   }
 
   async function installAndPersistPluginCode(rawCode, { useSandbox = false, forcedId = "" } = {}) {
-    const code = String(rawCode || "").replace(/^\uFEFF/, "").trim().replace(/^<script[^>]*>\s*/i, "").replace(/\s*<\/script>$/i, "").trim();
-    if (!code) return null;
-    const beforeIds = new Set(plugins.list().map((p) => p.id));
-    const isHostShellPlugin = /\bCWPluginHost\s*\.\s*register\s*\(/.test(code);
-    if (useSandbox && isHostShellPlugin) throw new Error("沙盒模式已开启，已拦截请求主壳权限的 CWPluginHost 插件；如确认信任，请取消勾选沙盒模式后重试");
-    const runSandboxed = Boolean(useSandbox && plugins.registerSandboxed), touchedIds = new Set();
-    if (runSandboxed) {
-      const pid = forcedId || `sandbox_${Date.now().toString(36)}`;
-      plugins.registerSandboxed(pid, code); await plugins.activate(pid); touchedIds.add(pid);
-    } else {
-      new Function(code)();
-      for (const p of plugins.list()) {
-        if (!beforeIds.has(p.id) || (forcedId && p.id === forcedId)) { if (!p.active) await plugins.activate(p.id); touchedIds.add(p.id); }
-      }
-      if (!touchedIds.size && forcedId && plugins.status?.(forcedId)) { await plugins.activate(forcedId); touchedIds.add(forcedId); }
-    }
-    const byId = new Map(((await kernel.kv.get("plugins", "installed")) || []).map((x) => [x.id, x]));
-    for (const id of touchedIds) byId.set(id, { id, code, active: true, sandboxed: runSandboxed, savedAt: Date.now() });
-    await kernel.kv.set("plugins", "installed", [...byId.values()]);
+    const ids = await plugins.install(rawCode, { useSandbox, forcedId });
     renderPluginList(); renderRemoteRegistryList();
-    return [...touchedIds];
+    return ids;
   }
 
   function bindListDragReorder(listId, dataAttr, fieldKey, label) {
@@ -831,6 +813,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
         const val = await kernel.kv.get(ns, k);
         kvDump[alias] = alias === "ai_providers" ? (val || []).map((p) => (p && typeof p === "object" ? { ...p, apiKey: "" } : p)) : val;
       }
+      if (plugins.exportBackup) kvDump.plugins = await plugins.exportBackup();
       downloadBlob(new Blob([JSON.stringify({ version: 4, exportedAt: Date.now(), characters: chars, charAvatars, avatars, snapshotsByIndex, snapshots, kv: kvDump }, null, 2)], { type: "application/json" }), "char-workshop-2-full-backup.json");
       toast(`已导出全量备份（${chars.length} 角色 + 头像/快照/模板/插件，已自动剔除密钥）`, "success");
     },
@@ -966,15 +949,12 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
     if (cl(".sidebar-item[data-card-id]")) { await selectCardById(cl(".sidebar-item[data-card-id]").dataset.cardId); return drawerOpen.set(false); }
     if (cl("[data-toggle-plugin]")) {
       const pid = cl("[data-toggle-plugin]").dataset.togglePlugin, st = plugins.status(pid);
-      st?.active ? plugins.deactivate(pid) : await plugins.activate(pid);
-      const saved = (await kernel.kv.get("plugins", "installed")) || [];
-      await kernel.kv.set("plugins", "installed", saved.map((p) => (p.id === pid ? { ...p, active: !st?.active } : p)));
+      await plugins.setEnabled(pid, !st?.active);
       return renderPluginList();
     }
     if (cl("[data-remove-plugin]")) {
       const pid = cl("[data-remove-plugin]").dataset.removePlugin;
-      plugins.unregister ? plugins.unregister(pid) : plugins.deactivate(pid);
-      await kernel.kv.set("plugins", "installed", ((await kernel.kv.get("plugins", "installed")) || []).filter((p) => p.id !== pid));
+      await plugins.uninstall(pid);
       renderPluginList(); return toast(`已卸载插件 ${pid}（刷新后不再加载）`, "success");
     }
     const installRemote = cl("[data-install-remote-plugin]");
@@ -1064,7 +1044,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
             }
             const snapSource = parsed.snapshotsByIndex ? Object.entries(parsed.snapshotsByIndex).map(([k, v]) => [importedByIndex[Number(k)], v]) : parsed.snapshots ? Object.entries(parsed.snapshots).map(([k, v]) => [importedByName.get(k), v]) : [];
             for (const [target, snapList] of snapSource) if (target && Array.isArray(snapList)) for (const sp of snapList) await kernel.snapshots.importLegacy(target.id, sp);
-            if (parsed.kv && typeof parsed.kv === "object") for (const [alias, ns, k] of BACKUP_KV_KEYS) if (parsed.kv[alias] != null) await kernel.kv.set(ns, k, parsed.kv[alias]);
+            if (parsed.kv && typeof parsed.kv === "object") { for (const [alias, ns, k] of BACKUP_KV_KEYS) if (parsed.kv[alias] != null) await kernel.kv.set(ns, k, parsed.kv[alias]); if (Array.isArray(parsed.kv.plugins) && plugins.importBackup) await plugins.importBackup(parsed.kv.plugins); }
             await refreshList(); toast(`已恢复全量备份（${parsed.characters.length} 角色 + 配置/模板/插件）`, "success");
           } else {
             showImportPreview(parsed, null, async () => { const created = await kernel.cards.importRphub(parsed, "json-import"); await refreshList(created.id); toast(`已导入角色卡：${created.data.name}`, "success"); });

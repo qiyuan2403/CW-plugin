@@ -35,6 +35,7 @@ test("v52: Route A deduplication removes duplicated plugin install blocks in sig
   const sr = fs.readFileSync(path.join(root, "src/ui/signal-renderer.js"), "utf8");
   const matches = sr.match(/installAndPersistPluginCode\(/g) || [];
   assert.ok(matches.length >= 4, `expected installAndPersistPluginCode definition + 3 callers, got ${matches.length}`);
-  const hostChecks = sr.match(/isHostShellPlugin\s*=/g) || [];
-  assert.equal(hostChecks.length, 1, "isHostShellPlugin check should exist only once inside installAndPersistPluginCode");
+  const ph = fs.readFileSync(path.join(root, "src/runtime/plugin-host.js"), "utf8");
+  const hostChecks = ph.match(/isHostShellPlugin\s*=/g) || [];
+  assert.equal(hostChecks.length, 1, "isHostShellPlugin check should exist only once inside plugin-host.js");
 });

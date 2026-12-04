@@ -12,6 +12,34 @@ const serializeCardForSandbox = (card) => card ? { id: card.id, rev: card.rev, a
 export function createPluginHost(kernel) {
   const registry = new Map(), workspaces = new Map();
   let uiBridge = null, activeWorkspaceId = null;
+  let persistChain = Promise.resolve();
+  let registerCollector = null;
+
+  const withPersistLock = (fn) => {
+    const next = persistChain.catch(() => {}).then(fn);
+    persistChain = next.then(() => {}, () => {});
+    return next;
+  };
+
+  async function readManifestUnlocked() {
+    const v2 = await kernel.kv.get("plugins", "manifest_v2");
+    if (Array.isArray(v2)) return v2;
+    // One-time transparent migration from legacy monolithic kv("plugins", "installed")
+    const legacy = await kernel.kv.get("plugins", "installed");
+    if (!Array.isArray(legacy) || !legacy.length) return [];
+    const manifest = [];
+    for (const item of legacy) {
+      if (!item?.id || !item?.code) continue;
+      await kernel.kv.set("plugins", `code:${item.id}`, String(item.code));
+      manifest.push({ id: String(item.id), active: item.active !== false, sandboxed: !!item.sandboxed, savedAt: item.savedAt || Date.now() });
+    }
+    await kernel.kv.set("plugins", "manifest_v2", manifest);
+    return manifest;
+  }
+
+  async function writeManifestUnlocked(manifest) {
+    await kernel.kv.set("plugins", "manifest_v2", manifest);
+  }
 
   const setMainWrapVisible = (visible) => {
     if (typeof document === "undefined") return;
@@ -137,7 +165,8 @@ export function createPluginHost(kernel) {
     const pid = String(id || "").trim();
     if (!pid || typeof activateFn !== "function") throw new Error("Plugin register requires (id, activateFn)");
     if (registry.has(pid)) deactivate(pid);
-    registry.set(pid, { id: pid, activateFn, active: false, handles: [], exports: null, sandboxed: false, gen: 0, activatingPromise: null });
+    registry.set(pid, { id: pid, activateFn, active: false, handles: [], exports: null, sandboxed: false, gen: 0, activatingPromise: null, lastError: null });
+    if (registerCollector) registerCollector.add(pid);
     return pid;
   }
 
@@ -255,12 +284,160 @@ export function createPluginHost(kernel) {
     return p;
   }
 
+  async function install(rawCode, { useSandbox = false, forcedId = "" } = {}) {
+    const code = String(rawCode || "").replace(/^\uFEFF/, "").trim().replace(/^<script[^>]*>\s*/i, "").replace(/\s*<\/script>$/i, "").trim();
+    if (!code) return [];
+    const isHostShellPlugin = /\bCWPluginHost\s*\.\s*register\s*\(/.test(code);
+    if (useSandbox && isHostShellPlugin) {
+      throw new Error("沙盒模式已开启，已拦截请求主壳权限的 CWPluginHost 插件；如确认信任，请取消勾选沙盒模式后重试");
+    }
+    const runSandboxed = Boolean(useSandbox);
+    return withPersistLock(async () => {
+      const touched = new Set();
+      if (runSandboxed) {
+        const pid = String(forcedId || "").trim() || `sandbox_${Date.now().toString(36)}`;
+        registerSandboxed(pid, code);
+        touched.add(pid);
+      } else {
+        const prevCollector = registerCollector;
+        registerCollector = touched;
+        try { new Function(code)(); } finally { registerCollector = prevCollector; }
+        if (!touched.size && forcedId && registry.has(forcedId)) touched.add(forcedId);
+      }
+      if (!touched.size) throw new Error("未检测到有效的插件注册（请确认脚本调用了 CWPluginHost.register）");
+
+      // Persist code + manifest atomically per plugin BEFORE activating, so reload is guaranteed durable
+      const manifest = await readManifestUnlocked();
+      const byId = new Map(manifest.map((x) => [x.id, x]));
+      const now = Date.now();
+      for (const pid of touched) {
+        await kernel.kv.set("plugins", `code:${pid}`, code);
+        byId.set(pid, { id: pid, active: true, sandboxed: runSandboxed, savedAt: now });
+      }
+      await writeManifestUnlocked([...byId.values()]);
+
+      for (const pid of touched) {
+        try {
+          await activate(pid);
+          const e = registry.get(pid);
+          if (e) e.lastError = null;
+        } catch (err) {
+          const e = registry.get(pid);
+          if (e) e.lastError = String(err?.message || err);
+          throw err;
+        }
+      }
+      return [...touched];
+    });
+  }
+
+  async function setEnabled(id, enabled) {
+    const pid = String(id || "").trim();
+    if (!pid) return false;
+    return withPersistLock(async () => {
+      const want = Boolean(enabled);
+      if (want) {
+        const entry = registry.get(pid);
+        if (!entry || typeof entry.activateFn !== "function") {
+          const code = await kernel.kv.get("plugins", `code:${pid}`);
+          if (!code) throw new Error(`Plugin code not found: ${pid}`);
+          const manifest = await readManifestUnlocked();
+          const meta = manifest.find((x) => x.id === pid);
+          if (meta?.sandboxed) registerSandboxed(pid, code);
+          else new Function(code)();
+        }
+        await activate(pid);
+        const e = registry.get(pid);
+        if (e) e.lastError = null;
+      } else {
+        deactivate(pid);
+      }
+      const manifest = await readManifestUnlocked();
+      const next = manifest.map((x) => (x.id === pid ? { ...x, active: want } : x));
+      await writeManifestUnlocked(next);
+      return want;
+    });
+  }
+
+  async function uninstall(id) {
+    const pid = String(id || "").trim();
+    if (!pid) return false;
+    return withPersistLock(async () => {
+      deactivate(pid);
+      registry.delete(pid);
+      const manifest = await readManifestUnlocked();
+      await writeManifestUnlocked(manifest.filter((x) => x.id !== pid));
+      await kernel.kv.delete("plugins", `code:${pid}`);
+      return true;
+    });
+  }
+
+  async function restoreAll() {
+    return withPersistLock(async () => {
+      const manifest = await readManifestUnlocked();
+      let restored = 0;
+      const failed = [];
+      for (const item of manifest) {
+        const pid = String(item?.id || "").trim();
+        if (!pid) continue;
+        try {
+          const code = await kernel.kv.get("plugins", `code:${pid}`);
+          if (!code) throw new Error("插件源码缺失");
+          if (item.sandboxed) registerSandboxed(pid, code);
+          else new Function(code)();
+          if (item.active !== false) await activate(pid);
+          const e = registry.get(pid);
+          if (e) e.lastError = null;
+          restored++;
+        } catch (err) {
+          const msg = String(err?.message || err || "恢复失败");
+          failed.push({ id: pid, error: msg });
+          if (!registry.has(pid)) {
+            registry.set(pid, { id: pid, activateFn: null, active: false, handles: [], exports: null, sandboxed: !!item.sandboxed, gen: 0, activatingPromise: null, lastError: msg });
+          } else {
+            registry.get(pid).lastError = msg;
+          }
+        }
+      }
+      return { restored, failed, total: manifest.length };
+    });
+  }
+
+  async function exportBackup() {
+    const manifest = await readManifestUnlocked();
+    const out = [];
+    for (const item of manifest) {
+      const code = await kernel.kv.get("plugins", `code:${item.id}`);
+      if (code) out.push({ ...item, code });
+    }
+    return out;
+  }
+
+  async function importBackup(items = []) {
+    if (!Array.isArray(items) || !items.length) return 0;
+    return withPersistLock(async () => {
+      const manifest = await readManifestUnlocked();
+      const byId = new Map(manifest.map((x) => [x.id, x]));
+      let added = 0;
+      for (const item of items) {
+        if (!item?.id || !item?.code) continue;
+        const pid = String(item.id);
+        await kernel.kv.set("plugins", `code:${pid}`, String(item.code));
+        byId.set(pid, { id: pid, active: item.active !== false, sandboxed: !!item.sandboxed, savedAt: item.savedAt || Date.now() });
+        added++;
+      }
+      await writeManifestUnlocked([...byId.values()]);
+      return added;
+    });
+  }
+
   return Object.freeze({
     attachUI: (bridge) => { uiBridge = bridge || null; },
     register, registerSandboxed, activate, deactivate,
+    install, setEnabled, uninstall, restoreAll, exportBackup, importBackup,
     unregister: (id) => { deactivate(id); return registry.delete(id); },
-    status: (id) => { const e = registry.get(id); return e ? { id: e.id, active: e.active, handles: e.handles.length } : null; },
-    list: () => [...registry.values()].map((e) => ({ id: e.id, active: e.active, handles: e.handles.length, sandboxed: !!e.sandboxed })),
+    status: (id) => { const e = registry.get(id); return e ? { id: e.id, active: e.active, handles: e.handles.length, lastError: e.lastError || null } : null; },
+    list: () => [...registry.values()].map((e) => ({ id: e.id, active: e.active, handles: e.handles.length, sandboxed: !!e.sandboxed, lastError: e.lastError || null })),
     switchWorkspace,
   });
 }

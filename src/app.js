@@ -49,20 +49,15 @@ export async function bootWorkshop({ storage, aiDriver } = {}) {
   return { kernel, plugins, aiConfigSignal };
 }
 
-export async function restorePersistedPlugins({ kernel, plugins }) {
-  const saved = await kernel.kv.get("plugins", "installed");
-  if (!Array.isArray(saved) || !saved.length) return 0;
-  let restored = 0;
-  for (const item of saved) {
-    if (!item?.code) continue;
-    try {
-      if (item.sandboxed && item.id && plugins.registerSandboxed) plugins.registerSandboxed(item.id, item.code);
-      else new Function(item.code)();
-      if (item.active !== false && item.id) await plugins.activate(item.id);
-      restored++;
-    } catch {}
+export async function restorePersistedPlugins({ plugins, onError } = {}) {
+  const res = await plugins.restoreAll();
+  if (res.failed?.length) {
+    for (const f of res.failed) {
+      if (typeof console !== "undefined" && console.error) console.error(`[plugin] restore failed (${f.id}):`, f.error);
+      if (typeof onError === "function") onError(f);
+    }
   }
-  return restored;
+  return res.restored;
 }
 
 if (typeof document !== "undefined") {
@@ -74,7 +69,7 @@ if (typeof document !== "undefined") {
     const naiCache = mountAvatarSeedGallery({ kernel, ui });
     mountNaiImageDriver({ kernel, ui, naiCache });
     for (const fn of [mountSettingsProvidersAndUiBridge, mountCoreActionsParity, mountRphubP1Parity]) fn({ kernel, ui, aiConfigSignal });
-    await restorePersistedPlugins({ kernel, plugins });
+    await restorePersistedPlugins({ kernel, plugins, onError: (f) => ui.toast(`插件 ${f.id} 恢复失败: ${f.error.slice(0, 80)}`, "error") });
     ui.refreshPluginList?.();
     let lastErrMsg = "", lastErrAt = 0;
     const reportErr = (prefix, err) => {

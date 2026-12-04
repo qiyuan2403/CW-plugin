@@ -91,3 +91,52 @@ test("Production Ideal v2-4: Unified Capability SDK exposes esc, diffText, and t
   assert.equal(typeof kernel.utils.diffText, "function");
   assert.ok(kernel.utils.tokenizeForIndex("星火协议").has("星火"));
 });
+
+test("Production Ideal v2-5: Single-source-of-truth PluginHost eliminates concurrent install races, local reinstall loss, silent restore failures, and backup wipes", async () => {
+  const { createPluginHost } = await import("../src/runtime/plugin-host.js");
+  const { restorePersistedPlugins } = await import("../src/app.js");
+  const storage = createMemoryStorageHAL();
+  const kernel = createKernel({ storage });
+  const host = createPluginHost(kernel);
+  const prevHost = globalThis.CWPluginHost;
+  globalThis.CWPluginHost = host;
+  try {
+    // 1. Concurrent install race (2 plugins installed simultaneously without awaiting)
+    const codeA = `CWPluginHost.register("plg.a", () => ({ v: 1 }));`;
+    const codeB = `CWPluginHost.register("plg.b", () => ({ v: 1 }));`;
+    await Promise.all([host.install(codeA), host.install(codeB)]);
+
+    // 2. Local reinstall/update of ALREADY-registered host plugin WITHOUT forcedId
+    const codeA2 = `CWPluginHost.register("plg.a", () => ({ v: 2 }));`;
+    const updated = await host.install(codeA2);
+    assert.deepEqual(updated, ["plg.a"]);
+
+    // 3. Importing an older backup merges plugins instead of wiping plg.a/plg.b
+    await host.importBackup([{ id: "plg.c", code: `CWPluginHost.register("plg.c", () => ({ v: 1 }));`, active: true, sandboxed: false }]);
+
+    // 4. Simulate full page reload on a fresh PluginHost
+    const host2 = createPluginHost(kernel);
+    globalThis.CWPluginHost = host2;
+    const restoredCount = await restorePersistedPlugins({ kernel, plugins: host2 });
+    assert.equal(restoredCount, 3, "All 3 plugins must survive reload");
+    assert.equal(host2.status("plg.a")?.active, true);
+    assert.equal(host2.status("plg.b")?.active, true);
+    assert.equal(host2.status("plg.c")?.active, true);
+    assert.equal(await kernel.kv.get("plugins", "code:plg.a"), codeA2, "Local reinstall must persist updated code");
+
+    // 5. Broken plugin on reload surfaces explicit error instead of silently vanishing
+    await kernel.kv.set("plugins", "code:plg.broken", `throw new Error("boom_on_boot");`);
+    const manifest = await kernel.kv.get("plugins", "manifest_v2");
+    await kernel.kv.set("plugins", "manifest_v2", [...manifest, { id: "plg.broken", active: true, sandboxed: false, savedAt: Date.now() }]);
+    const host3 = createPluginHost(kernel);
+    globalThis.CWPluginHost = host3;
+    const errs = [];
+    await restorePersistedPlugins({ kernel, plugins: host3, onError: (f) => errs.push(f) });
+    assert.equal(errs.length, 1);
+    assert.equal(errs[0].id, "plg.broken");
+    assert.ok(errs[0].error.includes("boom_on_boot"));
+    assert.ok(host3.list().find((x) => x.id === "plg.broken")?.lastError?.includes("boom_on_boot"));
+  } finally {
+    globalThis.CWPluginHost = prevHost;
+  }
+});
