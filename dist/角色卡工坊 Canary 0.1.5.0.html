@@ -2774,25 +2774,30 @@ function simulateCardWorldbook(cardData = {}, sampleText = "", { allowRecursion 
   const totalChars = hits.reduce((s, h) => s + h.chars, 0);
   return { totalEntries: entries.length, hitCount: hits.length, totalChars, approxTokens: Math.ceil(totalChars * 0.6), hits };
 }
-function verifyCardDomain(cardData = {}) {
+const VERIFY_PROFILES = Object.freeze(["rphub", "st", "core"]);
+function verifyCardDomain(cardData = {}, { profile = "rphub" } = {}) {
+  const activeProfile = VERIFY_PROFILES.includes(profile) ? profile : "rphub";
+  const isRphub = activeProfile === "rphub";
+  const isSt = activeProfile === "st";
   const issues = [];
-  const add = (severity, area, message) => issues.push({ severity, area, message });
-  for (const err of validateExportCandidate(cardData).errors) add("error", "schema", err);
+  const add = (severity, area, message, layer = "core") => issues.push({ severity, area, message, layer });
 
+  // Layer 1: Core structural & runtime-breaking checks (always enabled across all profiles)
+  for (const err of validateExportCandidate(cardData).errors) add("error", "schema", err, "core");
   const firstMes = String(cardData?.first_mes || "");
-  if (!String(cardData?.name || "").trim()) add("error", "card", "角色卡名称 name 为空");
-  if (!firstMes.trim()) {
-    add("warning", "first_mes", "开场白 first_mes 为空");
-  } else {
+  if (!String(cardData?.name || "").trim()) add("error", "card", "角色卡名称 name 为空", "core");
+  if (!firstMes.trim() && (isRphub || isSt)) {
+    add("warning", "first_mes", "开场白 first_mes 为空", "profile");
+  } else if (firstMes.trim() && isRphub) {
     const oq = (firstMes.match(/『/g) || []).length, cq = (firstMes.match(/』/g) || []).length;
-    if (oq !== cq) add("error", "first_mes", `开场白全角对白括号不配对：『(${oq}) vs 』(${cq})`);
+    if (oq !== cq) add("error", "first_mes", `开场白全角对白括号不配对：『(${oq}) vs 』(${cq})`, "profile");
     const op = (firstMes.match(/（/g) || []).length, cp = (firstMes.match(/）/g) || []).length;
-    if (op !== cp) add("error", "first_mes", `开场白全角心理括号不配对：（(${op}) vs ）(${cp})`);
-    if (oq > 0 && /[“”]/.test(firstMes)) add("warning", "first_mes", "开场白混用了普通中文引号 “” 与全角对白括号 『』");
+    if (op !== cp) add("error", "first_mes", `开场白全角心理括号不配对：（(${op}) vs ）(${cp})`, "profile");
+    if (oq > 0 && /[“”]/.test(firstMes)) add("warning", "first_mes", "开场白混用了普通中文引号 “” 与全角对白括号 『』", "profile");
   }
 
   const wiList = Array.isArray(cardData?.worldInfo) ? cardData.worldInfo : [];
-  let hasStyleEntry = false, constantWiChars = 0, dynamicWiChars = 0;
+  let hasStyleEntry = false, constantWiChars = 0, dynamicWiChars = 0, deadEntryCount = 0;
   const seenOrders = new Set();
   wiList.forEach((raw, idx) => {
     const e = normalizeWorldbookEntry(raw), pos = exportWorldbookPosition(e.position), label = e.comment || e.name || `#${idx + 1}`;
@@ -2801,39 +2806,78 @@ function verifyCardDomain(cardData = {}) {
       if (e.constant) constantWiChars += len; else dynamicWiChars += len;
     }
     if (e.comment === "样式规范" && e.enabled !== false && e.constant) hasStyleEntry = true;
-    if (!VERIFY_ALLOWED_WI_POSITIONS.has(pos)) add("error", "worldInfo", `世界书「${label}」使用了不允许的位置 ${pos}（仅允许 before_char/after_char/at_depth）`);
-    if ((pos === "before_char" || pos === "after_char") && !e.constant) add("warning", "worldInfo", `世界书「${label}」位置为 ${pos}，但 constant 为 false`);
-    if (pos === "at_depth" && !e.constant && !e.keys?.length) add("error", "worldInfo", `世界书「${label}」为 at_depth 非常驻条目，但缺少触发关键词 keys`);
-    if (seenOrders.has(e.order)) add("warning", "worldInfo", `世界书「${label}」的排序权重 order=${e.order} 与其他条目重复`);
+    if (e.enabled !== false && !e.constant && !e.keys?.length) {
+      deadEntryCount++;
+      if (isRphub && pos === "at_depth") add("error", "worldInfo", `世界书「${label}」为 at_depth 非常驻条目，但缺少触发关键词 keys`, "core");
+      else add("error", "worldInfo", `世界书「${label}」为非常驻条目，但缺少触发关键词 keys（永远无法触发）`, "core");
+    }
+    if (isRphub) {
+      if (!VERIFY_ALLOWED_WI_POSITIONS.has(pos)) add("error", "worldInfo", `世界书「${label}」使用了不允许的位置 ${pos}（仅允许 before_char/after_char/at_depth）`, "profile");
+      if ((pos === "before_char" || pos === "after_char") && !e.constant) add("warning", "worldInfo", `世界书「${label}」位置为 ${pos}，但 constant 为 false`, "profile");
+    }
+    if ((isRphub || isSt) && seenOrders.has(e.order)) add("warning", "worldInfo", `世界书「${label}」的排序权重 order=${e.order} 与其他条目重复`, "profile");
     seenOrders.add(e.order);
   });
-  if (wiList.length > 0 && !hasStyleEntry) add("warning", "worldInfo", "未检测到启用的常驻「样式规范」世界书条目");
+  if (isRphub && wiList.length > 0 && !hasStyleEntry) add("warning", "worldInfo", "未检测到启用的常驻「样式规范」世界书条目", "profile");
 
   const rxList = Array.isArray(cardData?.regexScripts) ? cardData.regexScripts : [];
   let renderedFirstMes = firstMes, appliedCount = 0;
   rxList.forEach((r, idx) => {
     const name = r?.scriptName || r?.name || `#${idx + 1}`;
-    if (r?.markdownOnly && r?.promptOnly) add("error", "regexScripts", `正则「${name}」同时启用了 markdownOnly 与 promptOnly`);
+    if (r?.markdownOnly && r?.promptOnly) add("error", "regexScripts", `正则「${name}」同时启用了 markdownOnly 与 promptOnly`, "core");
     const rawFind = r?.findRegex || r?.regex || "";
-    if (!rawFind) { add("warning", "regexScripts", `正则「${name}」表达式为空`); return; }
+    if (!rawFind) { add("warning", "regexScripts", `正则「${name}」表达式为空`, "core"); return; }
     const parts = getRegexParts(rawFind), mod = normalizeRegexModifiers(parts.pattern, r?.flags || parts.flags || "g");
-    try { new RegExp(mod.pattern, mod.flags); } catch (err) { add("error", "regexScripts", `正则「${name}」语法无效：${err.message}`); return; }
-    if (VERIFY_EMOJI_RE.test(String(r?.replaceString ?? r?.replacement ?? ""))) add("warning", "regexScripts", `正则「${name}」替换模板包含 Emoji`);
+    try { new RegExp(mod.pattern, mod.flags); } catch (err) { add("error", "regexScripts", `正则「${name}」语法无效：${err.message}`, "core"); return; }
+    if (isPotentiallyUnsafeRegex(mod.pattern)) add("error", "regexScripts", `正则「${name}」存在潜在灾难性回溯（ReDoS）风险`, "core");
+    if (isRphub && VERIFY_EMOJI_RE.test(String(r?.replaceString ?? r?.replacement ?? ""))) add("warning", "regexScripts", `正则「${name}」替换模板包含 Emoji`, "profile");
     if (!r?.disabled && r?.enabled !== false && r?.markdownOnly !== false && firstMes) {
       const before = renderedFirstMes;
       renderedFirstMes = applySafeRegex(renderedFirstMes, r);
       if (renderedFirstMes !== before) appliedCount++;
-      if (before.length > 20 && !renderedFirstMes.trim()) add("error", "regexScripts", `正则「${name}」将开场白渲染结果清空（可能丢失 $1）`);
+      if (before.length > 20 && !renderedFirstMes.trim()) add("error", "regexScripts", `正则「${name}」将开场白渲染结果清空（可能丢失 $1）`, "core");
     }
   });
+  const unclosedTags = appliedCount > 0 ? detectUnclosedHtmlTags(renderedFirstMes) : [];
+  if (unclosedTags.length) add("warning", "regexScripts", `开场白经正则渲染后存在未闭合 HTML 标签：${unclosedTags.map((t) => `<${t}>`).join(", ")}`, "core");
 
   const coreChars = ["description", "personality", "scenario", "system_prompt"].reduce((s, k) => s + String(cardData?.[k] || "").length, firstMes.length);
+  const coreIssues = issues.filter((i) => i.layer === "core");
+  const profileIssues = issues.filter((i) => i.layer === "profile");
+  const coreErrorCount = coreIssues.filter((i) => i.severity === "error").length;
   const errorCount = issues.filter((i) => i.severity === "error").length;
   const warningCount = issues.filter((i) => i.severity === "warning").length;
   return {
-    ok: errorCount === 0, errorCount, warningCount, issues,
+    ok: errorCount === 0, profile: activeProfile, errorCount, warningCount,
+    coreErrorCount, profileIssueCount: profileIssues.length,
+    issues, coreIssues, profileIssues, unclosedTags, deadEntryCount,
     regexPreview: { scriptCount: rxList.length, appliedCount, inputLen: firstMes.length, outputLen: renderedFirstMes.length, unchanged: renderedFirstMes === firstMes },
     budget: { coreChars, constantWiChars, dynamicWiChars, alwaysActiveChars: coreChars + constantWiChars, approxAlwaysActiveTokens: Math.ceil((coreChars + constantWiChars) * 0.6) },
+  };
+}
+function computeCardPatchDeltaCheck(prevCardData = {}, nextCardData = {}, { profile = "rphub" } = {}) {
+  const before = verifyCardDomain(prevCardData, { profile });
+  const after = verifyCardDomain(nextCardData, { profile });
+  const prevKeys = new Set(before.issues.map((i) => `${i.layer}|${i.severity}|${i.area}|${i.message}`));
+  const afterKeys = new Set(after.issues.map((i) => `${i.layer}|${i.severity}|${i.area}|${i.message}`));
+  const newIssues = after.issues.filter((i) => !prevKeys.has(`${i.layer}|${i.severity}|${i.area}|${i.message}`));
+  const newCoreErrors = newIssues.filter((i) => i.layer === "core" && i.severity === "error");
+  const newProfileIssues = newIssues.filter((i) => i.layer === "profile");
+  const resolvedCount = before.issues.filter((i) => !afterKeys.has(`${i.layer}|${i.severity}|${i.area}|${i.message}`)).length;
+  const alwaysActiveTokensDelta = (after.budget.approxAlwaysActiveTokens || 0) - (before.budget.approxAlwaysActiveTokens || 0);
+  const deadEntryDelta = (after.deadEntryCount || 0) - (before.deadEntryCount || 0);
+  const wipedOut = after.regexPreview.inputLen > 12 && after.regexPreview.outputLen === 0;
+  return {
+    profile: after.profile,
+    ok: newCoreErrors.length === 0 && !wipedOut && after.unclosedTags.length === 0,
+    newCoreErrors,
+    newProfileIssues,
+    resolvedCount,
+    alwaysActiveTokensDelta,
+    approxAlwaysActiveTokens: after.budget.approxAlwaysActiveTokens,
+    deadEntryDelta,
+    unclosedTags: after.unclosedTags,
+    wipedOut,
   };
 }
 
@@ -2923,7 +2967,7 @@ function assembleCardPromptStack(cardData = {}, sampleText = "", opts = {}) {
     cacheBustWarnings, blocks: annotated,
   };
 }
-exports.simulateCardWorldbook = simulateCardWorldbook; exports.verifyCardDomain = verifyCardDomain; exports.simulateRegexPipeline = simulateRegexPipeline; exports.assembleCardPromptStack = assembleCardPromptStack;
+exports.simulateCardWorldbook = simulateCardWorldbook; exports.VERIFY_PROFILES = VERIFY_PROFILES; exports.verifyCardDomain = verifyCardDomain; exports.computeCardPatchDeltaCheck = computeCardPatchDeltaCheck; exports.simulateRegexPipeline = simulateRegexPipeline; exports.assembleCardPromptStack = assembleCardPromptStack;
 },
 14: function(exports, __req) {
 /* src/kernel/rphub-source-index.js */
@@ -4415,7 +4459,7 @@ const { createSecretVault } = __req(4);
 const { exportRphubCard, normalizeRphubImport } = __req(5);
 const { TARGET_FIELDS, flexMatch, replaceFirst, extractBalancedJson, fixAndParse, diffText, compactDiffParts } = __req(11);
 const { esc } = __req(12);
-const { simulateCardWorldbook, verifyCardDomain, simulateRegexPipeline, assembleCardPromptStack } = __req(13);
+const { simulateCardWorldbook, verifyCardDomain, computeCardPatchDeltaCheck, simulateRegexPipeline, assembleCardPromptStack } = __req(13);
 const { createRphubSourceIndex } = __req(14);
 const { createWorkspaceNamespaceStore, createMarkdownSkillsStore } = __req(15);
 const { hydrateMerkleManifest, diffMerkleManifests } = __req(16);
@@ -4716,7 +4760,9 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
   });
 
   const verify = Object.freeze({
-    card: async (id) => verifyCardDomain((await requireCard(id)).data),
+    card: async (id, opts = {}) => verifyCardDomain((await requireCard(id)).data, opts),
+    checkData: (cardData, opts = {}) => verifyCardDomain(cardData, opts),
+    deltaCheck: (prevData, nextData, opts = {}) => computeCardPatchDeltaCheck(prevData, nextData, opts),
     regex: async (id, sampleText = "") => simulateRegexPipeline((await requireCard(id)).data, sampleText),
     promptStack: async (id, sampleText = "", opts = {}) => assembleCardPromptStack((await requireCard(id)).data, sampleText, opts),
   });
@@ -5180,7 +5226,7 @@ function createPluginHost(kernel) {
       "cards.read": async (cid) => serializeCardForSandbox(await ctx.cards.read(cid)),
       "worldbook.query": (cid, kw) => ctx.worldbook.query(cid, kw),
       "worldbook.simulate": (cid, txt, opts) => ctx.worldbook.simulate(cid, txt, opts),
-      "verify.card": (cid) => ctx.verify.card(cid),
+      "verify.card": (cid, opts) => ctx.verify.card(cid, opts),
       "verify.regex": (cid, txt) => ctx.verify.regex(cid, txt),
       "verify.promptStack": (cid, txt, opts) => ctx.verify.promptStack(cid, txt, opts),
       "rphubSource.status": () => ctx.rphubSource.status(),

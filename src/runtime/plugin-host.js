@@ -183,7 +183,7 @@ export function createPluginHost(kernel) {
       "cards.read": async (cid) => serializeCardForSandbox(await ctx.cards.read(cid)),
       "worldbook.query": (cid, kw) => ctx.worldbook.query(cid, kw),
       "worldbook.simulate": (cid, txt, opts) => ctx.worldbook.simulate(cid, txt, opts),
-      "verify.card": (cid) => ctx.verify.card(cid),
+      "verify.card": (cid, opts) => ctx.verify.card(cid, opts),
       "verify.regex": (cid, txt) => ctx.verify.regex(cid, txt),
       "verify.promptStack": (cid, txt, opts) => ctx.verify.promptStack(cid, txt, opts),
       "rphubSource.status": () => ctx.rphubSource.status(),

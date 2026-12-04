@@ -4,7 +4,7 @@ import { createSecretVault } from "./secret-vault.js";
 import { exportRphubCard, normalizeRphubImport } from "./compat/rphub-profile.js";
 import { TARGET_FIELDS, flexMatch, replaceFirst, extractBalancedJson, fixAndParse, diffText, compactDiffParts } from "./patch-engine.js";
 import { esc } from "./esc.js";
-import { simulateCardWorldbook, verifyCardDomain, simulateRegexPipeline, assembleCardPromptStack } from "./card-verifier.js";
+import { simulateCardWorldbook, verifyCardDomain, computeCardPatchDeltaCheck, simulateRegexPipeline, assembleCardPromptStack } from "./card-verifier.js";
 import { createRphubSourceIndex } from "./rphub-source-index.js";
 import { createWorkspaceNamespaceStore, createMarkdownSkillsStore } from "./workspace-ns.js";
 import { hydrateMerkleManifest, diffMerkleManifests } from "./merkle-store.js";
@@ -306,7 +306,9 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
   });
 
   const verify = Object.freeze({
-    card: async (id) => verifyCardDomain((await requireCard(id)).data),
+    card: async (id, opts = {}) => verifyCardDomain((await requireCard(id)).data, opts),
+    checkData: (cardData, opts = {}) => verifyCardDomain(cardData, opts),
+    deltaCheck: (prevData, nextData, opts = {}) => computeCardPatchDeltaCheck(prevData, nextData, opts),
     regex: async (id, sampleText = "") => simulateRegexPipeline((await requireCard(id)).data, sampleText),
     promptStack: async (id, sampleText = "", opts = {}) => assembleCardPromptStack((await requireCard(id)).data, sampleText, opts),
   });

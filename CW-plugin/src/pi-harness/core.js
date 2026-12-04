@@ -134,7 +134,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
     agentsDraftGlobal: "", agentsDraftNs: "", agentsDraftCard: "", inputDraft: "",
     lastIsDesktop: typeof window !== "undefined" ? window.innerWidth >= 860 : true,
     aiMutating: false, lastKnownData: null, recentTools: [],
-    approvalMode: "auto-edit", toolExecutionMode: "parallel", queueMode: "all",
+    approvalMode: "auto-edit", verifyProfile: "rphub", toolExecutionMode: "parallel", queueMode: "all",
     planSteps: [], slashMenuOpen: false, slashMenuIdx: 0, nativeToolsUnsupported: false,
   };
 
@@ -326,6 +326,33 @@ function createProductionIdealCore(ctx, hooks = {}) {
     return card ? fn(card, args, runCtx) : { ok: false, error: "NO_ACTIVE_CARD" };
   };
 
+  function applyPatchListToCardData(baseData, picked) {
+    const nextData = structuredClone(baseData || {});
+    const wbDeleteIdxs = new Set(), rxDeleteIdxs = new Set();
+    if (!Array.isArray(nextData.regexScripts)) nextData.regexScripts = [];
+    if (!Array.isArray(nextData.worldInfo)) nextData.worldInfo = [];
+    for (const p of picked) {
+      if (p.type === "depth_prompt" && p.depthPrompt) nextData.depth_prompt = p.depthPrompt;
+      else if (p.type === "worldbook") {
+        const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.worldInfo, { uid: p.wbUid, index: p.wbIndex });
+        if (p.action === "delete" && resolvedIdx >= 0) wbDeleteIdxs.add(resolvedIdx);
+        else if (resolvedIdx >= 0) Object.assign(nextData.worldInfo[resolvedIdx], { comment: p.comment, keys: p.keys, content: p.content, enabled: p.enabled });
+        else nextData.worldInfo.push({ id: Date.now(), uid: p.wbUid || uid("wb"), comment: p.comment, keys: p.keys, secondary_keys: [], content: p.content, enabled: p.enabled, constant: false, selective: true, order: 100, position: "before_char" });
+      } else if (p.type === "regex") {
+        const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.regexScripts, { uid: p.rxUid, index: p.rxIndex }, "rx");
+        if (p.action === "delete" && resolvedIdx >= 0) rxDeleteIdxs.add(resolvedIdx);
+        else if (resolvedIdx >= 0) Object.assign(nextData.regexScripts[resolvedIdx], p.rxObj);
+        else if (p.rxObj) nextData.regexScripts.push({ id: p.rxUid || uid("rx"), placement: [2], ...p.rxObj });
+      } else if (p.type === "field") {
+        const m = p.mode === "replace" && p.find ? flexFind(nextData[p.field] || "", p.find) : { ok: false };
+        nextData[p.field] = m.ok ? String(nextData[p.field]).replace(m.matched, () => String(p.replace ?? "")) : p.after;
+      }
+    }
+    if (wbDeleteIdxs.size) nextData.worldInfo = nextData.worldInfo.filter((_, i) => !wbDeleteIdxs.has(i));
+    if (rxDeleteIdxs.size) nextData.regexScripts = nextData.regexScripts.filter((_, i) => !rxDeleteIdxs.has(i));
+    return nextData;
+  }
+
   const tools = {
     inspect_index: withScopedCard((card) => {
       const fields = Object.fromEntries(ALL_TEXT_FIELDS.map((f) => { const v = String(card.data[f.key] || ""); return [f.key, { label: f.label, chars: v.length, preview: v.slice(0, 72) }]; }));
@@ -432,8 +459,18 @@ function createProductionIdealCore(ctx, hooks = {}) {
           if (before !== after) pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "field", field, label: fieldLabel(field), mode, find: matchedFind, replace: raw.replace, value: after, before, after, diff: myersLineDiff(before, after), selected: true });
         }
       }
+      let preApplyCheck = null;
+      if (added.length && typeof ctx.verify?.deltaCheck === "function") {
+        try {
+          const simulatedNext = applyPatchListToCardData(card.data, added);
+          preApplyCheck = ctx.verify.deltaCheck(card.data, simulatedNext, { profile: state.verifyProfile || "rphub" });
+        } catch {}
+      }
       if (added.length) recordToolActivity("card.stage_patch", `已暂存 ${added.length} 项修改，未写入角色卡`, "待确认");
-      return { ok: added.length > 0 || !errors.length, batchId, stagedCount: added.length, totalPending: stagedList.length, stagedItems: added.map((p) => ({ id: p.id, label: p.label, diff: p.diff, before: p.before, after: p.after })), errors, summary: added.length ? `已暂存 ${added.length} 项修改（当前共 ${stagedList.length} 项待确认）。` : `未暂存任何修改：${errors.map((e) => `${e.field}:${e.reason}`).join("；") || "内容无变化"}` };
+      const checkSuffix = preApplyCheck
+        ? `（体检：常驻 Token ${preApplyCheck.alwaysActiveTokensDelta >= 0 ? "+" : ""}${preApplyCheck.alwaysActiveTokensDelta}${preApplyCheck.newCoreErrors.length ? `，新增 ${preApplyCheck.newCoreErrors.length} 项硬错误` : "，0 新增硬错误"}${preApplyCheck.unclosedTags.length ? `，未闭合标签 ${preApplyCheck.unclosedTags.join("/")}` : ""}）`
+        : "";
+      return { ok: added.length > 0 || !errors.length, batchId, stagedCount: added.length, totalPending: stagedList.length, preApplyCheck, stagedItems: added.map((p) => ({ id: p.id, label: p.label, diff: p.diff, before: p.before, after: p.after })), errors, summary: added.length ? `已暂存 ${added.length} 项修改（当前共 ${stagedList.length} 项待确认）${checkSuffix}` : `未暂存任何修改：${errors.map((e) => `${e.field}:${e.reason}`).join("；") || "内容无变化"}` };
     }, { bypassCache: true }),
 
     apply_staged_patches: withScopedCard(async (card, { batchId } = {}, runCtx = null) => {
@@ -442,29 +479,8 @@ function createProductionIdealCore(ctx, hooks = {}) {
       state.aiMutating = true;
       try {
         state.lastSnapId = (await ctx.snapshots.create(card.id, "pi-before-stage-apply"))?.id || null;
-        const nextData = structuredClone(card.data), appliedBatches = new Set(), wbDeleteIdxs = new Set(), rxDeleteIdxs = new Set();
-        if (!Array.isArray(nextData.regexScripts)) nextData.regexScripts = [];
-        if (!Array.isArray(nextData.worldInfo)) nextData.worldInfo = [];
-        for (const p of picked) {
-          if (p.batchId) appliedBatches.add(p.batchId);
-          if (p.type === "depth_prompt" && p.depthPrompt) nextData.depth_prompt = p.depthPrompt;
-          else if (p.type === "worldbook") {
-            const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.worldInfo, { uid: p.wbUid, index: p.wbIndex });
-            if (p.action === "delete" && resolvedIdx >= 0) wbDeleteIdxs.add(resolvedIdx);
-            else if (resolvedIdx >= 0) Object.assign(nextData.worldInfo[resolvedIdx], { comment: p.comment, keys: p.keys, content: p.content, enabled: p.enabled });
-            else nextData.worldInfo.push({ id: Date.now(), uid: p.wbUid || uid("wb"), comment: p.comment, keys: p.keys, secondary_keys: [], content: p.content, enabled: p.enabled, constant: false, selective: true, order: 100, position: "before_char" });
-          } else if (p.type === "regex") {
-            const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.regexScripts, { uid: p.rxUid, index: p.rxIndex }, "rx");
-            if (p.action === "delete" && resolvedIdx >= 0) rxDeleteIdxs.add(resolvedIdx);
-            else if (resolvedIdx >= 0) Object.assign(nextData.regexScripts[resolvedIdx], p.rxObj);
-            else if (p.rxObj) nextData.regexScripts.push({ id: p.rxUid || uid("rx"), placement: [2], ...p.rxObj });
-          } else if (p.type === "field") {
-            const m = p.mode === "replace" && p.find ? flexFind(nextData[p.field] || "", p.find) : { ok: false };
-            nextData[p.field] = m.ok ? String(nextData[p.field]).replace(m.matched, () => String(p.replace ?? "")) : p.after;
-          }
-        }
-        if (wbDeleteIdxs.size) nextData.worldInfo = nextData.worldInfo.filter((_, i) => !wbDeleteIdxs.has(i));
-        if (rxDeleteIdxs.size) nextData.regexScripts = nextData.regexScripts.filter((_, i) => !rxDeleteIdxs.has(i));
+        const appliedBatches = new Set(picked.map((p) => p.batchId).filter(Boolean));
+        const nextData = applyPatchListToCardData(card.data, picked);
         const updated = await ctx.cards.commit(card.id, card.rev, nextData, { reason: "harness-agent:stage-apply", skipSnapshot: true });
         runCtx?._stepReadCache?.clear();
         if (card.id === state.cardId) { state.card = updated; state.lastKnownData = structuredClone(updated.data); }
@@ -554,11 +570,12 @@ function createProductionIdealCore(ctx, hooks = {}) {
       return { ok: true, summary: `触发 ${sim.hitCount}/${sim.totalEntries} 条（共 ${sim.totalChars} 字，约 ${sim.approxTokens} tokens）`, ...sim };
     }),
 
-    verify_card: withScopedCard(async (card) => {
+    verify_card: withScopedCard(async (card, { profile } = {}) => {
       if (typeof ctx.verify?.card !== "function") return { ok: false, error: "VERIFY_NOT_SUPPORTED" };
-      const report = await ctx.verify.card(card.id);
-      recordToolActivity("card.verify", `${report.ok ? "通过" : "发现错误"} · ${report.errorCount} 错 / ${report.warningCount} 警告`);
-      return { ok: true, summary: `${report.ok ? "校验通过" : "存在阻塞错误"}：${report.errorCount} 错 / ${report.warningCount} 警告（常驻约 ${report.budget?.approxAlwaysActiveTokens ?? 0} tokens）`, ...report };
+      const useProfile = profile || state.verifyProfile || "rphub";
+      const report = await ctx.verify.card(card.id, { profile: useProfile });
+      recordToolActivity("card.verify", `${report.ok ? "通过" : "发现错误"}(${useProfile}) · ${report.coreErrorCount ?? report.errorCount} 硬错 / ${report.profileIssueCount ?? report.warningCount} 生态项`);
+      return { ok: true, summary: `${report.ok ? "校验通过" : "存在阻塞错误"}(${useProfile})：${report.coreErrorCount ?? report.errorCount} 硬错 / ${report.profileIssueCount ?? report.warningCount} 生态项（总 ${report.errorCount} 错 / ${report.warningCount} 警，常驻约 ${report.budget?.approxAlwaysActiveTokens ?? 0} tokens）`, ...report };
     }),
 
     test_regex_render: withScopedCard(async (card, { text = "", viewportWidth = 390, captureScreenshot = false } = {}) => {
@@ -991,6 +1008,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
           const tNode = store.appendNode(runCtx.sessionId, {
             role: "tool", toolName: c.tool === "stage_patch" ? "card.stage_patch" : c.tool, toolCallId: nativeCalls.length ? c.id : null,
             batchId: result.batchId || null, text: toolSummary, inlineDiffs: Array.isArray(result.stagedItems) ? result.stagedItems : [],
+            preApplyCheck: result.preApplyCheck || null,
             llmContent: splitRes.llmContent, uiDetails: splitRes.uiDetails, shotId: result?.screenshot?.ok ? result.screenshot.id : null,
             statusText: result.autoApplied ? "已写入" : isStage ? "待确认" : result.ok ? "完成" : "失败",
             statusCls: result.autoApplied ? "ok" : isStage ? "warn" : result.ok ? "ok" : "warn", isStagePatch: isStage,
