@@ -237,16 +237,13 @@ export function mountCoreActionsParity({ kernel, ui, aiConfigSignal }) {
       const val = el.dataset.target || el.dataset.val;
       document.querySelectorAll("[data-action='preset-sub']").forEach((b) => b.classList.toggle("active", b === el));
       if (val && byId(val)) byId(val).classList.toggle("open");
-      else if (val) {
-        const listEl = byId("preset-list"), fwEl = byId("s-fw-wrap") || byId("preset-fw-wrap");
-        if (listEl) listEl.classList.toggle("hidden", val === "manage");
-        if (fwEl) fwEl.classList.toggle("hidden", val !== "manage");
-      }
+      renderFrameworks();
     },
     "ext-sub": (el) => {
       const val = el.dataset.target || el.dataset.val;
       document.querySelectorAll("[data-action='ext-sub']").forEach((b) => b.classList.toggle("active", b === el));
       if (val && byId(val)) byId(val).classList.toggle("open");
+      renderExtPrompts();
     },
     "add-ext-prompt": async () => { extPrompts.push({ id: `ext_${Date.now()}`, name: `提取提示词 ${extPrompts.length + 1}`, enabled: true, content: "" }); await kernel.kv.set("presets", "ext_prompts", extPrompts); renderExtPrompts(); ui.toast("已添加提取提示词"); },
     "add-profile": async () => {

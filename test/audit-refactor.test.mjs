@@ -264,3 +264,38 @@ test("Refactor-B3-2: model-catalog manual maxTokens=0 overrides builtin family d
   assert.equal(meta.maxTokens, 0);
   assert.equal(meta.source, "manual");
 });
+
+test("Refactor-B4-1: search-index matches ASCII substrings & single CJK chars, and unbinds deleted cards from workspaces", async () => {
+  const kernel = createKernel({ storage: createMemoryStorageHAL() });
+  const card = await kernel.cards.create({ name: "魔法学院", description: "character specialization protocol" });
+  const ns = await kernel.workspaces.create("测试项目");
+  await kernel.workspaces.bindCard(ns.id, card.id);
+
+  const subEn = await kernel.search.query("char");
+  assert.equal(subEn.hits.length, 1, "ASCII substring 'char' must match 'character'");
+  const singleCjk = await kernel.search.query("魔");
+  assert.equal(singleCjk.hits.length, 1, "single CJK char '魔' must match '魔法学院'");
+
+  await kernel.cards.remove(card.id);
+  const afterDel = await kernel.workspaces.get(ns.id);
+  assert.deepEqual(afterDel.cardIds, [], "cards.remove must unbind deleted cardId from workspaces");
+  const afterSearch = await kernel.search.query("character");
+  assert.equal(afterSearch.hits.length, 0);
+});
+
+test("Refactor-B4-2: parseFindReplaceDiffs preserves markdown ### heading when not a field name & skills.upsert rejects name collision", async () => {
+  const { parseFindReplaceDiffs } = await import("../src/kernel/patch-engine.js");
+  const cardData = { description: "### 背景设定\n旧段落内容" };
+  const raw = "<<<<<<<FIND\n### 背景设定\n旧段落内容\n<<<<<<<END\n### 背景设定\n新段落内容\n<<<<<<<REPLACE";
+  const ops = parseFindReplaceDiffs(raw, cardData);
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].find, "### 背景设定\n旧段落内容");
+
+  const kernel = createKernel({ storage: createMemoryStorageHAL() });
+  const s1 = await kernel.skills.upsert({ name: "skill-a", content: "A" });
+  const s2 = await kernel.skills.upsert({ name: "skill-b", content: "B" });
+  await assert.rejects(() => kernel.skills.upsert({ id: s2.id, name: "skill-a", content: "B2" }), /SKILL_NAME_CONFLICT/);
+  const list = await kernel.skills.list();
+  assert.equal(list.length, 2, "rejected rename must not delete the existing skill");
+  assert.ok(list.some((x) => x.id === s1.id));
+});

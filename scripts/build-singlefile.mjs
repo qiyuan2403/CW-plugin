@@ -100,7 +100,7 @@ for (const { code } of ordered) {
 const missingIds = [];
 for (const { abs, code } of ordered) {
   const rel = path.relative(root, abs);
-  for (const pat of [/getElementById\(\s*["']([A-Za-z0-9_-]+)["']\s*\)/g, /(?:^|[^\w$])\$\(\s*["']#?([A-Za-z0-9_-]+)["']\s*\)/g, /querySelector\(\s*["']#([A-Za-z0-9_-]+)["']\s*\)/g]) {
+  for (const pat of [/getElementById\(\s*["']([A-Za-z0-9_-]+)["']\s*\)/g, /(?:^|[^\w$])(?:\$|byId)\(\s*["']#?([A-Za-z0-9_-]+)["']\s*\)/g, /querySelector\(\s*["']#([A-Za-z0-9_-]+)["']\s*\)/g]) {
     for (const m of code.matchAll(pat)) if (!definedIds.has(m[1])) missingIds.push(`#${m[1]} in ${rel}`);
   }
 }

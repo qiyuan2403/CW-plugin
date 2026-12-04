@@ -13,15 +13,15 @@
   --accent-soft: rgba(232,200,160,0.08); --accent-mid: rgba(232,200,160,0.16); --accent-str: rgba(232,200,160,0.26);
   --accent-fg: #000000; --tx: #F0E6DC; --tx2: rgba(240,230,220,0.62); --tx3: rgba(240,230,220,0.36); --tx4: rgba(240,230,220,0.18);
   --bd: rgba(232,200,160,0.12); --bd2: rgba(232,200,160,0.26); --bd3: rgba(232,200,160,0.40); --sh1: none; --sh2: none; --sh3: none;
-  --err: #E8C8A0; --err-s: rgba(232,200,160,0.10); --ok: #E8C8A0; --ok-s: rgba(232,200,160,0.10); --warn: #E8C8A0;
-  --warn-s: rgba(232,200,160,0.10); --hd-bg: rgba(0,0,0,0.92); --sb-bg: rgba(0,0,0,0.96); --overlay: rgba(0,0,0,0.58);
+  --err: #F28B82; --err-s: rgba(242,139,130,0.12); --ok: #81C995; --ok-s: rgba(129,201,149,0.12); --warn: #FDD663;
+  --warn-s: rgba(253,214,99,0.12); --hd-bg: rgba(0,0,0,0.92); --sb-bg: rgba(0,0,0,0.96); --overlay: rgba(0,0,0,0.58);
   --toast-bg: #E8C8A0; --toast-tx: #000000;
 }
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; height: 100%; }
 body {
   font-family: -apple-system,"SF Pro Display","PingFang SC","Helvetica Neue","Noto Sans SC",system-ui,sans-serif; font-size: 14px;
-  line-height: 1.5; color: var(--tx); background: var(--bg); height: 100vh; height: 100dvh; height: 100svh; overflow: hidden;
+  line-height: 1.5; color: var(--tx); background: var(--bg); height: 100vh; height: 100svh; height: 100dvh; overflow: hidden;
   display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
   letter-spacing: 0.01em; transition: background-color 0.35s ease, color 0.35s ease;
 }
@@ -299,7 +299,7 @@ button { cursor: pointer; }
 .flex-wrap { flex-wrap: wrap; }
 .shrink-0 { flex-shrink: 0; }
 .w-full { width: 100%; }
-.app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; height: 100svh; overflow: hidden; }
+.app { display: flex; flex-direction: column; height: 100vh; height: 100svh; height: 100dvh; overflow: hidden; }
 .header {
   position: sticky; top: 0; z-index: 100; height: 56px; min-height: 56px; display: flex; align-items: center; padding: 0 16px;
   background: var(--hd-bg); border-bottom: 1px solid var(--bd); box-shadow: var(--sh1); gap: 8px; flex-shrink: 0;

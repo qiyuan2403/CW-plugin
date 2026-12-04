@@ -68,23 +68,26 @@ await cw.ui.toast("已读取：" + (card?.data?.name || "无"));
   ctx.verify.card(id)                      -> Promise<{ ok, errorCount, warningCount, issues, regexPreview, budget }>
   ctx.verify.regex(id, sampleText?)        -> Promise<{ scriptCount, appliedCount, matchedScripts, wipedOut, unclosedTags, renderedHtml }>
   ctx.verify.promptStack(id, text?, opts?) -> Promise<{ blockCount, totalApproxTokens, staticPrefixRatio, cacheBustWarnings, blocks }>
-  ctx.rphubSource.status() / probeUpdate() / sync() / importLocal(name, text) / search(q, opts?)
-  ctx.workspaces.list() / getActive() / create(name) / addRef(nsId, ref) / searchRefs(q, opts?)
+  ctx.rphubSource.status() / probeUpdate() / sync() / importLocal(name, text) / search(q, opts?) / clear()
+  ctx.workspaces.list() / get(id) / getActiveId() / getActive() / setActive(id) / create(name) / rename(id, name) / remove(id)
+  ctx.workspaces.bindCard(nsId, cardId) / unbindCard(nsId, cardId) / getGrants(nsId) / setGrant(nsId, scope, granted)
+  ctx.workspaces.addRef(nsId, ref) / updateRef(nsId, refId, patch) / getRef(nsId, refId) / removeRef(nsId, refId) / searchRefs(q, opts?)
   ctx.skills.list() / getCatalog() / load(name) / upsert(sk) / importMarkdown(md) / toggle(id) / remove(id)
-  ctx.snapshots.create(cardId, reason?)
-  ctx.snapshots.list(cardId)
-  ctx.snapshots.rollback(cardId, snapId)
+  ctx.snapshots.create(cardId, reason?) / list(cardId) / listMetaOnly(cardId) / diff(cardId, a, b) / rollback(cardId, snapId) / stats(cardId)
+  ctx.search.query(q, opts?) / persistNow() / stats()
+  ctx.utils.esc(str) / diffText(from, to) / tokenizeForIndex(text) / canonicalJson(val)
   ctx.blobs.put(bytes, mime?)              -> Promise<{ hash, size, mime, deduplicated }>
   ctx.blobs.get(hash)                      -> Promise<{ hash, mime, size, data } | null>
 
 [AI 调用 ctx.ai]
-  invoke({ messages, model?, stream?, temperature?, tools?, tool_choice?, signal?, onChunk? })
-    -> Promise<{ text, think, output, toolCalls }>
+  invoke({ messages, model?, stream?, temperature?, maxTokens?, includeUsage?, promptCacheKey?, enableCacheControl?, timeoutMs?, tools?, tool_choice?, signal?, onChunk? })
+    -> Promise<{ text, think, output, toolCalls, usage, finishReason, streamCompleted }>
     onChunk({ think, output }) 约 60ms 节流回调
+  getConfig() / getModelMeta(modelId?) / listModels() / setModel(modelId) / setModelMeta(modelId, patch) / enrichModels(opts?)
 
 [存储 ctx.kv]
-  get(key) / set(key, value)               -> 自动隔离到 plugin:<pluginId>
-  get(ns, key) / set(ns, key, value)       -> 跨命名空间读写（见第 6 节限制）
+  get(key) / set(key, value) / delete(key) -> 自动隔离到 plugin:<pluginId>
+  get(ns, key) / set(ns, key, value) / delete(ns, key) -> 跨命名空间读写（见第 6 节限制）
 
 [UI 与工作区 ctx.ui]
   getActiveCard()                          -> Card | null
@@ -102,7 +105,9 @@ await cw.ui.toast("已读取：" + (card?.data?.name || "无"));
     - card:created       { id, rev }
     - card:committed     { id, rev, reason, snapshotId }
     - card:deleted       { id }
+    - card:selected      { id }
     - workspace:changed  { id }
+    - ai:config-changed  { model, modelsCount }
   ctx.registerHook(name, fn)
     - beforeCommit: ({ id, prev, next, reason }) => 可返回修改后的对象（在卡锁内执行）
     - afterCommit:  ({ id, rev, reason, snapshot }) => 落盘后在卡锁外执行
@@ -119,7 +124,7 @@ await cw.ui.toast("已读取：" + (card?.data?.name || "无"));
   cw.rphubSource.status() / cw.rphubSource.search(q, opts?)
   cw.workspaces.list() / cw.workspaces.getActive() / cw.workspaces.searchRefs(q, opts?)
   cw.skills.list() / cw.skills.getCatalog() / cw.skills.load(name)
-  cw.kv.get(key) / cw.kv.set(key, value)
+  cw.kv.get(key) / cw.kv.set(key, value) / cw.kv.delete(key)
   cw.ui.toast(msg, type?)
 
 

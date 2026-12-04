@@ -4,15 +4,17 @@ const SEARCH_FIELDS = [
   ["system_prompt", "系统提示", "detail"], ["post_history_instructions", "后续指令", "detail"], ["creator_notes", "作者注释", "detail"],
 ];
 
-const DANGEROUS_REGEX_RE = /(\([^)]*(?:[+*]|\{\d+,\d*\})[^)]*\)(?:[+*]|\{\d+,\d*\})|\(\([^)]*\)[+*]\)[+*]|(\.\*){3,})/;
+const DANGEROUS_REGEX_RE = /(\([^)]*(?:[+*]|\{\d+,\d*\})[^)]*\)(?:[+*]|\{\d+,\d*\})|\(\([^)]*\)[+*]\)[+*]|\((?:[^()|\\]|\\.)+\|(?:[^()|\\]|\\.)*\)[+*{]|\\[1-9]\s*[+*{]|(\.\*){3,})/;
 
 export function tokenizeForIndex(text) {
   const s = String(text || "").toLowerCase();
   const toks = new Set();
   for (const w of s.match(/[a-z0-9_]{2,}/g) || []) toks.add(w);
   for (const run of s.match(/[\u4e00-\u9fff]+/g) || []) {
-    if (run.length === 1) toks.add(run[0]);
-    for (let i = 0; i < run.length - 1; i++) toks.add(run.slice(i, i + 2));
+    for (let i = 0; i < run.length; i++) {
+      toks.add(run[i]);
+      if (i < run.length - 1) toks.add(run.slice(i, i + 2));
+    }
   }
   return toks;
 }
@@ -21,8 +23,11 @@ export function createIncrementalSearchIndex({ cards, events, kv = null }) {
   const postings = new Map();
   const docs = new Map();
   const cardDocs = new Map();
+  const cardGen = new Map();
+  const pendingDuringSeed = new Map();
   let seeded = false;
   let seedingPromise = null;
+  const bumpGen = (id) => { const g = (cardGen.get(id) || 0) + 1; cardGen.set(id, g); return g; };
 
   function removeCard(cardId) {
     const old = cardDocs.get(cardId);
@@ -126,8 +131,13 @@ export function createIncrementalSearchIndex({ cards, events, kv = null }) {
         } catch {}
       }
       const loaded = await Promise.all(metas.map((m) => cards.read(m.id)));
-      for (const c of loaded) if (c) upsertCard(c);
+      for (const c of loaded) if (c && pendingDuringSeed.get(c.id) !== "delete") upsertCard(c);
       seeded = true;
+      for (const [pid, kind] of pendingDuringSeed.entries()) {
+        if (kind === "delete") removeCard(pid);
+        else { const c = await cards.read(pid); if (c) upsertCard(c); }
+      }
+      pendingDuringSeed.clear();
       lastMetaFingerprint = fp;
       if (kv) await persistNow();
     })().finally(() => { seedingPromise = null; });
@@ -135,9 +145,23 @@ export function createIncrementalSearchIndex({ cards, events, kv = null }) {
   }
 
   if (events?.on) {
-    events.on("card:created", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) { upsertCard(c); schedulePersist(); } } });
-    events.on("card:committed", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) { upsertCard(c); schedulePersist(); } } });
-    events.on("card:deleted", ({ id }) => { if (id) { removeCard(id); schedulePersist(); } });
+    const onUpsert = async ({ id }) => {
+      if (!id) return;
+      const g = bumpGen(id);
+      if (!seeded) { pendingDuringSeed.set(id, "upsert"); return; }
+      const c = await cards.read(id);
+      if (cardGen.get(id) !== g) return;
+      if (c) { upsertCard(c); schedulePersist(); }
+    };
+    events.on("card:created", onUpsert);
+    events.on("card:committed", onUpsert);
+    events.on("card:deleted", ({ id }) => {
+      if (!id) return;
+      bumpGen(id);
+      if (!seeded) { pendingDuringSeed.set(id, "delete"); return; }
+      removeCard(id);
+      schedulePersist();
+    });
   }
 
   async function query(rawQuery, { scope = "all", cardId = null, useRegex = false, limit = 100 } = {}) {
@@ -162,10 +186,25 @@ export function createIncrementalSearchIndex({ cards, events, kv = null }) {
     } else if (!useRegex) {
       const qToks = [...tokenizeForIndex(q)];
       if (qToks.length) {
-        qToks.sort((a, b) => (postings.get(a)?.size || 0) - (postings.get(b)?.size || 0));
+        const resolveTokenSet = (t) => {
+          const exact = postings.get(t);
+          if (/^[a-z0-9_]+$/.test(t)) {
+            const union = new Set(exact || []);
+            for (const [k, set] of postings.entries()) {
+              if (k !== t && k.includes(t)) for (const dk of set) union.add(dk);
+            }
+            return union.size ? union : null;
+          }
+          return exact || null;
+        };
+        const tokenSets = [];
         for (const t of qToks) {
-          const set = postings.get(t);
+          const set = resolveTokenSet(t);
           if (!set) return { ok: true, hits: [], scannedDocs: 0, re };
+          tokenSets.push(set);
+        }
+        tokenSets.sort((a, b) => a.size - b.size);
+        for (const set of tokenSets) {
           if (candidates === null) candidates = [...set];
           else candidates = candidates.filter((dk) => set.has(dk));
           if (!candidates.length) return { ok: true, hits: [], scannedDocs: 0, re };

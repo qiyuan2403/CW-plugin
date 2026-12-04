@@ -116,7 +116,7 @@ export function mountVersionHistory({ kernel, ui }) {
   const feat = createVersionHistoryFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, onCommitted: (c) => ui.setActiveCard(c) });
   ["char-list-d", "char-list-m"].forEach((listId) => {
     const parent = document.getElementById(listId)?.parentElement;
-    const footer = parent?.querySelector(".sidebar-footer") || parent;
+    const footer = parent?.querySelector(".sidebar-foot, .sidebar-footer") || parent;
     const btnId = "vh-open-" + listId;
     if (footer && !document.getElementById(btnId)) {
       const btn = document.createElement("button");

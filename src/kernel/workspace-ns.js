@@ -46,7 +46,7 @@ export function parseMarkdownSkill(rawText, fallbackName = "未命名技能") {
 
 export function createWorkspaceNamespaceStore({ kv }) {
   const withLock = makeSerialQueue();
-  async function loadAll() {
+  async function loadAllUnlocked() {
     const list = await kv.get(WS_NS_KV, "list");
     if (Array.isArray(list) && list.length) return list.map(normalizeWorkspaceRecord);
     const def = [normalizeWorkspaceRecord({ id: "default", name: "默认工作区", cardIds: [], refs: [], skillIds: [], updatedAt: Date.now() })];
@@ -54,6 +54,11 @@ export function createWorkspaceNamespaceStore({ kv }) {
     await kv.set(WS_NS_KV, "active", "default");
     return def;
   }
+  const loadAll = async () => {
+    const list = await kv.get(WS_NS_KV, "list");
+    if (Array.isArray(list) && list.length) return list.map(normalizeWorkspaceRecord);
+    return withLock(() => loadAllUnlocked());
+  };
   const saveAll = (list) => kv.set(WS_NS_KV, "list", list);
 
   return Object.freeze({
@@ -78,7 +83,7 @@ export function createWorkspaceNamespaceStore({ kv }) {
       return structuredClone(all.find((x) => x.id === id) || all[0]);
     },
     setActive: (id) => withLock(async () => {
-      const all = await loadAll();
+      const all = await loadAllUnlocked();
       if (!all.some((x) => x.id === id)) throw new Error(`Namespace not found: ${id}`);
       await kv.set(WS_NS_KV, "active", id);
       return structuredClone(all.find((x) => x.id === id));
@@ -86,7 +91,7 @@ export function createWorkspaceNamespaceStore({ kv }) {
     create: (name) => withLock(async () => {
       const label = String(name || "").trim();
       if (!label) throw new Error("命名空间名称不能为空");
-      const all = await loadAll();
+      const all = await loadAllUnlocked();
       const ns = normalizeWorkspaceRecord({ id: wsUid("ns"), name: label, cardIds: [], refs: [], skillIds: [], updatedAt: Date.now() });
       all.push(ns);
       await saveAll(all);
@@ -96,7 +101,7 @@ export function createWorkspaceNamespaceStore({ kv }) {
     rename: (id, name) => withLock(async () => {
       const label = String(name || "").trim();
       if (!label) throw new Error("命名空间名称不能为空");
-      const all = await loadAll();
+      const all = await loadAllUnlocked();
       const ns = all.find((x) => x.id === id);
       if (!ns) throw new Error(`Namespace not found: ${id}`);
       ns.name = label;
@@ -106,14 +111,14 @@ export function createWorkspaceNamespaceStore({ kv }) {
     }),
     remove: (id) => withLock(async () => {
       if (id === "default") throw new Error("默认工作区不可删除");
-      await saveAll((await loadAll()).filter((x) => x.id !== id));
+      await saveAll((await loadAllUnlocked()).filter((x) => x.id !== id));
       if ((await kv.get(WS_NS_KV, "active")) === id) await kv.set(WS_NS_KV, "active", "default");
       return { ok: true };
     }),
     bindCard: (nsId, cardId) => withLock(async () => {
       const cid = String(cardId || "").trim();
       if (!cid) throw new Error("cardId 不能为空");
-      const all = await loadAll();
+      const all = await loadAllUnlocked();
       const targetId = nsId || (await kv.get(WS_NS_KV, "active")) || all[0].id;
       const ns = all.find((x) => x.id === targetId);
       if (!ns) throw new Error(`Namespace not found: ${targetId}`);
@@ -124,7 +129,7 @@ export function createWorkspaceNamespaceStore({ kv }) {
     }),
     unbindCard: (nsId, cardId) => withLock(async () => {
       const cid = String(cardId || "").trim();
-      const all = await loadAll();
+      const all = await loadAllUnlocked();
       const targetId = nsId || (await kv.get(WS_NS_KV, "active")) || all[0].id;
       const ns = all.find((x) => x.id === targetId);
       if (!ns) throw new Error(`Namespace not found: ${targetId}`);
@@ -132,6 +137,20 @@ export function createWorkspaceNamespaceStore({ kv }) {
       ns.updatedAt = Date.now();
       await saveAll(all);
       return structuredClone(ns);
+    }),
+    unbindCardAll: (cardId) => withLock(async () => {
+      const cid = String(cardId || "").trim();
+      if (!cid) return;
+      const all = await loadAllUnlocked();
+      let changed = false;
+      for (const ns of all) {
+        if (ns.cardIds.includes(cid)) {
+          ns.cardIds = ns.cardIds.filter((x) => x !== cid);
+          ns.updatedAt = Date.now();
+          changed = true;
+        }
+      }
+      if (changed) await saveAll(all);
     }),
     async getGrants(nsId) {
       const all = await loadAll();
@@ -141,7 +160,7 @@ export function createWorkspaceNamespaceStore({ kv }) {
     },
     setGrant: (nsId, scope, granted) => withLock(async () => {
       if (scope !== "read" && scope !== "write") throw new Error(`Invalid grant scope: ${scope}`);
-      const all = await loadAll();
+      const all = await loadAllUnlocked();
       const targetId = nsId || (await kv.get(WS_NS_KV, "active")) || all[0].id;
       const ns = all.find((x) => x.id === targetId);
       if (!ns) throw new Error(`Namespace not found: ${targetId}`);
@@ -151,7 +170,7 @@ export function createWorkspaceNamespaceStore({ kv }) {
       return { ...ns.globalGrants };
     }),
     addRef: (nsId, { name, kind = "text", content = "" } = {}) => withLock(async () => {
-      const all = await loadAll();
+      const all = await loadAllUnlocked();
       const activeId = await kv.get(WS_NS_KV, "active");
       const targetId = nsId || (activeId && all.some((x) => x.id === activeId) ? activeId : all[0].id);
       const ns = all.find((x) => x.id === targetId);
@@ -165,7 +184,7 @@ export function createWorkspaceNamespaceStore({ kv }) {
       return structuredClone(ref);
     }),
     updateRef: (nsId, refId, { name, content } = {}) => withLock(async () => {
-      const all = await loadAll();
+      const all = await loadAllUnlocked();
       const activeId = await kv.get(WS_NS_KV, "active");
       const targetId = nsId || (activeId && all.some((x) => x.id === activeId) ? activeId : all[0].id);
       const ns = all.find((x) => x.id === targetId);
@@ -187,7 +206,7 @@ export function createWorkspaceNamespaceStore({ kv }) {
       return ref ? structuredClone(ref) : null;
     },
     removeRef: (nsId, refId) => withLock(async () => {
-      const all = await loadAll();
+      const all = await loadAllUnlocked();
       const activeId = await kv.get(WS_NS_KV, "active");
       const targetId = nsId || (activeId && all.some((x) => x.id === activeId) ? activeId : all[0].id);
       const ns = all.find((x) => x.id === targetId);
@@ -230,9 +249,8 @@ export function createMarkdownSkillsStore({ kv }) {
       const byIdIdx = id ? all.findIndex((x) => x.id === id) : -1;
       const byNameIdx = all.findIndex((x) => x.name.toLowerCase() === cleanName.toLowerCase());
       if (byIdIdx >= 0) {
-        if (byNameIdx >= 0 && byNameIdx !== byIdIdx) all.splice(byNameIdx, 1);
-        const curIdx = all.findIndex((x) => x.id === id);
-        all[curIdx] = entry;
+        if (byNameIdx >= 0 && byNameIdx !== byIdIdx) throw new Error(`SKILL_NAME_CONFLICT: 技能名「${cleanName}」已被其他技能占用`);
+        all[byIdIdx] = entry;
       } else if (byNameIdx >= 0) {
         entry.id = all[byNameIdx].id;
         all[byNameIdx] = entry;

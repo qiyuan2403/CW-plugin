@@ -6,13 +6,5 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "build": "node scripts/build-singlefile.mjs"
-  },
-  "dependencies": {
-    "dexie": "^4.0.10",
-    "alien-signals": "^1.0.13",
-    "minisearch": "^7.1.1"
-  },
-  "devDependencies": {
-    "esbuild": "^0.24.2"
   }
 }

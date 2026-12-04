@@ -133,7 +133,7 @@ export function mountCharacterMergeSplit({ kernel, ui }) {
 
   ["char-list-d", "char-list-m"].forEach((listId) => {
     const parent = document.getElementById(listId)?.parentElement;
-    const footer = parent?.querySelector(".sidebar-footer") || parent;
+    const footer = parent?.querySelector(".sidebar-foot, .sidebar-footer") || parent;
     const btnId = "cm-open-" + listId;
     if (footer && !document.getElementById(btnId)) {
       const btn = document.createElement("button");

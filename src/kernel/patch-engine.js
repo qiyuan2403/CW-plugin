@@ -165,7 +165,7 @@ export function parseFindReplaceDiffs(rawText, cardData = {}) {
   while ((m = re.exec(String(rawText || ""))) !== null) {
     const hdrMatch = m[1].match(/^###\s+([A-Za-z0-9_]+)\s*\r?\n/);
     const explicitField = hdrMatch && FIND_REPLACE_FIELDS.find((f) => f.toLowerCase() === hdrMatch[1].toLowerCase());
-    const findStr = m[1].replace(/^###\s+[^\n]+\n/, "");
+    const findStr = explicitField ? m[1].slice(hdrMatch[0].length) : m[1];
     const targetField = explicitField || FIND_REPLACE_FIELDS.find((f) => cardData[f] && flexMatch(findStr, String(cardData[f])).ok) || "description";
     ops.push({ op: "replace_text", field: targetField, find: findStr, replace: m[2] });
   }

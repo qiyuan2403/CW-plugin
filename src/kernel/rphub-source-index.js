@@ -70,7 +70,7 @@ export function createRphubSourceIndex({ kv }) {
       try {
         const resp = await fetch(`https://cdn.jsdelivr.net/gh/${repo}@${branch}/${RPHUB_SRC_FILES[0]}`, { method: "HEAD", cache: "no-cache" });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const etag = String(resp.headers?.get?.("etag") || "").replace(/["W/]/g, "");
+        const etag = String(resp.headers?.get?.("etag") || "").replace(/^W\//i, "").replace(/"/g, "");
         const lm = String(resp.headers?.get?.("last-modified") || ""), cl = String(resp.headers?.get?.("content-length") || "");
         remoteTag = etag || rphubSrcShortHash(`${lm}:${cl}`);
         remoteDate = lm;
@@ -84,7 +84,7 @@ export function createRphubSourceIndex({ kv }) {
         remoteDate = data?.commit?.committer?.date || data?.commit?.author?.date || "";
         remoteMsg = String(data?.commit?.message || "").split("\n")[0].slice(0, 120);
       }
-      const localTag = meta?.remoteTag || meta?.sha || "";
+      const localTag = via === "github-api" ? (meta?.githubSha || "") : (meta?.remoteTag || meta?.sha || "");
       return { repo, branch, via, localSha: localTag, remoteSha: remoteTag, remoteShortSha: remoteTag.slice(0, 8), remoteDate, remoteMsg, hasUpdate: Boolean(remoteTag && remoteTag !== localTag) };
     },
     sync({ repo = RPHUB_SRC_DEFAULT_REPO, branch = RPHUB_SRC_DEFAULT_BRANCH, files = RPHUB_SRC_FILES } = {}) { return withWriteLock(async () => {
@@ -93,14 +93,21 @@ export function createRphubSourceIndex({ kv }) {
       for (const rel of files) {
         const { text, url, etag } = await rphubSrcFetchWithMirror(repo, branch, rel);
         totalChars += text.length;
-        if (!primaryEtag && etag) primaryEtag = String(etag).replace(/["W/]/g, "");
+        if (!primaryEtag && etag) primaryEtag = String(etag).replace(/^W\//i, "").replace(/"/g, "");
         if (!detectedVersion && rel.endsWith(".html")) detectedVersion = rphubSrcExtractVersion(text);
         seed += `${rel}:${text.length}:${rphubSrcShortHash(text.slice(0, 4096))}|`;
         fetchedFiles.push({ path: rel, chars: text.length, url });
         allChunks.push(...rphubSrcChunkText(rel, text));
       }
       const sha = rphubSrcShortHash(seed);
-      await kv.set(RPHUB_SRC_KV_NS, "meta", { repo, branch, sha, remoteTag: primaryEtag || sha, version: detectedVersion, updatedAt: Date.now(), files: fetchedFiles, totalChars });
+      let githubSha = "";
+      if (!primaryEtag) {
+        try {
+          const r = await fetch(`https://api.github.com/repos/${repo}/commits/${branch}`, { cache: "no-cache", headers: { Accept: "application/vnd.github+json" } });
+          if (r.ok) githubSha = String((await r.json())?.sha || "");
+        } catch {}
+      }
+      await kv.set(RPHUB_SRC_KV_NS, "meta", { repo, branch, sha, remoteTag: primaryEtag || sha, githubSha, version: detectedVersion, updatedAt: Date.now(), files: fetchedFiles, totalChars });
       await kv.set(RPHUB_SRC_KV_NS, "chunks", allChunks);
       return { ok: true, sha, shortSha: sha.slice(0, 8), version: detectedVersion, fileCount: fetchedFiles.length, chunkCount: allChunks.length, totalChars };
     }); },

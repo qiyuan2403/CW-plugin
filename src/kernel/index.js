@@ -230,6 +230,7 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     async remove(id) {
       await withCardLock(id, () => storage.deleteCardAtomic(id));
       deltaSeqByCard.delete(id);
+      try { await workspaces.unbindCardAll?.(id); } catch {}
       bus.emit("card:deleted", { id });
     },
     importRphub: (rawPayload, source = "rphub-import") => cards.create(rawPayload, { reason: source }),
@@ -361,6 +362,7 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     set: (ns, key, val) => storage.kvSet(ns, key, val),
     delete: (ns, key) => storage.kvDelete(ns, key),
   });
+  const workspaces = createWorkspaceNamespaceStore({ kv });
 
   const readAiCfg = async () => {
     const raw = aiConfig?.get ? aiConfig.get() : ((await kv.get("ai", "config")) || {});
@@ -377,13 +379,18 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     };
   };
 
-  const writeAiCfg = async (mutator) => {
-    const cur = aiConfig?.get ? structuredClone(aiConfig.get()) : structuredClone((await kv.get("ai", "config")) || {});
-    const next = (await mutator(cur)) || cur;
-    if (aiConfig?.set) aiConfig.set(next);
-    await kv.set("ai", "config", next);
-    bus.emit("ai:config-changed", { model: next.model || "", modelsCount: Array.isArray(next.models) ? next.models.length : 0 });
-    return readAiCfg();
+  let aiCfgQueue = Promise.resolve();
+  const writeAiCfg = (mutator) => {
+    const nextOp = aiCfgQueue.catch(() => {}).then(async () => {
+      const cur = aiConfig?.get ? structuredClone(aiConfig.get()) : structuredClone((await kv.get("ai", "config")) || {});
+      const next = (await mutator(cur)) || cur;
+      if (aiConfig?.set) aiConfig.set(next);
+      await kv.set("ai", "config", next);
+      bus.emit("ai:config-changed", { model: next.model || "", modelsCount: Array.isArray(next.models) ? next.models.length : 0 });
+      return readAiCfg();
+    });
+    aiCfgQueue = nextOp.then(() => {}, () => {});
+    return nextOp;
   };
 
   const ai = Object.freeze({
@@ -435,7 +442,14 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
         existingMeta: cfg.modelMeta,
         force: Boolean(opts.force),
       });
-      await writeAiCfg((cur) => ({ ...cur, modelMeta: res.meta }));
+      await writeAiCfg((cur) => {
+        const merged = { ...(cur.modelMeta && typeof cur.modelMeta === "object" ? cur.modelMeta : {}) };
+        for (const [mid, val] of Object.entries(res.meta || {})) {
+          if (merged[mid]?.source === "manual" && !opts.force) continue;
+          merged[mid] = val;
+        }
+        return { ...cur, modelMeta: merged };
+      });
       return res;
     },
   });
@@ -446,7 +460,7 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
   return Object.freeze({
     blobs, cards, patch, worldbook, verify, snapshots, search, utils, ai, kv, scheduler,
     rphubSource: createRphubSourceIndex({ kv }),
-    workspaces: createWorkspaceNamespaceStore({ kv }),
+    workspaces,
     skills: createMarkdownSkillsStore({ kv }),
     vault: Object.freeze({ set: vault.set, delete: vault.delete, has: vault.has, keys: vault.keys, clear: vault.clear }),
     events: bus,
