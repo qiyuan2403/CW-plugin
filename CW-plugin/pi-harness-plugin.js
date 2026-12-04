@@ -1127,7 +1127,7 @@
       if (ops.activeSkills.length) notes.push(`已激活技能（持续生效）：${ops.activeSkills.map((s) => s.name).join("、")}`);
       const invBlock = invariants.length ? `\n\n[结构化领域不变量（原样保留）]\n${invariants.join("\n\n")}` : "";
       const skillCarry = ops.activeSkills.length ? `\n\n[跨压缩持续生效技能]\n${ops.activeSkills.map((s) => `### /${s.name}\n${s.content}`).join("\n\n")}` : "";
-      if (state.tree) state.tree.pinnedSystemPrompt = null;
+      if (state.tree) { state.tree.pinnedSystemPrompt = null; state.tree.lastSyncedSys = null; }
       const compactNode = appendNode({ role: "compact", label: "compact", text: (notes.length ? `${summary || "已压缩历史上下文。"}\n\n[跨窗口保留]\n${notes.map((x) => "• " + x).join("\n")}` : (summary || "已压缩历史上下文。")) + invBlock + skillCarry, compactionDetails: ops, retainAcrossWindows: true });
       if (!appendChatNodeIncremental(compactNode)) renderAll();
       if (!silent) ctx.ui?.toast?.("已完成 /compact 上下文压缩（已保留世界书与正则不变量）");
@@ -1264,13 +1264,21 @@
         while (!state.abortCtrl?.signal?.aborted) {
           step++;
           const curSys = buildSystemPrompt();
-          if (state.tree && !state.tree.pinnedSystemPrompt) state.tree.pinnedSystemPrompt = curSys;
+          if (state.tree && !state.tree.pinnedSystemPrompt) {
+            state.tree.pinnedSystemPrompt = curSys;
+            state.tree.lastSyncedSys = curSys;
+          }
           const pinnedSys = state.tree?.pinnedSystemPrompt || curSys;
+          if (state.tree && curSys !== (state.tree.lastSyncedSys || pinnedSys)) {
+            appendNode({ role: "coedit", text: `[系统配置动态更新]\n${curSys.slice(0, 4000)}`, silentToolCall: true });
+            state.tree.lastSyncedSys = curSys;
+          }
           const ctxMsgs = getContextMessagesFromPath(getActivePath());
           const messages = [{ role: "system", content: pinnedSys }, ...ctxMsgs];
-          if (curSys !== pinnedSys) messages.push({ role: "user", content: `[系统配置动态更新]\n${curSys.slice(0, 4000)}` });
           state.runningLabel = `思考中 · Step ${step} · ${state.approvalMode}`; updateStatusOnly();
-          const invokeBase = { messages, stream: true, includeUsage: true, ...(state.modelMeta?.maxTokens > 0 ? { maxTokens: state.modelMeta.maxTokens } : {}), signal: state.abortCtrl.signal, onChunk: ({ think, output }) => { state.runningLabel = `生成中 · Step ${step} (${(output || "").length} 字)`; updateStatusOnly(); updateStreamPreview({ think, output, step }); } };
+          const promptCacheKey = state.activeSessionId ? `cw_pi_${state.activeSessionId}` : "";
+          const enableCacheControl = /claude|anthropic/i.test(String(state.activeModel || ""));
+          const invokeBase = { messages, stream: true, includeUsage: true, promptCacheKey, enableCacheControl, ...(state.modelMeta?.maxTokens > 0 ? { maxTokens: state.modelMeta.maxTokens } : {}), signal: state.abortCtrl.signal, onChunk: ({ think, output }) => { state.runningLabel = `生成中 · Step ${step} (${(output || "").length} 字)`; updateStatusOnly(); updateStreamPreview({ think, output, step }); } };
           let resp;
           if (!state.nativeToolsUnsupported) {
             try { resp = await ctx.ai.invoke({ ...invokeBase, tools: PI_OPENAI_TOOLS, tool_choice: "auto" }); }

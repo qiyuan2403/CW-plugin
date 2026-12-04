@@ -343,3 +343,69 @@ test("Production Ideal 9: pi-harness-plugin renders Markdown (bold, tables, list
     if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
   }
 });
+
+test("Production Ideal 10: Prompt cache prefix invariance (no repeated ephemeral sys delta) + promptCacheKey & Claude cache_control", async () => {
+  const src = fs.readFileSync(path.join(process.cwd(), "CW-plugin/pi-harness-plugin.js"), "utf-8");
+  const { createOpenAiDriver } = await import("../src/runtime/ai-driver.js");
+
+  // 1. Verify pi-harness persists config delta ONCE instead of repeating ephemeral tail
+  const reqs = [];
+  const kernel = createKernel({
+    storage: createMemoryStorageHAL(),
+    aiDriver: async (req) => {
+      reqs.push({ messages: structuredClone(req.messages), promptCacheKey: req.promptCacheKey });
+      if (reqs.length === 1) return { output: "你好", think: "", toolCalls: [], finishReason: "stop", streamCompleted: true, usage: null };
+      if (reqs.length === 2) return { output: "", think: "", toolCalls: [{ id: "c1", name: "cw", args: { cmd: "ls" }, rawArguments: '{"cmd":"ls"}' }], finishReason: "tool_calls", streamCompleted: true, usage: null };
+      return { output: "完成", think: "", toolCalls: [], finishReason: "stop", streamCompleted: true, usage: null };
+    },
+  });
+  const card = await kernel.cards.create({ name: "缓存测试卡" });
+  const host = createPluginHost(kernel);
+  host.attachUI({ getActiveCard: () => card, selectCard: async () => card, toast: () => {} });
+  const prevWin = globalThis.window, prevDoc = globalThis.document;
+  const noopEl = () => ({ id: "", className: "", textContent: "", style: {}, dataset: {}, classList: { toggle: () => {}, add: () => {}, remove: () => {} }, setAttribute: () => {}, appendChild: () => {}, remove: () => {}, addEventListener: () => {}, removeEventListener: () => {}, querySelector: () => null, querySelectorAll: () => [] });
+  globalThis.window = { CWPluginHost: host, innerWidth: 1200, addEventListener: () => {}, removeEventListener: () => {} };
+  globalThis.document = { head: noopEl(), body: noopEl(), createElement: noopEl, querySelector: () => null, getElementById: () => null, addEventListener: () => {}, removeEventListener: () => {} };
+  try {
+    new Function(src)();
+    const pi = await host.activate("pi-harness");
+    await new Promise((r) => setTimeout(r, 30));
+    await pi.runTurn("你好");
+    await pi.handleSlashCommand("/mode suggest"); // changes buildSystemPrompt()!
+    await pi.runTurn("检查卡片");
+    assert.equal(reqs.length, 3);
+    assert.ok(reqs[0].promptCacheKey.startsWith("cw_pi_"), "must send stable session promptCacheKey");
+    assert.equal(reqs[0].promptCacheKey, reqs[2].promptCacheKey);
+    const deltaCountStep2 = reqs[1].messages.filter((m) => String(m.content || "").includes("[系统配置动态更新]")).length;
+    const deltaCountStep3 = reqs[2].messages.filter((m) => String(m.content || "").includes("[系统配置动态更新]")).length;
+    assert.equal(deltaCountStep2, 1, "delta persisted once");
+    assert.equal(deltaCountStep3, 1, "delta must NOT be duplicated or shifted on next step");
+    // Strict prefix match: reqs[2].messages must start with the exact reqs[1].messages prefix!
+    assert.deepEqual(reqs[2].messages.slice(0, reqs[1].messages.length), reqs[1].messages);
+  } finally {
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+  }
+
+  // 2. Verify ai-driver injects cache_control & prompt_cache_key and auto-falls back on strict 400
+  const sentBodies = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    sentBodies.push(body);
+    if (sentBodies.length === 1) return { ok: false, status: 400, statusText: "Bad Request", text: async () => "unknown field: prompt_cache_key" };
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }) };
+  };
+  try {
+    const driver = createOpenAiDriver({ getConfig: () => ({ baseUrl: "https://mock.test/v1", model: "claude-3-7-sonnet" }) });
+    const res = await driver({ messages: [{ role: "system", content: "sys" }, { role: "user", content: "hi" }], stream: false, promptCacheKey: "sess_1", enableCacheControl: true }, { getSecret: () => "sk-test" });
+    assert.equal(res.output, "ok");
+    assert.equal(sentBodies.length, 2, "must auto-retry without cache hints on 400");
+    assert.equal(sentBodies[0].prompt_cache_key, "sess_1");
+    assert.equal(sentBodies[0].messages[0].content[0].cache_control.type, "ephemeral");
+    assert.equal(sentBodies[1].prompt_cache_key, undefined);
+    assert.equal(sentBodies[1].messages[0].content, "sys");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

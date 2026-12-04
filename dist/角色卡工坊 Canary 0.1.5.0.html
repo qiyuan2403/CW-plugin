@@ -4803,24 +4803,76 @@ function normalizeApiUsage(raw) {
   if (!input && !output && !cacheRead && !cacheWrite) return null;
   return { input, output, cacheRead, cacheWrite, total: Number(raw.total_tokens || (input + output)) || 0 };
 }
+
+function applySlidingCacheControl(messages, tools) {
+  const outMsgs = Array.isArray(messages) ? messages.map((m) => (m && typeof m === "object" ? { ...m } : m)) : [];
+  const markContent = (msg) => {
+    if (!msg) return;
+    if (typeof msg.content === "string" && msg.content.length > 0) {
+      msg.content = [{ type: "text", text: msg.content, cache_control: { type: "ephemeral" } }];
+    } else if (Array.isArray(msg.content) && msg.content.length > 0) {
+      const cloned = msg.content.map((p) => (p && typeof p === "object" ? { ...p } : p));
+      const last = cloned[cloned.length - 1];
+      if (last && typeof last === "object") last.cache_control = { type: "ephemeral" };
+      msg.content = cloned;
+    }
+  };
+  if (outMsgs.length > 0 && outMsgs[0]?.role === "system") markContent(outMsgs[0]);
+  // Sliding breakpoint on the last non-system message before the tail (or last message if >2)
+  for (let i = outMsgs.length - 1; i >= 1; i--) {
+    if (outMsgs[i]?.role === "user" || outMsgs[i]?.role === "tool") {
+      markContent(outMsgs[i]);
+      break;
+    }
+  }
+  let outTools = tools;
+  if (Array.isArray(tools) && tools.length) {
+    outTools = tools.map((t, idx) => (idx === tools.length - 1 ? { ...t, cache_control: { type: "ephemeral" } } : t));
+  }
+  return { messages: outMsgs, tools: outTools };
+}
 function createOpenAiDriver({ getConfig }) {
+  const unsupportedCacheHosts = new Set();
   return async function aiDriver(req, { getSecret }) {
     const cfg = getConfig(), baseUrl = String(cfg.baseUrl || "").replace(/\/+$/, ""), apiKey = getSecret("apiKey"), model = req.model || cfg.model;
     if (!baseUrl || !apiKey || !model) throw new Error("请先在设置中配置 API 地址、密钥与默认模型");
-    const bodyObj = { model, stream: req.stream !== false, messages: req.messages, temperature: req.temperature ?? 0.7 };
-    if (Number.isFinite(Number(req.maxTokens)) && Number(req.maxTokens) > 0) bodyObj.max_tokens = Math.floor(Number(req.maxTokens));
-    if (Array.isArray(req.tools) && req.tools.length) {
-      bodyObj.tools = req.tools;
-      if (req.tool_choice !== undefined) bodyObj.tool_choice = req.tool_choice;
-    }
-    if (req.stream !== false && req.includeUsage) bodyObj.stream_options = { include_usage: true };
+    const buildBody = (withCacheHints) => {
+      let reqMessages = req.messages, reqTools = req.tools;
+      if (withCacheHints && req.enableCacheControl) {
+        const applied = applySlidingCacheControl(reqMessages, reqTools);
+        reqMessages = applied.messages;
+        reqTools = applied.tools;
+      }
+      const b = { model, stream: req.stream !== false, messages: reqMessages, temperature: req.temperature ?? 0.7 };
+      if (Number.isFinite(Number(req.maxTokens)) && Number(req.maxTokens) > 0) b.max_tokens = Math.floor(Number(req.maxTokens));
+      if (Array.isArray(reqTools) && reqTools.length) {
+        b.tools = reqTools;
+        if (req.tool_choice !== undefined) b.tool_choice = req.tool_choice;
+      }
+      if (req.stream !== false && req.includeUsage) b.stream_options = { include_usage: true };
+      if (withCacheHints && req.promptCacheKey) b.prompt_cache_key = String(req.promptCacheKey);
+      return b;
+    };
 
-    const resp = await fetch(`${baseUrl}/chat/completions`, {
+    const hostKey = `${baseUrl}::${model}`;
+    const useCacheHints = !unsupportedCacheHosts.has(hostKey) && Boolean(req.promptCacheKey || req.enableCacheControl);
+    const doFetch = (bodyObj) => fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       signal: req.signal,
       body: JSON.stringify(bodyObj),
     });
+
+    let resp = await doFetch(buildBody(useCacheHints));
+    if (!resp.ok && useCacheHints && (resp.status === 400 || resp.status === 422)) {
+      const errTxt = await resp.text().catch(() => resp.statusText);
+      if (/cache_control|prompt_cache_key|extra_forbidden|unrecognized|unknown field|invalid.*content/i.test(errTxt)) {
+        unsupportedCacheHosts.add(hostKey);
+        resp = await doFetch(buildBody(false));
+      } else {
+        throw new Error(`API 错误 (${resp.status}): ${errTxt.slice(0, 180)}`);
+      }
+    }
     if (!resp.ok) throw new Error(`API 错误 (${resp.status}): ${(await resp.text().catch(() => resp.statusText)).slice(0, 180)}`);
 
     const finalize = (rawText, nativeReason, toolCalls, usage, finishReason = null, streamCompleted = true) => {
