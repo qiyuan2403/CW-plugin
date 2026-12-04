@@ -124,7 +124,7 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
       updateChatChrome();
     },
   });
-  const { state, store, tokenTracker, tools, ensureStableUid, findEntryIndex, buildSystemPrompt, computeBranchCacheStats, getCardStaged, setCardStaged, getCardDeltas, isVisionActive } = core;
+  const { state, store, tokenTracker, tools, ensureStableUid, findEntryIndex, buildSystemPrompt, computeBranchCacheStats, getCardStaged, setCardStaged, getCardDeltas, isVisionActive, formatAskAnswers, clearPendingAsk, togglePlanStep, clearPlanSteps } = core;
 
   const getCurrentBranchLabel = (path) => { for (let i = path.length - 1; i >= 0; i--) if (path[i].label) return path[i].label; return "main"; };
   const computeContextBreakdown = () => tokenTracker.compute(buildSystemPrompt(), state.card, store.getActivePath(), state.contextWindow, core.getContextMessagesFromPath);
@@ -151,6 +151,9 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
     await ctx.kv.set(`pi_node_v4:${sid}:n_root`, tree.nodes.n_root);
     if (activate) {
       store.activeSessionId = sid;
+      state.planSteps = [];
+      state.pendingAsk = null;
+      state.askDraft = {};
       if (resolvedCardId && resolvedCardId !== state.cardId) { state.cardId = resolvedCardId; state.card = await ctx.cards.read(resolvedCardId); if (state.card) state.lastKnownData = structuredClone(state.card.data); }
     }
     await store.flushHeadsNow();
@@ -162,7 +165,10 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
     if (!meta) return false;
     const cardName = meta.cardId ? (state.cardList.find((c) => c.id === meta.cardId)?.name || "") : "";
     store.activeSessionId = sessionId;
-    await store.loadTree(sessionId, cardName);
+    const tree = await store.loadTree(sessionId, cardName);
+    state.planSteps = Array.isArray(tree?.planSteps) ? tree.planSteps.map((x) => ({ ...x })) : [];
+    state.pendingAsk = tree?.pendingAsk || null;
+    state.askDraft = {};
     if (meta.cardId && meta.cardId !== state.cardId) {
       state.cardId = meta.cardId; state.card = await ctx.cards.read(meta.cardId);
       if (state.card) state.lastKnownData = structuredClone(state.card.data);
@@ -260,7 +266,7 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
         renderAll();
       },
       "/plan": () => {
-        if (arg === "clear") { state.planSteps = []; store.appendNode(store.activeSessionId, { role: "system", text: "已清空当前执行计划。" }); }
+        if (arg === "clear") { clearPlanSteps(); store.appendNode(store.activeSessionId, { role: "system", text: "已清空当前执行计划。" }); }
         else if (!state.planSteps.length) store.appendNode(store.activeSessionId, { role: "system", text: "当前暂无执行计划。" });
         else store.appendNode(store.activeSessionId, { role: "system", text: `当前执行计划：\n${state.planSteps.map((s) => `${s.status === "completed" ? "[x]" : s.status === "in_progress" ? "[~]" : "[ ]"} ${s.step}`).join("\n")}` });
         renderAll();
@@ -284,15 +290,28 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
     if (!text) return;
     if (text.startsWith("/") && await handleSlashCommand(text)) return;
     if (state.running) { state.steeringQueue.push(text); updateChatChrome(); return; }
+    let pausedForUser = false;
     for await (const ev of core.runTurnStream(text)) {
       if (ev.type === "status") { updateStatusOnly(ev.label); updateChatChrome(); }
       else if (ev.type === "stream_clear") { clearStreamPreview(); }
+      else if (ev.type === "done" && ev.reason === "awaiting_user") { pausedForUser = true; renderAll(); }
       else if (ev.type === "node") {
         if (ev.runCtx.sessionId === store.activeSessionId && !upsertChatNodeIncremental(ev.node)) renderAll();
         updateChatChrome();
       }
     }
-    if (state.followupQueue.length) { const nextF = state.followupQueue.shift(); if (nextF) setTimeout(() => runTurn(nextF), 30); }
+    if (!pausedForUser && state.followupQueue.length) { const nextF = state.followupQueue.shift(); if (nextF) setTimeout(() => runTurn(nextF), 30); }
+  }
+
+  async function submitAskAnswers(answers = null) {
+    const askObj = state.pendingAsk;
+    if (!askObj) return false;
+    const finalAnswers = answers || state.askDraft || {};
+    const replyText = formatAskAnswers(askObj, finalAnswers);
+    clearPendingAsk(askObj.sessionId || store.activeSessionId);
+    renderAll();
+    if (replyText) await runTurn(replyText);
+    return true;
   }
 
   function abortCurrentRun() {
@@ -396,7 +415,12 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
   function renderChatNodeHtml(n, pendingCount = getCardStaged(state.cardId).length) {
     if (!n || n.silentToolCall) return "";
     const nid = esc(n.id || "");
-    if (n.role === "user") return `<div class="pi2-user" data-node-id="${nid}">${esc(n.text)}</div>`;
+    if (n.role === "user") {
+      const mHtml = Array.isArray(n.mentions) && n.mentions.length
+        ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:4px;">${n.mentions.map((m) => `<span class="pi2-pill" style="font-size:10px;padding:1px 6px;background:rgba(255,255,255,0.18);color:inherit;border-color:rgba(255,255,255,0.28);">${esc(m.label)}</span>`).join("")}</div>`
+        : "";
+      return `<div class="pi2-user" data-node-id="${nid}">${mHtml}${esc(n.text)}</div>`;
+    }
     if (n.role === "coedit") return `<div class="pi2-card coedit" data-node-id="${nid}">[同步] ${esc(n.text)}</div>`;
     if (n.role === "compact") return `<div class="pi2-card compact" data-node-id="${nid}"><strong>上下文压缩点</strong><div class="pi2-md">${renderMarkdown(n.text)}</div></div>`;
     if (n.role === "system") return `<div class="pi2-card sys" data-node-id="${nid}"><div>${esc(n.text)}</div><div style="display:flex;gap:6px;flex-wrap:wrap;">${n.snapshotId ? `<button type="button" class="pi2-chip" data-pi-rollback="${esc(n.snapshotId)}">回滚此步</button>` : ""}${n.needsSettings ? `<button type="button" class="pi2-chip" data-pi-act="open-settings">去配置 API</button>` : ""}</div></div>`;
@@ -501,15 +525,27 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
     return `<div class="pi2-clean-bar"><button type="button" class="pi2-icon-btn" data-pi-act="open-sessions" title="项目与会话" aria-label="项目与会话"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button><div class="pi2-center-stack"><div class="pi2-mode-switch" role="tablist"><button type="button" class="pi2-mode-btn ${state.mobileTab === "chat" ? "active" : ""}" data-pi-nav="chat">对话</button><button type="button" class="pi2-mode-btn ${state.mobileTab === "card" ? "active" : ""}" data-pi-nav="card">角色卡</button></div><div class="pi2-session-sub" data-pi-act="toggle-branch-pop"><span class="pi2-dot ${state.running ? "busy" : ""}" id="pi2-status-dot" style="display:inline-block;margin-right:4px;"></span>${esc(state.activeNsName)} · ${esc(cardName)} v${rev} · ${esc(branchName)} ▾ <span id="pi2-status-txt">${state.running ? esc(state.runningLabel) : ""}</span>${pendingCount > 0 ? ` · <strong style="color:var(--warn);">待审 ${pendingCount}</strong>` : ""}</div></div><button type="button" class="pi2-icon-btn" data-pi-act="open-pi-settings" title="Pi 设置" aria-label="Pi 设置"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>${renderBranchPopoverHtml()}</div>`;
   }
 
+  function renderPendingAskHtml() {
+    const ask = state.pendingAsk;
+    if (!ask?.questions?.length) return "";
+    const qsHtml = ask.questions.map((q, qi) => {
+      const cur = state.askDraft[q.id] || { selected: [], custom: "" };
+      const sel = Array.isArray(cur.selected) ? cur.selected : [];
+      return `<div style="display:flex;flex-direction:column;gap:5px;padding:7px 9px;border-radius:8px;background:var(--bg-inset);border:1px solid var(--bd);"><div style="font-size:12px;font-weight:650;">${qi + 1}. ${esc(q.question)}${q.allowMultiple ? ' <span style="font-size:10.5px;color:var(--tx3);">（可多选）</span>' : ""}</div>${q.options.length ? `<div style="display:flex;flex-wrap:wrap;gap:5px;">${q.options.map((o, oi) => `<button type="button" class="pi2-mini" data-pi-ask-opt="${esc(q.id)}::${oi}" style="${sel.includes(o.label) ? "background:var(--accent);color:var(--accent-fg);border-color:var(--accent);" : ""}" title="${esc(o.description || "")}">${esc(o.label)}</button>`).join("")}</div>` : ""}<input type="text" class="pi2-inp" data-pi-ask-custom="${esc(q.id)}" value="${esc(cur.custom || "")}" placeholder="自由补充或自定义想法（可选）..." style="font-size:11.5px;padding:4px 8px;" /></div>`;
+    }).join("");
+    return `<div id="pi2-ask-card" class="pi2-card" style="margin-bottom:6px;padding:10px 12px;border-color:var(--accent);gap:8px;"><div class="pi2-head-row"><strong style="font-size:12.5px;">需要你的拍板 (${ask.questions.length} 题)</strong><button type="button" class="pi2-mini" data-pi-act="ask-skip">跳过交由 Agent 决定</button></div>${qsHtml}<div class="pi2-row" style="justify-content:flex-end;"><button type="button" class="pi2-send" data-pi-act="ask-submit">提交回答并继续</button></div></div>`;
+  }
+
   function renderChatHtml() {
     const tk = computeContextBreakdown(), path = store.getActivePath(), pendingCount = getCardStaged(state.cardId).length;
-    const planHtml = state.planSteps.length ? `<div style="padding:7px 12px;border-bottom:1px solid var(--bd);background:var(--bg-card);font-size:12px;"><div style="font-weight:700;margin-bottom:3px;">执行计划 (${state.planSteps.filter((s) => s.status === "completed").length}/${state.planSteps.length})</div>${state.planSteps.map((s) => `<div style="padding:1px 0;color:${s.status === "completed" ? "var(--tx3)" : "var(--tx)"};">${s.status === "completed" ? "[x]" : s.status === "in_progress" ? "[~]" : "[ ]"} ${esc(s.step)}</div>`).join("")}</div>` : "";
+    const doneCnt = state.planSteps.filter((s) => s.status === "completed").length;
+    const planHtml = state.planSteps.length ? `<div style="padding:7px 12px;border-bottom:1px solid var(--bd);background:var(--bg-card);font-size:12px;"><div class="pi2-head-row" style="margin-bottom:${state.planCollapsed ? "0" : "4px"};"><button type="button" data-pi-act="toggle-plan-collapse" style="background:none;border:none;padding:0;color:var(--tx);font-weight:700;font-size:12px;cursor:pointer;">Todo 清单 (${doneCnt}/${state.planSteps.length}) ${state.planCollapsed ? "▸" : "▾"}</button><button type="button" class="pi2-mini" data-pi-cmd="/plan clear">清空</button></div>${state.planCollapsed ? "" : state.planSteps.map((s, idx) => `<div data-pi-plan-toggle="${idx}" style="padding:2px 0;cursor:pointer;color:${s.status === "completed" ? "var(--tx3)" : "var(--tx)"};${s.status === "completed" ? "text-decoration:line-through;" : ""}">${s.status === "completed" ? "[x]" : s.status === "in_progress" ? "[~]" : "[ ]"} ${esc(s.step)}</div>`).join("")}</div>` : "";
     const nodesHtml = renderGroupedNodesHtml(path, pendingCount);
     return `${renderTopBarHtml()}${planHtml}<div class="pi2-scroll" id="pi2-chat-scroll">${nodesHtml}</div>
       ${state.chatAgentsOpen ? (() => { const curDraft = state.agentsScope === "global" ? state.agentsDraftGlobal : state.agentsScope === "ns" ? state.agentsDraftNs : state.agentsDraftCard; const warnColor = curDraft.length > AGENTS_MAX_CHARS ? "var(--err)" : curDraft.length >= AGENTS_WARN_CHARS ? "var(--warn)" : "var(--tx3)"; return `<div style="padding:8px 12px;border-top:1px solid var(--bd);background:var(--bg-card);display:flex;flex-direction:column;gap:6px;"><div class="pi2-head-row" style="font-size:12px;"><strong>AGENTS.md</strong><div style="display:flex;gap:4px;"><button type="button" class="pi2-mini" data-pi-agents-scope="card">当前卡</button><button type="button" class="pi2-mini" data-pi-agents-scope="ns">项目</button><button type="button" class="pi2-mini" data-pi-agents-scope="global">全局</button><button type="button" class="pi2-mini" data-pi-act="toggle-chat-agents">收起</button></div></div><textarea id="pi2-chat-agents-md" class="pi2-ta" rows="3">${esc(curDraft)}</textarea><div class="pi2-head-row"><span style="font-size:11px;color:${warnColor};">${curDraft.length}/${AGENTS_MAX_CHARS} 字</span><button type="button" class="pi2-send" data-pi-act="save-chat-agents" style="padding:3px 12px;">保存</button></div></div>`; })() : ""}
-      <div class="pi2-composer-wrap"><div id="pi-slash-menu" style="display:none;position:absolute;left:10px;right:10px;bottom:100%;margin-bottom:4px;background:var(--bg-card);border:1px solid var(--bd2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);max-height:240px;overflow-y:auto;z-index:30;padding:4px;"></div>
+      <div class="pi2-composer-wrap">${renderPendingAskHtml()}<div id="pi-slash-menu" style="display:none;position:absolute;left:10px;right:10px;bottom:100%;margin-bottom:4px;background:var(--bg-card);border:1px solid var(--bd2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);max-height:240px;overflow-y:auto;z-index:30;padding:4px;"></div><div id="pi-at-menu" style="display:none;position:absolute;left:10px;right:10px;bottom:100%;margin-bottom:4px;background:var(--bg-card);border:1px solid var(--bd2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);max-height:240px;overflow-y:auto;z-index:31;padding:4px;"></div>
       <div class="pi2-status-pills"><button type="button" class="pi2-pill" data-pi-act="cycle-model">${esc(state.activeModel || "默认模型")} ▾</button><button type="button" class="pi2-pill ${state.approvalMode === "auto-edit" ? "accent" : ""}" id="pi2-pill-mode" data-pi-cycle-mode="1">${esc(state.approvalMode)} ▾</button><button type="button" class="pi2-pill" id="pi2-pill-ctx" data-pi-act="open-context-sheet">上下文 ${tk.pct}%</button>${pendingCount ? `<button type="button" class="pi2-pill warn" data-pi-act="open-sheet">待审 ${pendingCount}</button>` : ""}</div>
-      <div class="pi2-composer"><textarea id="pi-input" rows="2" placeholder="输入想法，或键入 / 呼出命令...">${esc(state.inputDraft)}</textarea><div class="pi2-head-row"><div style="display:flex;gap:5px;"><button type="button" class="pi2-mini mono" data-pi-slash-toggle="1">/ 命令</button><button type="button" class="pi2-mini mono" data-pi-act="toggle-chat-agents">AGENTS</button></div><div style="display:flex;gap:6px;"><button type="button" class="pi2-mini" id="pi2-abort-btn" data-pi-act="abort" style="${state.running ? "" : "display:none;"}">中止</button><button type="button" class="pi2-send" id="pi2-send-btn" data-pi-act="send">${state.running ? "纠偏" : "发送"}</button></div></div></div>
+      <div class="pi2-composer"><textarea id="pi-input" rows="2" placeholder="输入想法，/ 呼出命令，@ 引用字段/世界书/正则/文档/会话正文...">${esc(state.inputDraft)}</textarea><div class="pi2-head-row"><div style="display:flex;gap:5px;"><button type="button" class="pi2-mini mono" data-pi-slash-toggle="1">/ 命令</button><button type="button" class="pi2-mini mono" data-pi-at-toggle="1">@ 引用</button><button type="button" class="pi2-mini mono" data-pi-act="toggle-chat-agents">AGENTS</button></div><div style="display:flex;gap:6px;"><button type="button" class="pi2-mini" id="pi2-abort-btn" data-pi-act="abort" style="${state.running ? "" : "display:none;"}">中止</button><button type="button" class="pi2-send" id="pi2-send-btn" data-pi-act="send">${state.running ? "纠偏" : "发送"}</button></div></div></div>
       ${state.pendingGlobalGrant ? `<div class="pi2-card" style="margin-top:6px;padding:8px 10px;border-color:var(--accent);"><div style="font-size:12px;font-weight:600;">需要全局${state.pendingGlobalGrant.scope === "write" ? "写入" : "读取"}永久授权</div><div style="font-size:11.5px;color:var(--tx2);">${esc(state.pendingGlobalGrant.reason)}</div><div class="pi2-row" style="margin-top:4px;"><button type="button" class="pi2-send" data-pi-act="approve-global-grant">永久允许</button><button type="button" class="pi2-mini" data-pi-act="deny-global-grant">暂不允许</button></div></div>` : ""}</div>`;
   }
 
@@ -523,7 +559,7 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
     const dis = 'disabled style="opacity:0.4;pointer-events:none;"';
     return matched.slice((state.wiPage - 1) * state.wiPageSize, state.wiPage * state.wiPageSize).map(({ w, idx, wUid }) => state.editingWiUid === wUid
       ? `<div class="pi2-card"><div class="pi2-editor" style="border-top:none;padding:0;background:transparent;"><input type="text" id="pi2-wi-comment" value="${esc(w.comment || w.name || "")}" placeholder="条目标题" /><input type="text" id="pi2-wi-keys" value="${esc((w.keys || []).join(", "))}" placeholder="关键词（逗号分隔）" /><textarea id="pi2-wi-content" rows="4">${esc(w.content || "")}</textarea><div style="display:flex;justify-content:flex-end;gap:6px;"><button type="button" class="pi2-mini" data-pi-act="wi-cancel">取消</button><button type="button" class="pi2-send" data-pi-wi-save-uid="${esc(wUid)}">保存并同步 Pi</button></div></div></div>`
-      : `<div class="pi2-card" style="gap:5px;padding:10px 12px;"><div class="pi2-head-row"><strong style="font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(w.comment || w.name || `条目 #${idx + 1}`)}</strong><div style="display:flex;gap:4px;flex-shrink:0;"><button type="button" class="pi2-mini" data-pi-wi-edit-uid="${esc(wUid)}">编辑</button><button type="button" class="pi2-pill ${w.enabled !== false ? "ok" : ""}" data-pi-wi-toggle-uid="${esc(wUid)}">${w.enabled !== false ? "已启用" : "已禁用"}</button></div></div><div style="font-size:11px;color:var(--tx3);">${esc(posLabel(w.position, w.depth))} · 优先级 ${w.order ?? 100} · ${esc(ellipsize((w.keys || []).join("、") || "无关键词", 42))}</div><div style="font-size:12px;color:var(--tx2);line-height:1.45;">${esc(ellipsize(w.content || "（空内容）", 110))}</div></div>`
+      : `<div class="pi2-card" style="gap:5px;padding:10px 12px;"><div class="pi2-head-row"><strong style="font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(w.comment || w.name || `条目 #${idx + 1}`)}</strong><div style="display:flex;gap:4px;flex-shrink:0;"><button type="button" class="pi2-mini mono" data-pi-mention="@wi:${esc(wUid)}" title="带入对话引用">@</button><button type="button" class="pi2-mini" data-pi-wi-edit-uid="${esc(wUid)}">编辑</button><button type="button" class="pi2-pill ${w.enabled !== false ? "ok" : ""}" data-pi-wi-toggle-uid="${esc(wUid)}">${w.enabled !== false ? "已启用" : "已禁用"}</button></div></div><div style="font-size:11px;color:var(--tx3);">${esc(posLabel(w.position, w.depth))} · 优先级 ${w.order ?? 100} · ${esc(ellipsize((w.keys || []).join("、") || "无关键词", 42))}</div><div style="font-size:12px;color:var(--tx2);line-height:1.45;">${esc(ellipsize(w.content || "（空内容）", 110))}</div></div>`
     ).join("") + (totalPages > 1 ? `<div class="pi2-head-row" style="padding:4px 2px;font-size:12px;color:var(--tx2);"><button type="button" class="pi2-mini" data-pi-wi-page="${state.wiPage - 1}" ${state.wiPage <= 1 ? dis : ""}>上一页</button><span>第 ${state.wiPage} / ${totalPages} 页</span><button type="button" class="pi2-mini" data-pi-wi-page="${state.wiPage + 1}" ${state.wiPage >= totalPages ? dis : ""}>下一页</button></div>` : "");
   }
 
@@ -535,12 +571,12 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
       const dpHtml = state.cardSubTab === "prompts" ? `<div class="pi2-content-card"><div class="pi2-content-head" data-pi-toggle-field="depth_prompt"><div class="pi2-head-row"><span style="font-size:13px;font-weight:700;">深度提示词</span><span class="pi2-pill accent">深度 ${dp.depth ?? 4} · ${esc(dp.role || "system")}</span></div>${!dpOpen ? `<div class="pi2-excerpt">${esc(dp.prompt || "（未填写，点击编辑）")}</div>` : ""}</div>${dpOpen ? `<div class="pi2-editor"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"><input type="number" id="pi2-dp-depth" value="${dp.depth ?? 4}" min="0" max="99" /><select id="pi2-dp-role">${["system", "user", "assistant"].map((r) => `<option value="${r}" ${(dp.role || "system") === r ? "selected" : ""}>${r}</option>`).join("")}</select></div><textarea id="pi2-dp-prompt" rows="3">${esc(dp.prompt || "")}</textarea><div style="display:flex;justify-content:flex-end;gap:6px;"><button type="button" class="pi2-mini" data-pi-toggle-field="depth_prompt">收起</button><button type="button" class="pi2-send" data-pi-act="save-dp">保存并同步 Pi</button></div></div>` : ""}</div>` : "";
       bodyHtml = dpHtml + (state.cardSubTab === "profile" ? PROFILE_FIELDS : PROMPT_FIELDS).map((f) => {
         const val = String(d[f.key] || ""), open = state.expandedField === f.key;
-        return `<div class="pi2-content-card"><div class="pi2-content-head" data-pi-toggle-field="${f.key}"><div class="pi2-head-row"><span style="font-size:13px;font-weight:700;">${esc(f.label)}</span><span style="font-size:11px;color:var(--tx3);">${val.length} 字</span></div>${!open ? `<div class="pi2-excerpt">${esc(val || "（未填写，点击编辑）")}</div>` : ""}</div>${open ? `<div class="pi2-editor">${f.multiline ? `<textarea id="pi2-edit-${f.key}" rows="${f.rows || 4}">${esc(val)}</textarea>` : `<input type="text" id="pi2-edit-${f.key}" value="${esc(val)}" />`}<div style="display:flex;justify-content:flex-end;gap:6px;"><button type="button" class="pi2-mini" data-pi-toggle-field="${f.key}">收起</button><button type="button" class="pi2-send" data-pi-save-field="${f.key}">保存并同步 Pi</button></div></div>` : ""}</div>`;
+        return `<div class="pi2-content-card"><div class="pi2-content-head" data-pi-toggle-field="${f.key}"><div class="pi2-head-row"><span style="font-size:13px;font-weight:700;">${esc(f.label)}</span><div style="display:flex;align-items:center;gap:6px;"><button type="button" class="pi2-mini mono" data-pi-mention="@field:${esc(f.key)}" title="带入对话引用">@</button><span style="font-size:11px;color:var(--tx3);">${val.length} 字</span></div></div>${!open ? `<div class="pi2-excerpt">${esc(val || "（未填写，点击编辑）")}</div>` : ""}</div>${open ? `<div class="pi2-editor">${f.multiline ? `<textarea id="pi2-edit-${f.key}" rows="${f.rows || 4}">${esc(val)}</textarea>` : `<input type="text" id="pi2-edit-${f.key}" value="${esc(val)}" />`}<div style="display:flex;justify-content:flex-end;gap:6px;"><button type="button" class="pi2-mini" data-pi-toggle-field="${f.key}">收起</button><button type="button" class="pi2-send" data-pi-save-field="${f.key}">保存并同步 Pi</button></div></div>` : ""}</div>`;
       }).join("");
     } else if (state.cardSubTab === "worldbook") {
       bodyHtml = `<div style="display:flex;gap:6px;align-items:center;"><input type="search" class="pi2-search" id="pi2-wi-search" value="${esc(state.wiQuery)}" placeholder="搜索标题、关键词或正文..." style="flex:1;" /><button type="button" class="pi2-pill ${state.wiOnlyEnabled ? "accent" : ""}" data-pi-act="wi-filter-enabled">仅启用</button><button type="button" class="pi2-send" data-pi-act="wi-add">+ 新增</button></div><div id="pi2-wi-list" style="display:flex;flex-direction:column;gap:8px;">${renderWorldbookListHtml(wi)}</div>`;
     } else {
-      bodyHtml = `<div class="pi2-scard-title">UI 模板 (${ui.length})</div>${ui.map((u, i) => `<div class="pi2-card"><div class="pi2-head-row"><strong style="font-size:13px;">${esc(u.name || `模板 #${i + 1}`)}</strong><button type="button" class="pi2-pill ${u.enabled !== false ? "ok" : ""}" data-pi-ui-toggle="${i}">${u.enabled !== false ? "已启用" : "已禁用"}</button></div></div>`).join("")}<div class="pi2-scard-title" style="margin-top:6px;">正则脚本 (${rx.length})</div>${rx.map((r, i) => `<div class="pi2-card"><div class="pi2-head-row"><strong style="font-size:13px;">${esc(r.scriptName || `脚本 #${i + 1}`)}</strong><button type="button" class="pi2-pill ${!r.disabled ? "ok" : ""}" data-pi-rx-toggle="${i}">${!r.disabled ? "已启用" : "已禁用"}</button></div><div class="mono" style="font-size:11px;color:var(--tx2);word-break:break-all;">${esc(r.findRegex || "")}</div></div>`).join("")}`;
+      bodyHtml = `<div class="pi2-scard-title">UI 模板 (${ui.length})</div>${ui.map((u, i) => `<div class="pi2-card"><div class="pi2-head-row"><strong style="font-size:13px;">${esc(u.name || `模板 #${i + 1}`)}</strong><button type="button" class="pi2-pill ${u.enabled !== false ? "ok" : ""}" data-pi-ui-toggle="${i}">${u.enabled !== false ? "已启用" : "已禁用"}</button></div></div>`).join("")}<div class="pi2-scard-title" style="margin-top:6px;">正则脚本 (${rx.length})</div>${rx.map((r, i) => { const rUid = ensureStableUid(r, "rx"); return `<div class="pi2-card"><div class="pi2-head-row"><strong style="font-size:13px;">${esc(r.scriptName || `脚本 #${i + 1}`)}</strong><div style="display:flex;gap:4px;"><button type="button" class="pi2-mini mono" data-pi-mention="@rx:${esc(rUid)}" title="带入对话引用">@</button><button type="button" class="pi2-pill ${!r.disabled ? "ok" : ""}" data-pi-rx-toggle="${i}">${!r.disabled ? "已启用" : "已禁用"}</button></div></div><div class="mono" style="font-size:11px;color:var(--tx2);word-break:break-all;">${esc(r.findRegex || "")}</div></div>`; }).join("")}`;
     }
     const topBar = !isDesktop() ? renderTopBarHtml() : "";
     return `${topBar}<div class="pi2-head"><div class="pi2-head-row"><strong style="font-size:14px;">${esc(d.name || "未命名角色")} v${state.card?.rev ?? 1}</strong><div style="display:flex;gap:6px;">${state.lastManualSnapId ? '<button type="button" class="pi2-mini" data-pi-cmd="/undo">撤销</button>' : ""}<button type="button" class="pi2-mini" data-pi-cmd="/form">完整表单</button></div></div><div class="pi2-subtabs">${[["profile", "设定"], ["prompts", "提示词"], ["worldbook", `世界书 ${wi.length}`], ["scripts", "UI/正则"]].map(([k, l]) => `<button type="button" class="pi2-subtab ${state.cardSubTab === k ? "active" : ""}" data-pi-card-sub="${k}">${l}</button>`).join("")}</div></div><div class="pi2-scroll">${bodyHtml}</div>`;
@@ -684,6 +720,47 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
     if (!(ae && refs.root?.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) renderAll();
   });
 
+  function getFilteredAtSuggestions(rawVal) {
+    const m = String(rawVal || "").match(/(?:^|\s)@([^\s@]*)$/);
+    if (!m) return null;
+    const q = m[1].toLowerCase(), items = [];
+    const d = state.card?.data || {};
+    for (const f of ALL_TEXT_FIELDS) items.push({ insert: `@field:${f.key}`, tag: "字段", title: f.label, desc: `${String(d[f.key] || "").length} 字` });
+    for (const w of (Array.isArray(d.worldInfo) ? d.worldInfo : []).slice(0, 20)) {
+      const wUid = ensureStableUid(w, "wb");
+      items.push({ insert: `@wi:${wUid}`, tag: "世界书", title: w.comment || w.name || wUid, desc: (w.keys || []).slice(0, 3).join("/") || "常驻" });
+    }
+    for (const r of (Array.isArray(d.regexScripts) ? d.regexScripts : []).slice(0, 12)) {
+      const rUid = ensureStableUid(r, "rx");
+      items.push({ insert: `@rx:${rUid}`, tag: "正则", title: r.scriptName || r.name || rUid, desc: ellipsize(r.findRegex || "", 26) });
+    }
+    for (const s of store.sessions.slice(0, 16)) {
+      items.push({ insert: `@session:${s.id}`, tag: "会话正文", title: s.title || s.id, desc: `${s.messageCount || 1} 节点 · 仅提纯正文` });
+    }
+    const filtered = q ? items.filter((it) => it.insert.toLowerCase().includes(q) || it.title.toLowerCase().includes(q) || it.tag.includes(q)) : items;
+    return { token: m[0], list: filtered.slice(0, 12) };
+  }
+
+  function renderAtMenu() {
+    const menu = refs.container?.querySelector("#pi-at-menu"), inp = refs.container?.querySelector("#pi-input");
+    if (!menu || !inp) return;
+    const res = getFilteredAtSuggestions(inp.value || "");
+    if (!res || !res.list.length) { state.atMenuOpen = false; menu.style.display = "none"; menu.innerHTML = ""; return; }
+    state.atMenuOpen = true; state.atMenuIdx = (state.atMenuIdx + res.list.length) % res.list.length; menu.style.display = "block";
+    menu.innerHTML = res.list.map((item, i) => `<div data-pi-at-pick="${i}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:8px;cursor:pointer;font-size:12px;background:${i === state.atMenuIdx ? "var(--accent-soft)" : "transparent"};color:${i === state.atMenuIdx ? "var(--accent)" : "var(--tx)"};"><span class="pi2-pill" style="font-size:10px;">${esc(item.tag)}</span><span style="font-weight:650;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${esc(item.title)}</span><span class="mono" style="color:var(--tx3);font-size:10.5px;">${esc(item.desc)}</span></div>`).join("");
+  }
+
+  function pickAtSuggestion(idx) {
+    const inp = refs.container?.querySelector("#pi-input"), res = inp && getFilteredAtSuggestions(inp.value || "");
+    const item = res?.list?.[idx];
+    if (!item || !inp) return;
+    state.atMenuOpen = false; const menu = refs.container?.querySelector("#pi-at-menu"); if (menu) menu.style.display = "none";
+    const prefix = inp.value.slice(0, inp.value.length - res.token.length);
+    const sep = prefix && !/\s$/.test(prefix) ? " " : "";
+    inp.value = state.inputDraft = `${prefix}${sep}${item.insert} `;
+    inp.focus();
+  }
+
   function renderSlashMenu() {
     const menu = refs.container?.querySelector("#pi-slash-menu"), inp = refs.container?.querySelector("#pi-input");
     if (!menu || !inp) return;
@@ -748,6 +825,9 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
     "sess-import": () => refs.container?.querySelector("#pi2-f-sess-import")?.click(),
     "run-prompt-stack": async () => { const sample = refs.contextBody?.querySelector("#pi2-pstack-sample")?.value ?? state.promptStackSample ?? ""; state.promptStackSample = sample; if (state.cardId && ctx.verify?.promptStack) { state.promptStackResult = await ctx.verify.promptStack(state.cardId, sample); renderContextSheet(); } },
     "save-agents": saveAgentsAct, "save-chat-agents": saveAgentsAct,
+    "toggle-plan-collapse": () => { state.planCollapsed = !state.planCollapsed; renderAll(); },
+    "ask-submit": () => submitAskAnswers(state.askDraft),
+    "ask-skip": () => submitAskAnswers({}),
     "toggle-branch-pop": () => { state.branchPopOpen = !state.branchPopOpen; renderAll(); },
     "close-branch-pop": () => { state.branchPopOpen = false; renderAll(); },
     "toggle-chat-agents": () => { state.chatAgentsOpen = !state.chatAgentsOpen; renderAll(); },
@@ -759,7 +839,36 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
     if (!t) return;
     const cl = (sel) => t.closest?.(sel);
     if (cl("[data-pi-slash-pick]")) return pickSlashCommand(Number(cl("[data-pi-slash-pick]").dataset.piSlashPick));
+    if (cl("[data-pi-at-pick]")) return pickAtSuggestion(Number(cl("[data-pi-at-pick]").dataset.piAtPick));
     if (cl("[data-pi-slash-toggle]")) { const inp = refs.container?.querySelector("#pi-input"); if (inp) { inp.value = state.inputDraft = (state.slashMenuOpen && inp.value === "/") ? "" : "/"; state.slashMenuIdx = 0; inp.focus(); renderSlashMenu(); } return; }
+    if (cl("[data-pi-at-toggle]")) { const inp = refs.container?.querySelector("#pi-input"); if (inp) { const cur = inp.value || ""; inp.value = state.inputDraft = cur.endsWith("@") ? cur.slice(0, -1) : `${cur}${cur && !/\s$/.test(cur) ? " " : ""}@`; state.atMenuIdx = 0; inp.focus(); renderAtMenu(); } return; }
+    if ((el = cl("[data-pi-mention]"))) {
+      e.stopPropagation();
+      const token = el.getAttribute("data-pi-mention") || "";
+      if (token) {
+        state.inputDraft = `${state.inputDraft ? state.inputDraft.trimEnd() + " " : ""}${token} `;
+        if (!isDesktop()) state.mobileTab = "chat";
+        renderAll();
+        refs.container?.querySelector("#pi-input")?.focus();
+      }
+      return;
+    }
+    if ((el = cl("[data-pi-plan-toggle]"))) { if (togglePlanStep(Number(el.getAttribute("data-pi-plan-toggle")))) renderAll(); return; }
+    if ((el = cl("[data-pi-ask-opt]"))) {
+      const [qid, oiStr] = String(el.getAttribute("data-pi-ask-opt") || "").split("::");
+      const q = state.pendingAsk?.questions?.find((x) => x.id === qid);
+      const opt = q?.options?.[Number(oiStr)];
+      if (q && opt) {
+        const cur = (state.askDraft[qid] ||= { selected: [], custom: "" });
+        if (q.allowMultiple) {
+          cur.selected = cur.selected.includes(opt.label) ? cur.selected.filter((x) => x !== opt.label) : [...cur.selected, opt.label];
+        } else {
+          cur.selected = cur.selected[0] === opt.label ? [] : [opt.label];
+        }
+        renderAll();
+      }
+      return;
+    }
     if (cl("[data-pi-cycle-mode]")) { const order = ["suggest", "auto-edit", "plan"]; state.approvalMode = order[(order.indexOf(state.approvalMode) + 1) % 3]; updateChatChrome(); return renderAll(); }
     if (!refs.root?.contains(t)) return;
     // Depth-1 backdrop clicks close overlays cleanly
@@ -819,7 +928,13 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
 
   const onInput = (e) => {
     const id = e.target?.id, val = e.target?.value;
-    if (id === "pi-input") { state.inputDraft = val; state.slashMenuIdx = 0; renderSlashMenu(); }
+    if (e.target?.dataset?.piAskCustom) {
+      const qid = e.target.dataset.piAskCustom;
+      const cur = (state.askDraft[qid] ||= { selected: [], custom: "" });
+      cur.custom = val;
+      return;
+    }
+    if (id === "pi-input") { state.inputDraft = val; state.slashMenuIdx = 0; state.atMenuIdx = 0; renderSlashMenu(); renderAtMenu(); }
     else if (id === "pi2-sess-search") { state.sessionQuery = val; renderSessionsListOnly(); }
     else if (id === "pi2-pstack-sample") state.promptStackSample = val;
     else if (id === "pi2-agents-md" || id === "pi2-chat-agents-md") {
@@ -856,6 +971,14 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
   };
 
   const onKeyDown = async (e) => {
+    if (e.target?.id === "pi-input" && state.atMenuOpen) {
+      const res = getFilteredAtSuggestions(e.target.value);
+      if (res?.list?.length) {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); state.atMenuIdx = (state.atMenuIdx + (e.key === "ArrowDown" ? 1 : -1) + res.list.length) % res.list.length; return renderAtMenu(); }
+        if (e.key === "Escape") { e.preventDefault(); state.atMenuOpen = false; const m = refs.container?.querySelector("#pi-at-menu"); if (m) m.style.display = "none"; return; }
+        if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.altKey)) { e.preventDefault(); e.stopImmediatePropagation(); return pickAtSuggestion(state.atMenuIdx); }
+      }
+    }
     if (e.target?.id === "pi-input" && state.slashMenuOpen) {
       const list = getFilteredSlashCommands(e.target.value);
       if (list.length) {
@@ -897,7 +1020,7 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
     }).catch(() => {});
 
   return {
-    workspace: wsCtrl, tools, runTurn, handleSlashCommand, renderMarkdown,
+    workspace: wsCtrl, tools, runTurn, submitAskAnswers, handleSlashCommand, renderMarkdown,
     createSession, loadSession, assignSessionProject, deleteSession, syncModelFromHost, buildSystemPrompt,
     steer: (m) => { state.steeringQueue.push(String(m)); updateChatChrome(); },
     followup: (m) => { state.followupQueue.push(String(m)); updateChatChrome(); },

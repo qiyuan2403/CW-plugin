@@ -31,7 +31,7 @@ const PI_OPENAI_TOOLS = [
         items: {
           type: "object",
           properties: {
-            op: P.str("操作名", ["ls", "cat", "grep", "verify", "sim", "render", "stack", "skill", "docs_list", "doc_read", "global_read", "test_regex"]),
+            op: P.str("操作名", ["ls", "cat", "grep", "verify", "sim", "render", "stack", "skill", "docs_list", "doc_read", "global_read", "test_regex", "session_prose"]),
             target: P.str("目标（card/wi/rx/ui/field/worldbook/regex/depth_prompt/global_agents）"),
             field: P.str("字段名或文档名"),
             query: P.str("搜索词或正则"),
@@ -50,8 +50,9 @@ const PI_OPENAI_TOOLS = [
             maxPasses: P.int("最大递归轮数"),
             viewportWidth: P.int("视口宽度，默认 390"),
             captureScreenshot: P.bool("是否截取 390px 渲染图"),
-            name: P.str("技能名或文档名"),
+            name: P.str("技能名、文档名或会话标题"),
             refId: P.str("项目文档 ID"),
+            sessionId: P.str("会话 ID（用于 session_prose 仅提取正文）"),
             cardId: P.str("跨项目读取卡 ID"),
             projectId: P.str("跨项目读取项目 ID"),
           },
@@ -85,10 +86,23 @@ const PI_OPENAI_TOOLS = [
   ),
   mkTool(
     "workspace_act",
-    "执行计划更新、项目文档写入、全局资源写入或快照回滚。",
+    "执行计划/Todo更新、向作者发起结构化澄清提问(ask_user)、项目文档写入、全局资源写入或快照回滚。",
     {
-      op: P.str("动作类型", ["update_plan", "write_project_doc", "write_global_resource", "rollback_snapshot"]),
+      op: P.str("动作类型", ["update_plan", "ask_user", "write_project_doc", "write_global_resource", "rollback_snapshot"]),
       steps: { type: "array", items: { type: "object", properties: { step: P.str(), status: P.str("", ["pending", "in_progress", "completed"]) } } },
+      questions: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            id: P.str("问题标识"),
+            question: P.str("简短明确的问题"),
+            allowMultiple: P.bool("是否允许多选"),
+            options: { type: "array", items: { type: "object", properties: { label: P.str(), description: P.str() }, required: ["label"] } },
+          },
+          required: ["question"],
+        },
+      },
       refId: P.str(), name: P.str(), description: P.str(), content: P.str(), kind: P.str(),
       target: P.str("全局写入目标", ["global_agents", "skill"]), snapId: P.str("回滚快照 ID"),
     },
@@ -135,7 +149,8 @@ function createProductionIdealCore(ctx, hooks = {}) {
     lastIsDesktop: typeof window !== "undefined" ? window.innerWidth >= 860 : true,
     aiMutating: false, lastKnownData: null, recentTools: [],
     approvalMode: "auto-edit", verifyProfile: "rphub", toolExecutionMode: "parallel", queueMode: "all",
-    planSteps: [], slashMenuOpen: false, slashMenuIdx: 0, nativeToolsUnsupported: false,
+    planSteps: [], planCollapsed: false, pendingAsk: null, askDraft: {},
+    slashMenuOpen: false, slashMenuIdx: 0, atMenuOpen: false, atMenuIdx: 0, nativeToolsUnsupported: false,
   };
 
   const getCardStaged = (cid = state.cardId) => (cid ? (state.stagedByCard[cid] ||= []) : []);
@@ -219,7 +234,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
     for (const n of path.slice(startIdx)) {
       if (n.role === "compact") msgs.push({ role: "user", content: `[历史对话压缩摘要]\n${n.text}` });
       else if (n.role === "sys_delta") msgs.push({ role: "user", content: n.text });
-      else if (n.role === "user") msgs.push({ role: "user", content: n.text });
+      else if (n.role === "user") msgs.push({ role: "user", content: n.llmContent || n.text });
       else if (n.role === "assistant") {
         if (useNative && Array.isArray(n.nativeToolCalls) && n.nativeToolCalls.length) {
           msgs.push({ role: "assistant", content: n.text || null, tool_calls: n.nativeToolCalls.map((tc) => ({ id: tc.id, type: "function", function: { name: tc.name, arguments: typeof tc.rawArguments === "string" ? tc.rawArguments : JSON.stringify(tc.args || {}) } })) });
@@ -520,10 +535,53 @@ function createProductionIdealCore(ctx, hooks = {}) {
       } catch (err) { return { ok: false, error: `REGEX_ERROR: ${err.message}` }; }
     },
 
-    update_plan: async ({ steps = [] } = {}) => {
-      state.planSteps = (Array.isArray(steps) ? steps : []).map((s) => ({ step: String(s?.step || s?.title || "").trim(), status: ["pending", "in_progress", "completed"].includes(s?.status) ? s.status : "pending" })).filter((s) => s.step);
-      recordToolActivity("agent.update_plan", `计划更新 · ${state.planSteps.length} 步`);
-      return { ok: true, count: state.planSteps.length, summary: `已更新 ${state.planSteps.length} 步执行计划` };
+    update_plan: async ({ steps = [] } = {}, runCtx = null) => {
+      const normalized = (Array.isArray(steps) ? steps : []).map((s) => ({
+        step: String(s?.step || s?.title || "").trim(),
+        status: ["pending", "in_progress", "completed"].includes(s?.status) ? s.status : "pending",
+      })).filter((s) => s.step);
+      state.planSteps = normalized;
+      const sid = runCtx?.sessionId || store.activeSessionId;
+      const tree = store.getTree(sid);
+      if (tree) { tree.planSteps = normalized.map((x) => ({ ...x })); store.scheduleHeadFlush(sid); }
+      recordToolActivity("agent.update_plan", `Todo 更新 · ${normalized.length} 项`);
+      return { ok: true, count: normalized.length, steps: normalized, summary: `已更新 ${normalized.length} 项执行清单` };
+    },
+
+    ask_user: async ({ questions = [] } = {}, runCtx = null) => {
+      const list = (Array.isArray(questions) ? questions : []).slice(0, 3).map((q, idx) => ({
+        id: String(q?.id || `q_${idx + 1}`).trim(),
+        question: String(q?.question || "").trim(),
+        allowMultiple: Boolean(q?.allowMultiple),
+        options: (Array.isArray(q?.options) ? q.options : []).slice(0, 5).map((o) => ({
+          label: String(typeof o === "string" ? o : (o?.label || o?.title || "")).trim(),
+          description: String(typeof o === "object" ? (o?.description || "") : "").trim(),
+        })).filter((o) => o.label),
+      })).filter((q) => q.question);
+      if (!list.length) return { ok: false, error: "EMPTY_QUESTIONS" };
+      const sid = runCtx?.sessionId || store.activeSessionId;
+      const askObj = { id: uid("ask"), sessionId: sid, createdAt: Date.now(), questions: list };
+      state.pendingAsk = askObj;
+      state.askDraft = {};
+      const tree = store.getTree(sid);
+      if (tree) { tree.pendingAsk = askObj; store.scheduleHeadFlush(sid); }
+      recordToolActivity("agent.ask_user", `等待作者澄清 (${list.length} 题)`, "待回答");
+      return { ok: true, awaitingUser: true, askId: askObj.id, questions: list, summary: `已向作者提出 ${list.length} 个澄清问题，等待选择后继续。` };
+    },
+
+    read_session_prose: async ({ sessionId = "", name = "", maxChars = 6000 } = {}) => {
+      let sid = String(sessionId || "").trim();
+      if (!sid && name) {
+        const q = String(name).trim().toLowerCase();
+        const hit = store.sessions.find((s) => s.id === q || String(s.title || "").toLowerCase() === q)
+          || store.sessions.find((s) => String(s.title || "").toLowerCase().includes(q));
+        if (hit) sid = hit.id;
+      }
+      if (!sid) return { ok: false, error: `SESSION_NOT_FOUND: ${sessionId || name}` };
+      const res = await store.extractSessionProse(sid, { maxChars });
+      if (!res.ok) return res;
+      recordToolActivity("session.prose", `引用会话「${res.title}」正文 (${res.turnCount} 段)`);
+      return { ...res, summary: `已读取会话「${res.title}」纯正文（${res.turnCount} 段，${res.totalChars} 字，已剥离工具与思考过程）` };
     },
 
     rollback_snapshot: async ({ snapId } = {}, runCtx = null) => {
@@ -721,6 +779,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
         if (op === "doc_read") return { op, ...(await tools.read_project_doc(item)) };
         if (op === "global_read") return { op, ...(await tools.read_global_resource(item, scopedCtx)) };
         if (op === "test_regex") return { op, ...(await tools.test_regex(item, scopedCtx)) };
+        if (op === "session_prose") return { op, ...(await tools.read_session_prose(item)) };
         return { op, ok: false, error: `UNKNOWN_BATCH_OP: ${op}` };
       };
       const results = await Promise.all(list.map(execOp));
@@ -730,8 +789,9 @@ function createProductionIdealCore(ctx, hooks = {}) {
 
     workspace_act: async ({ op = "", ...rest } = {}, runCtx = null) => {
       const mode = runCtx?.approvalMode || state.approvalMode;
-      if (mode === "plan" && op !== "update_plan") return { ok: false, error: `APPROVAL_POLICY_BLOCKED: plan 模式下禁止 ${op}` };
+      if (mode === "plan" && op !== "update_plan" && op !== "ask_user") return { ok: false, error: `APPROVAL_POLICY_BLOCKED: plan 模式下禁止 ${op}` };
       if (op === "update_plan") return tools.update_plan(rest, runCtx);
+      if (op === "ask_user") return tools.ask_user(rest, runCtx);
       if (op === "write_project_doc") return tools.write_project_doc(rest, runCtx);
       if (op === "write_global_resource") return tools.write_global_resource(rest, runCtx);
       if (op === "rollback_snapshot") return tools.rollback_snapshot(rest, runCtx);
@@ -787,6 +847,99 @@ function createProductionIdealCore(ctx, hooks = {}) {
     return compactNode;
   }
 
+  async function resolveAtMentions(rawText, runCtx = null) {
+    const src = String(rawText || "");
+    const re = /@(field|wi|rx|ref|session):([^\s@]+)/gi;
+    const seen = new Set(), mentions = [], blocks = [];
+    let m;
+    while ((m = re.exec(src)) !== null && blocks.length < 6) {
+      const kind = m[1].toLowerCase(), target = m[2].trim();
+      const key = `${kind}:${target.toLowerCase()}`;
+      if (!target || seen.has(key)) continue;
+      seen.add(key);
+      if (kind === "field") {
+        const card = await resolveCard(runCtx);
+        const fKey = ALL_TEXT_FIELDS.find((f) => f.key.toLowerCase() === target.toLowerCase() || f.label === target)?.key || (target === "depth_prompt" ? "depth_prompt" : null);
+        if (card && fKey) {
+          const body = fKey === "depth_prompt" ? String(card.data?.depth_prompt?.prompt || "") : String(card.data?.[fKey] || "");
+          mentions.push({ kind, target: fKey, label: `@field:${fieldLabel(fKey)}` });
+          blocks.push(`[引用字段 ${fieldLabel(fKey)} (${fKey})]\n${pruneForLlm(body || "（空）", 2400)}`);
+        }
+      } else if (kind === "wi") {
+        const card = await resolveCard(runCtx);
+        const wi = Array.isArray(card?.data?.worldInfo) ? card.data.worldInfo : [];
+        const hit = wi.find((e) => ensureStableUid(e, "wb") === target || String(e.comment || e.name || "").trim() === target)
+          || wi.find((e) => String(e.comment || e.name || "").toLowerCase().includes(target.toLowerCase()));
+        if (hit) {
+          const title = hit.comment || hit.name || ensureStableUid(hit, "wb");
+          mentions.push({ kind, target: title, label: `@wi:${title}` });
+          blocks.push(`[引用世界书 ${title} (uid=${ensureStableUid(hit, "wb")}, keys=${JSON.stringify(hit.keys || [])})]\n${pruneForLlm(hit.content || "（空）", 2200)}`);
+        }
+      } else if (kind === "rx") {
+        const card = await resolveCard(runCtx);
+        const rx = Array.isArray(card?.data?.regexScripts) ? card.data.regexScripts : [];
+        const hit = rx.find((r) => ensureStableUid(r, "rx") === target || String(r.scriptName || r.name || "").trim() === target)
+          || rx.find((r) => String(r.scriptName || r.name || "").toLowerCase().includes(target.toLowerCase()));
+        if (hit) {
+          const title = hit.scriptName || hit.name || ensureStableUid(hit, "rx");
+          mentions.push({ kind, target: title, label: `@rx:${title}` });
+          blocks.push(`[引用正则 ${title} (uid=${ensureStableUid(hit, "rx")}, find=${hit.findRegex || ""})]\n${pruneForLlm(hit.replaceString || "", 1800)}`);
+        }
+      } else if (kind === "ref") {
+        const res = await tools.read_project_doc({ refId: target, name: target, limit: 2400 }, runCtx);
+        if (res?.ok) {
+          mentions.push({ kind, target: res.name, label: `@ref:${res.name}` });
+          blocks.push(`[引用项目文档 ${res.name}]\n${pruneForLlm(res.content || "", 2400)}`);
+        }
+      } else if (kind === "session") {
+        const res = await tools.read_session_prose({ sessionId: target, name: target, maxChars: 4000 });
+        if (res?.ok) {
+          mentions.push({ kind, target: res.title, label: `@session:${res.title}` });
+          blocks.push(`[引用会话正文「${res.title}」（已过滤工具调用与思考过程，仅正文）]\n${res.prose || "（空会话）"}`);
+        }
+      }
+    }
+    if (!blocks.length) return { mentions: [], llmContent: null };
+    return {
+      mentions,
+      llmContent: `${src}\n\n<referenced_context>\n${blocks.join("\n\n---\n\n")}\n</referenced_context>`,
+    };
+  }
+
+  function formatAskAnswers(askObj, answers = {}) {
+    if (!askObj?.questions?.length) return "";
+    const lines = ["[澄清提问回复]"];
+    for (const q of askObj.questions) {
+      const ans = answers[q.id] || {};
+      const picked = Array.isArray(ans.selected) ? ans.selected.filter(Boolean) : (ans.selected ? [String(ans.selected)] : []);
+      const custom = String(ans.custom || "").trim();
+      const val = [...picked, ...(custom ? [`补充：${custom}`] : [])].join("；") || "（跳过/由你合理决策）";
+      lines.push(`- ${q.question} -> ${val}`);
+    }
+    return lines.join("\n");
+  }
+
+  function clearPendingAsk(sid = store.activeSessionId) {
+    state.pendingAsk = null;
+    state.askDraft = {};
+    const tree = store.getTree(sid);
+    if (tree && tree.pendingAsk) { tree.pendingAsk = null; store.scheduleHeadFlush(sid); }
+  }
+
+  function togglePlanStep(idx, sid = store.activeSessionId) {
+    if (!state.planSteps[idx]) return false;
+    state.planSteps[idx].status = state.planSteps[idx].status === "completed" ? "pending" : "completed";
+    const tree = store.getTree(sid);
+    if (tree) { tree.planSteps = state.planSteps.map((x) => ({ ...x })); store.scheduleHeadFlush(sid); }
+    return true;
+  }
+
+  function clearPlanSteps(sid = store.activeSessionId) {
+    state.planSteps = [];
+    const tree = store.getTree(sid);
+    if (tree) { tree.planSteps = []; store.scheduleHeadFlush(sid); }
+  }
+
   // HEADLESS AGENT ENGINE (with A3 maxSteps + consecutive error circuit breaker + A4 per-step read cache & tool timeout)
   async function* runTurnStream(userGoal, overrides = {}) {
     const text = String(userGoal || "").trim();
@@ -813,7 +966,11 @@ function createProductionIdealCore(ctx, hooks = {}) {
       yield { type: "node", node: coNode, runCtx };
     }
 
-    const userNode = store.appendNode(runCtx.sessionId, { role: "user", text });
+    const resolvedMentions = await resolveAtMentions(text, runCtx);
+    const userNode = store.appendNode(runCtx.sessionId, {
+      role: "user", text,
+      ...(resolvedMentions.mentions.length ? { mentions: resolvedMentions.mentions, llmContent: resolvedMentions.llmContent } : {}),
+    });
     yield { type: "node", node: userNode, runCtx };
 
     if (typeof ctx.skills?.getCatalog === "function") {
@@ -951,7 +1108,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
         const execOne = async (c) => {
           const fn = Object.prototype.hasOwnProperty.call(tools, c.tool) ? tools[c.tool] : null;
           if (!fn) return { call: c, sec: "0.0", result: { ok: false, error: `UNKNOWN_TOOL: ${c.tool}` } };
-          const isReadOnly = READ_ONLY_CAPABILITIES.has(c.tool) || (c.tool === "workspace_act" && c.args?.op === "update_plan");
+          const isReadOnly = READ_ONLY_CAPABILITIES.has(c.tool) || (c.tool === "workspace_act" && (c.args?.op === "update_plan" || c.args?.op === "ask_user"));
           if (!isReadOnly && runCtx.approvalMode === "plan") return { call: c, sec: "0.0", result: { ok: false, error: `APPROVAL_POLICY_BLOCKED: plan 模式下禁止写操作 ${c.tool}` } };
           if (!isReadOnly) stepCtx._stepReadCache.clear();
           const t0 = Date.now();
@@ -1016,6 +1173,12 @@ function createProductionIdealCore(ctx, hooks = {}) {
           yield { type: "node", node: tNode, runCtx };
         }
 
+        const awaiting = executed.find((x) => x.result?.awaitingUser === true);
+        if (awaiting) {
+          yield { type: "done", reason: "awaiting_user", ask: awaiting.result, runCtx };
+          break;
+        }
+
         if (consecutiveErrors >= MAX_CONSECUTIVE_TOOL_ERRORS) {
           const cbNode = store.appendNode(runCtx.sessionId, { role: "system", text: `连续 ${consecutiveErrors} 步工具执行失败，已触发熔断停止。` });
           yield { type: "node", node: cbNode, runCtx }; yield { type: "done", node: cbNode, reason: "circuit_breaker", runCtx };
@@ -1046,6 +1209,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
     state, store, tokenTracker, tools, PI_OPENAI_TOOLS,
     resolveCard, ensureStableUid, findEntryIndex, buildSystemPrompt, getEffectiveAgentsText, getContextMessagesFromPath,
     computeBranchCacheStats, extractCompactionOps, buildStructuredInvariants, runCompaction, runTurnStream,
+    resolveAtMentions, formatAskAnswers, clearPendingAsk, togglePlanStep, clearPlanSteps,
     getCardStaged, setCardStaged, getCardDeltas, isVisionActive, recordToolActivity,
   };
 }

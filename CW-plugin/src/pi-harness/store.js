@@ -32,6 +32,7 @@ function createSessionStore(kv) {
 
   const createEmptyTree = (cardName = "") => ({
     rootId: "n_root", activeId: "n_root", pinnedSystemPrompt: null, lastSysDelta: null,
+    planSteps: [], pendingAsk: null,
     nodes: {
       n_root: {
         id: "n_root", parentId: null, role: "system", label: "main", createdAt: Date.now(),
@@ -51,7 +52,13 @@ function createSessionStore(kv) {
       for (const sid of sids) {
         const t = trees.get(sid);
         if (!t) continue;
-        await kv.set(`pi_head_v4:${sid}`, { v: 4, rootId: t.rootId, activeId: t.activeId, nodeIds: Object.keys(t.nodes), pinnedSystemPrompt: t.pinnedSystemPrompt || null, lastSysDelta: t.lastSysDelta || null, updatedAt: Date.now() });
+        await kv.set(`pi_head_v4:${sid}`, {
+          v: 4, rootId: t.rootId, activeId: t.activeId, nodeIds: Object.keys(t.nodes),
+          pinnedSystemPrompt: t.pinnedSystemPrompt || null, lastSysDelta: t.lastSysDelta || null,
+          planSteps: Array.isArray(t.planSteps) ? t.planSteps : [],
+          pendingAsk: t.pendingAsk || null,
+          updatedAt: Date.now(),
+        });
       }
       await kv.set(SESS_IDX_KEY, idxSnap);
       if (actSnap) await kv.set(SESS_ACT_KEY, actSnap);
@@ -73,18 +80,27 @@ function createSessionStore(kv) {
         const nodes = {};
         for (const n of fetched) if (n?.id) nodes[n.id] = n;
         if (nodes[head.rootId]) {
-          const tree = { rootId: head.rootId, activeId: nodes[head.activeId] ? head.activeId : head.rootId, nodes, pinnedSystemPrompt: head.pinnedSystemPrompt || null, lastSysDelta: head.lastSysDelta || null };
+          const tree = {
+            rootId: head.rootId, activeId: nodes[head.activeId] ? head.activeId : head.rootId,
+            nodes, pinnedSystemPrompt: head.pinnedSystemPrompt || null, lastSysDelta: head.lastSysDelta || null,
+            planSteps: Array.isArray(head.planSteps) ? head.planSteps : [],
+            pendingAsk: head.pendingAsk || null,
+          };
           trees.set(sid, tree);
           return tree;
         }
       }
       const v3 = await kv.get(`pi_session_v3:${sid}`);
       if (v3?.rootId && v3.nodes?.[v3.activeId]) {
-        const tree = { rootId: v3.rootId, activeId: v3.activeId, nodes: v3.nodes, pinnedSystemPrompt: v3.pinnedSystemPrompt || null, lastSysDelta: v3.lastSysDelta || null };
+        const tree = {
+          rootId: v3.rootId, activeId: v3.activeId, nodes: v3.nodes,
+          pinnedSystemPrompt: v3.pinnedSystemPrompt || null, lastSysDelta: v3.lastSysDelta || null,
+          planSteps: [], pendingAsk: null,
+        };
         trees.set(sid, tree);
         enqueue(async () => {
           for (const n of Object.values(tree.nodes)) await kv.set(`pi_node_v4:${sid}:${n.id}`, sanitizeNodeForStorage(n));
-          await kv.set(`pi_head_v4:${sid}`, { v: 4, rootId: tree.rootId, activeId: tree.activeId, nodeIds: Object.keys(tree.nodes), pinnedSystemPrompt: tree.pinnedSystemPrompt || null, lastSysDelta: tree.lastSysDelta || null, updatedAt: Date.now() });
+          await kv.set(`pi_head_v4:${sid}`, { v: 4, rootId: tree.rootId, activeId: tree.activeId, nodeIds: Object.keys(tree.nodes), pinnedSystemPrompt: tree.pinnedSystemPrompt || null, lastSysDelta: tree.lastSysDelta || null, planSteps: [], pendingAsk: null, updatedAt: Date.now() });
         }).catch(() => {});
         return tree;
       }
@@ -241,6 +257,34 @@ function createSessionStore(kv) {
     return count > 0;
   }
 
+  // Extract ONLY clean prose (user + final assistant replies) from a session's active branch; strips all tool calls, tool outputs, errors, and thinking
+  async function extractSessionProse(sid, { maxChars = 6000 } = {}) {
+    if (!sid) return { ok: false, error: "MISSING_SESSION_ID" };
+    const meta = sessions.find((s) => s.id === sid);
+    if (!meta) return { ok: false, error: `SESSION_NOT_FOUND: ${sid}` };
+    await loadTree(sid);
+    const path = getActivePath(sid);
+    const blocks = [];
+    for (const n of path) {
+      if (!n || n.silentToolCall || n.isIntermediate) continue;
+      if (n.role === "user") {
+        const txt = String(n.text || "").trim();
+        if (txt) blocks.push(`【作者】\n${txt}`);
+      } else if (n.role === "assistant") {
+        const txt = String(n.text || "").trim();
+        if (txt) blocks.push(`【助手】\n${txt}`);
+      } else if (n.role === "compact") {
+        const summaryOnly = String(n.text || "").split("\n\n[结构化领域不变量")[0].trim();
+        if (summaryOnly) blocks.push(`【前情摘要】\n${summaryOnly}`);
+      }
+    }
+    const joined = blocks.join("\n\n");
+    const limit = Math.max(400, Math.min(16000, Number(maxChars) || 6000));
+    const truncated = joined.length > limit;
+    const prose = truncated ? `...[已省略前段 ${joined.length - limit} 字]...\n` + joined.slice(-limit) : joined;
+    return { ok: true, sessionId: sid, title: meta.title || sid, turnCount: blocks.length, totalChars: joined.length, truncated, prose };
+  }
+
   return {
     get sessions() { return sessions; },
     set sessions(v) { sessions = Array.isArray(v) ? v : []; },
@@ -249,6 +293,7 @@ function createSessionStore(kv) {
     getActiveSessionMeta: () => sessions.find((x) => x.id === activeSessionId) || null,
     createEmptyTree, loadTree, getTree, setTree: (sid, tree) => { trees.set(sid, tree); scheduleHeadFlush(sid); },
     appendNode, updateNode, getActivePath, getTreeChildrenMap, getBranchCount, deleteSubtree, purgeSessionStorage,
+    extractSessionProse,
     exportSessionJson, importSessionJson, scheduleHeadFlush, flushHeadsNow, migrateLegacyTreesIfNeeded,
     dispose: () => { if (headFlushTimer) { clearTimeout(headFlushTimer); headFlushTimer = null; } if (dirtyHeads.size) flushHeadsNow().catch(() => {}); },
   };
