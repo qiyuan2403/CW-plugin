@@ -285,3 +285,83 @@ test("Primitives-6: Built CW-plugin/pi-harness-plugin.js stays in sync with CW-p
   const built = fs.readFileSync(path.join(root, "CW-plugin/pi-harness-plugin.js"), "utf8");
   assert.equal(built, js + "\n", "CW-plugin/pi-harness-plugin.js is out of sync; run `npm run build`");
 });
+
+test("Primitives-7: card-verifier treats RP-Hub runtime-supported non-3 positions as warning while flagging truly invalid positions as core error", async () => {
+  const kernel = createKernel({ storage: createMemoryStorageHAL() });
+  const c1 = await kernel.cards.create({
+    name: "七位置测试",
+    first_mes: "『测试。』",
+    worldInfo: [
+      { comment: "样式规范", keys: [], constant: true, position: "after_char", order: 1, content: "规范" },
+      { comment: "系统头设定", keys: ["头"], constant: true, position: "system_top", order: 2, content: "内容" },
+    ],
+  });
+  const rep = verifyCardDomain(c1.data, { profile: "rphub" });
+  assert.equal(rep.coreErrorCount, 0, "system_top is supported by upstream RP-Hub runtime and must not be a core error");
+  assert.equal(rep.errorCount, 0, "system_top should only produce a profile warning under rphub");
+  assert.ok(rep.profileIssues.some((i) => i.severity === "warning" && i.message.includes("system_top")));
+
+  const badData = structuredClone(c1.data);
+  badData.worldInfo.push({ comment: "坏位置", keys: ["x"], constant: false, position: "nonexistent_pos", order: 3, content: "内容", depth: 0, scanDepth: 2, probability: 100 });
+  const repBad = verifyCardDomain(badData, { profile: "core" });
+  assert.ok(repBad.coreErrorCount >= 1, "unknown runtime position must fail core check");
+});
+
+test("Primitives-8: 8 built-in roleplay craft skills seed non-destructively, respect user edits/deletions, load on demand, and restore cleanly", async () => {
+  const storage = createMemoryStorageHAL();
+  const kernel = createKernel({ storage });
+  const card = await kernel.cards.create({ name: "技能测试卡" });
+
+  // Pre-create a user-customized skill with the same name to verify seeding never overwrites user edits
+  await kernel.skills.upsert({ name: "card-persona-voice", description: "我的自定义版本", content: "USER_CUSTOM_PERSONA_RULE" });
+
+  const b1 = await bootPi(kernel, card);
+  try {
+    const all = await kernel.skills.list();
+    assert.equal(all.length, 8, "all 8 built-in skills should exist after first boot");
+    const names = all.map((s) => s.name).sort();
+    assert.deepEqual(names, [
+      "card-audit-clinic",
+      "card-persona-voice",
+      "html-ui-debug",
+      "html-ui-design",
+      "opening-and-pacing",
+      "rphub-ecosystem",
+      "world-gm-multichar",
+      "worldbook-architecture",
+    ]);
+
+    // User's customized version must remain untouched
+    const custom = await kernel.skills.load("card-persona-voice");
+    assert.equal(custom.content, "USER_CUSTOM_PERSONA_RULE");
+
+    // On-demand progressive disclosure loads full skill content
+    const debugSkill = await b1.pi.tools.batch_read({ ops: [{ op: "skill", name: "html-ui-debug" }] });
+    assert.equal(debugSkill.ok, true);
+    assert.ok(debugSkill.results[0].content.includes("wipedOut"));
+    assert.ok(debugSkill.results[0].content.includes("<ui_template_updates>"));
+
+    // Deleting a built-in skill must NOT be resurrected on next reload
+    const target = all.find((s) => s.name === "world-gm-multichar");
+    await kernel.skills.remove(target.id);
+  } finally {
+    b1.cleanup();
+  }
+
+  // Simulate reload on same storage
+  const b2 = await bootPi(kernel, card);
+  try {
+    const afterReload = await kernel.skills.list();
+    assert.equal(afterReload.length, 7, "deleted built-in skill must stay deleted across reloads");
+    assert.equal(afterReload.some((s) => s.name === "world-gm-multichar"), false);
+
+    // Explicit restore brings back all 8 default built-in skills
+    const restoredCount = await b2.pi.restoreBuiltinSkills();
+    assert.equal(restoredCount, 8);
+    const afterRestore = await kernel.skills.list();
+    assert.equal(afterRestore.length, 8);
+    assert.ok((await kernel.skills.load("card-persona-voice")).content.includes("声音锚定"));
+  } finally {
+    b2.cleanup();
+  }
+});

@@ -2716,6 +2716,14 @@ const { applySafeRegex, getRegexParts, normalizeRegexModifiers, isPotentiallyUns
 const { exportWorldbookPosition, normalizeWorldbookEntry } = __req(8);
 
 const VERIFY_ALLOWED_WI_POSITIONS = new Set(["before_char", "after_char", "at_depth"]);
+const VERIFY_RUNTIME_WI_POSITIONS = new Set(["before_char", "after_char", "at_depth", "system_top", "global_note", "user_top", "assistant_top"]);
+const VERIFY_KNOWN_RAW_WI_POSITIONS = new Set([
+  "0", "1", "2", "3", "4",
+  "before_char", "before_character", "character_top", "before_examples",
+  "after_char", "after_character", "character_bottom", "after_examples",
+  "at_depth", "system_top", "global_note", "author_note", "an_top", "an_bottom",
+  "user_top", "assistant_top",
+]);
 const VERIFY_EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
 const VERIFY_VOID_HTML_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
 
@@ -2811,8 +2819,12 @@ function verifyCardDomain(cardData = {}, { profile = "rphub" } = {}) {
       if (isRphub && pos === "at_depth") add("error", "worldInfo", `世界书「${label}」为 at_depth 非常驻条目，但缺少触发关键词 keys`, "core");
       else add("error", "worldInfo", `世界书「${label}」为非常驻条目，但缺少触发关键词 keys（永远无法触发）`, "core");
     }
-    if (isRphub) {
-      if (!VERIFY_ALLOWED_WI_POSITIONS.has(pos)) add("error", "worldInfo", `世界书「${label}」使用了不允许的位置 ${pos}（仅允许 before_char/after_char/at_depth）`, "profile");
+    const rawPos = raw?.position;
+    const rawPosNorm = rawPos != null && rawPos !== "" ? String(rawPos).trim().toLowerCase().replace(/\s+/g, "_") : "";
+    if ((rawPosNorm && !VERIFY_KNOWN_RAW_WI_POSITIONS.has(rawPosNorm)) || !VERIFY_RUNTIME_WI_POSITIONS.has(pos)) {
+      add("error", "worldInfo", `世界书「${label}」使用了无效插入位置 ${rawPos ?? pos}`, "core");
+    } else if (isRphub) {
+      if (!VERIFY_ALLOWED_WI_POSITIONS.has(pos)) add("warning", "worldInfo", `世界书「${label}」使用了位置 ${pos}（RP-Hub 主运行时支持，但制卡页建议简化为 before_char/after_char/at_depth 以保护 Prompt 缓存）`, "profile");
       if ((pos === "before_char" || pos === "after_char") && !e.constant) add("warning", "worldInfo", `世界书「${label}」位置为 ${pos}，但 constant 为 false`, "profile");
     }
     if ((isRphub || isSt) && seenOrders.has(e.order)) add("warning", "worldInfo", `世界书「${label}」的排序权重 order=${e.order} 与其他条目重复`, "profile");

@@ -7,6 +7,7 @@ import {
 } from "./primitives.js";
 import { SESS_IDX_KEY, SESS_ACT_KEY } from "./store.js";
 import { createProductionIdealCore } from "./core.js";
+import { BUILTIN_PI_SKILLS } from "./builtin-skills.js";
 
 const globalScope = typeof window !== "undefined" ? window : globalThis;
 
@@ -128,6 +129,29 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
 
   const getCurrentBranchLabel = (path) => { for (let i = path.length - 1; i >= 0; i--) if (path[i].label) return path[i].label; return "main"; };
   const computeContextBreakdown = () => tokenTracker.compute(buildSystemPrompt(), state.card, store.getActivePath(), state.contextWindow, core.getContextMessagesFromPath);
+
+  async function ensureBuiltinSkillsSeeded({ forceReset = false } = {}) {
+    if (!ctx.skills?.list || !ctx.skills?.upsert) return 0;
+    const seededFlag = await ctx.kv.get("builtin_skills_seeded_v1").catch(() => null);
+    if (!forceReset && seededFlag) return 0;
+    const existing = await ctx.skills.list().catch(() => []);
+    const existingNames = new Set(existing.map((s) => String(s?.name || "").trim().toLowerCase()));
+    let written = 0;
+    for (const sk of BUILTIN_PI_SKILLS) {
+      const key = sk.name.toLowerCase();
+      if (!forceReset && existingNames.has(key)) continue;
+      await ctx.skills.upsert({
+        name: sk.name,
+        description: sk.description,
+        stages: sk.stages || ["all"],
+        enabled: true,
+        content: sk.content,
+      });
+      written++;
+    }
+    await ctx.kv.set("builtin_skills_seeded_v1", { v: 1, count: BUILTIN_PI_SKILLS.length, at: Date.now() }).catch(() => {});
+    return written;
+  }
 
   async function syncModelFromHost() {
     if (typeof ctx.ai?.getConfig !== "function") return;
@@ -710,7 +734,7 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
       refs.settingsBody.innerHTML = `<div class="pi2-scard"><div class="pi2-scard-title">命名空间与参考资料</div><div class="pi2-row"><select class="pi2-inp" id="pi2-ns-select">${nsList.map((ns) => `<option value="${esc(ns.id)}" ${ns.id === activeNs?.id ? "selected" : ""}>${esc(ns.name)} (${ns.refCount || 0} 资料)</option>`).join("")}</select>${activeNs && activeNs.id !== "default" ? '<button type="button" class="pi2-mini" style="color:var(--err);" data-pi-act="ns-del">删除</button>' : ""}</div><div class="pi2-row"><input class="pi2-inp" id="pi2-ns-new" placeholder="新建命名空间名..." /><button type="button" class="pi2-mini" data-pi-act="ns-create">新建</button><button type="button" class="pi2-mini" data-pi-act="ns-add-ref">挂载文件</button></div>${refsList.map((r) => `<div class="pi2-list-item"><div class="pi2-list-main"><div class="pi2-list-name">${esc(r.name)}</div><div class="pi2-list-sub">${esc(r.kind)} · ${r.chars} 字</div></div><button type="button" class="pi2-mini" style="color:var(--err);" data-pi-rm-ref="${esc(r.id)}">移除</button></div>`).join("")}</div>
         <div class="pi2-scard"><div class="pi2-scard-title">当前会话备份（JSON 导出 / 导入）</div><div class="pi2-row"><button type="button" class="pi2-seg-btn" data-pi-act="sess-export">导出当前会话 JSON</button><button type="button" class="pi2-seg-btn" data-pi-act="sess-import">导入会话 JSON</button></div></div>`;
     } else {
-      refs.settingsBody.innerHTML = `<div class="pi2-scard"><div class="pi2-head-row"><span class="pi2-scard-title">Agent Skills</span><div style="display:flex;gap:6px;"><button type="button" class="pi2-mini" data-pi-act="skill-import">导入 .md</button><button type="button" class="pi2-mini" data-pi-act="skill-toggle-composer">${state.skillComposerOpen ? "收起" : "+ 新建"}</button></div></div>${state.skillComposerOpen ? '<input class="pi2-inp" id="pi2-skill-name" placeholder="name" /><input class="pi2-inp" id="pi2-skill-desc" placeholder="description" /><textarea class="pi2-ta" id="pi2-skill-body" placeholder="SKILL.md 正文"></textarea><button type="button" class="pi2-send" data-pi-act="skill-save">保存并启用</button>' : ""}${skills.map((sk) => `<div class="pi2-list-item"><div class="pi2-list-main"><div class="pi2-list-name">/${esc(sk.name)}</div><div class="pi2-list-sub">${esc(sk.description || "无说明")}</div></div><div style="display:flex;gap:4px;"><button type="button" class="pi2-mini" data-pi-tog-skill="${esc(sk.id)}">${sk.enabled ? "停用" : "启用"}</button><button type="button" class="pi2-mini" style="color:var(--err);" data-pi-rm-skill="${esc(sk.id)}">删</button></div></div>`).join("")}</div>
+      refs.settingsBody.innerHTML = `<div class="pi2-scard"><div class="pi2-head-row"><span class="pi2-scard-title">Agent Skills (${skills.length})</span><div style="display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="pi2-mini" data-pi-act="skill-restore-builtins">恢复预制</button><button type="button" class="pi2-mini" data-pi-act="skill-import">导入 .md</button><button type="button" class="pi2-mini" data-pi-act="skill-toggle-composer">${state.skillComposerOpen ? "收起" : "+ 新建"}</button></div></div>${state.skillComposerOpen ? '<input class="pi2-inp" id="pi2-skill-name" placeholder="name" /><input class="pi2-inp" id="pi2-skill-desc" placeholder="description" /><textarea class="pi2-ta" id="pi2-skill-body" placeholder="SKILL.md 正文"></textarea><button type="button" class="pi2-send" data-pi-act="skill-save">保存并启用</button>' : ""}${skills.map((sk) => `<div class="pi2-list-item"><div class="pi2-list-main"><div class="pi2-list-name">/${esc(sk.name)}</div><div class="pi2-list-sub">${esc(sk.description || "无说明")}</div></div><div style="display:flex;gap:4px;"><button type="button" class="pi2-mini" data-pi-tog-skill="${esc(sk.id)}">${sk.enabled ? "停用" : "启用"}</button><button type="button" class="pi2-mini" style="color:var(--err);" data-pi-rm-skill="${esc(sk.id)}">删</button></div></div>`).join("")}</div>
         <div class="pi2-scard"><div class="pi2-scard-title">RP-Hub 源码索引</div><div class="pi2-list-sub">${rphStatus?.cached ? `已缓存：${esc(rphStatus.repo)}@${esc(rphStatus.branch)} (${rphStatus.chunkCount} 块)` : "尚未缓存"}</div><div class="pi2-seg"><button type="button" class="pi2-seg-btn" data-pi-act="rph-probe">版本探针</button><button type="button" class="pi2-seg-btn active" data-pi-act="rph-sync">下载/更新</button><button type="button" class="pi2-seg-btn" data-pi-act="rph-import">本地导入</button></div></div>`;
     }
   }
@@ -872,6 +896,7 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
     "ns-del": async () => { const sel = refs.settingsBody?.querySelector("#pi2-ns-select"); if (ctx.workspaces && sel?.value && sel.value !== "default") { await ctx.workspaces.remove(sel.value); await syncFromKernel(true); await renderPiSettingsSheet(); } },
     "ns-add-ref": () => refs.container?.querySelector("#pi2-f-ref")?.click(),
     "skill-toggle-composer": async () => { state.skillComposerOpen = !state.skillComposerOpen; await renderPiSettingsSheet(); },
+    "skill-restore-builtins": async () => { const n = await ensureBuiltinSkillsSeeded({ forceReset: true }); ctx.ui?.toast?.(`已恢复 ${n} 份预制角色卡制作 Skill`, "success"); await renderPiSettingsSheet(); },
     "skill-save": async () => { const q = (s) => String(refs.settingsBody?.querySelector(s)?.value || "").trim(); const name = q("#pi2-skill-name"), description = q("#pi2-skill-desc"), body = q("#pi2-skill-body"); if (ctx.skills && name && body) { await ctx.skills.upsert({ name, description, enabled: true, content: body }); state.skillComposerOpen = false; await renderPiSettingsSheet(); } },
     "skill-import": () => refs.container?.querySelector("#pi2-f-skill")?.click(),
     "rph-probe": async () => { if (ctx.rphubSource) { const r = await ctx.rphubSource.probeUpdate(); ctx.ui?.toast?.(r.hasUpdate ? `检测到更新 #${r.remoteShortSha}` : "已是最新"); } },
@@ -1087,7 +1112,7 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
     state.abortCtrl?.abort(); clearTimeout(state.wiSearchTimer); store.dispose();
   });
 
-  Promise.all([ctx.kv.get("agents_md:global"), ctx.kv.get("agents_md"), ctx.kv.get("auto_compact"), ctx.kv.get("vision_enabled"), ctx.kv.get("verify_profile"), syncFromKernel(true)])
+  Promise.all([ctx.kv.get("agents_md:global"), ctx.kv.get("agents_md"), ctx.kv.get("auto_compact"), ctx.kv.get("vision_enabled"), ctx.kv.get("verify_profile"), ensureBuiltinSkillsSeeded(), syncFromKernel(true)])
     .then(([g, leg, ac, vis, vp]) => {
       if (disposed) return;
       state.agentsGlobal = state.agentsDraftGlobal = typeof g === "string" ? g : (typeof leg === "string" ? leg : "");
@@ -1100,6 +1125,8 @@ globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx)
   return {
     workspace: wsCtrl, tools, runTurn, submitAskAnswers, handleSlashCommand, renderMarkdown,
     createSession, loadSession, assignSessionProject, deleteSession, syncModelFromHost, buildSystemPrompt,
+    restoreBuiltinSkills: () => ensureBuiltinSkillsSeeded({ forceReset: true }),
+    BUILTIN_PI_SKILLS,
     steer: (m) => { state.steeringQueue.push(String(m)); updateChatChrome(); },
     followup: (m) => { state.followupQueue.push(String(m)); updateChatChrome(); },
     engine: core, store, myersLineDiff, IncrementalMarkdownStream,
