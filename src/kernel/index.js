@@ -2,10 +2,12 @@ import { createEventBus } from "./event-bus.js";
 import { createScheduler } from "./scheduler.js";
 import { createSecretVault } from "./secret-vault.js";
 import { exportRphubCard, normalizeRphubImport } from "./compat/rphub-profile.js";
-import { TARGET_FIELDS, flexMatch, replaceFirst } from "./patch-engine.js";
+import { TARGET_FIELDS, flexMatch, replaceFirst, extractBalancedJson, fixAndParse } from "./patch-engine.js";
 import { simulateCardWorldbook, verifyCardDomain, simulateRegexPipeline, assembleCardPromptStack } from "./card-verifier.js";
 import { createRphubSourceIndex } from "./rphub-source-index.js";
 import { createWorkspaceNamespaceStore, createMarkdownSkillsStore } from "./workspace-ns.js";
+import { writeMerkleManifest, hydrateMerkleManifest, diffMerkleManifests } from "./merkle-store.js";
+import { createIncrementalSearchIndex } from "./search-index.js";
 import { resolveModelMeta, mergeModelMeta, enrichModelsFromRemoteCatalogs } from "../runtime/model-catalog.js";
 import { createMemoryStorageHAL } from "../storage/dexie-schema.js";
 
@@ -15,6 +17,12 @@ const AUTO_SNAPSHOT_REASONS = /^(ai-create|standalone-diff|patch|harness-agent|m
 const makeId = (prefix = "c") => globalThis.crypto?.randomUUID
   ? `${prefix}_${globalThis.crypto.randomUUID()}`
   : `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+
+function canonicalJson(v) {
+  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
+  return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(",")}}`;
+}
 
 function deepEqualCardData(a, b) {
   if (Object.is(a, b)) return true;
@@ -40,6 +48,7 @@ function buildMeta(id, card, rev, avatarHash = "") {
 
 export function createKernel({ storage = createMemoryStorageHAL(), vault = createSecretVault(), scheduler = createScheduler(), aiDriver = null, aiConfig = null } = {}) {
   const bus = createEventBus(), cardLocks = new Map(), inHookCards = new Set();
+  const hasChunkStore = typeof storage.putChunk === "function" && typeof storage.getChunk === "function";
 
   const blobs = Object.freeze({
     put: (bytes, mime = "application/octet-stream") => storage.putBlob(bytes, mime),
@@ -73,7 +82,22 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     return current;
   }
 
-  async function createSnapshotFromState(cardId, rev, avatarHash, data, reason = "auto") {
+  async function hydrateSnapshot(rawSnap) {
+    if (!rawSnap) return null;
+    if (rawSnap.merkle && !rawSnap.data && hasChunkStore) {
+      const data = await hydrateMerkleManifest(storage, rawSnap.merkle);
+      return { ...rawSnap, data };
+    }
+    return rawSnap;
+  }
+
+  async function createSnapshotFromState(cardId, rev, avatarHash, data, reason = "auto", precomputedManifest = null) {
+    if (hasChunkStore) {
+      const merkle = precomputedManifest || await writeMerkleManifest(storage, data);
+      const stored = { id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "", merkle, createdAt: Date.now() };
+      await storage.putSnapshot(stored);
+      return { ...stored, data: structuredClone(data) };
+    }
     const snap = { id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "", data: structuredClone(data), createdAt: Date.now() };
     await storage.putSnapshot(snap);
     return snap;
@@ -113,9 +137,18 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
 
     let snapshot = null;
     if (skipSnapshot === false || (skipSnapshot === undefined && AUTO_SNAPSHOT_REASONS.test(String(reason)))) {
-      const latest = storage.getLatestSnapshot ? await storage.getLatestSnapshot(id) : (await storage.listSnapshots(id))[0];
-      if (!latest || latest.avatarHash !== finalAvatarHash || !deepEqualCardData(latest.data, hookCtx.next)) {
-        snapshot = await createSnapshotFromState(id, nextRev, finalAvatarHash, hookCtx.next, reason);
+      const latestRaw = storage.getLatestSnapshot ? await storage.getLatestSnapshot(id) : (await storage.listSnapshots(id))[0];
+      if (hasChunkStore) {
+        const nextManifest = await writeMerkleManifest(storage, hookCtx.next);
+        const latestRoot = latestRaw?.merkle?.rootHash;
+        const isSame = latestRaw && latestRaw.avatarHash === finalAvatarHash && (
+          latestRoot ? latestRoot === nextManifest.rootHash : deepEqualCardData((await hydrateSnapshot(latestRaw))?.data, hookCtx.next)
+        );
+        if (!isSame) snapshot = await createSnapshotFromState(id, nextRev, finalAvatarHash, hookCtx.next, reason, nextManifest);
+      } else {
+        if (!latestRaw || latestRaw.avatarHash !== finalAvatarHash || !deepEqualCardData(latestRaw.data, hookCtx.next)) {
+          snapshot = await createSnapshotFromState(id, nextRev, finalAvatarHash, hookCtx.next, reason);
+        }
       }
     }
     return { card: wrapCardRecord(id, meta, hookCtx.next), __committedEvent: { rev: nextRev, reason, snapshot } };
@@ -241,10 +274,23 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
       const cur = await readFullCardUnlocked(cardId);
       return cur ? createSnapshotFromState(cardId, cur.rev, cur.avatarHash, cur.data, reason) : null;
     }),
-    list: (cardId) => storage.listSnapshots(cardId),
+    list: async (cardId) => {
+      const raw = await storage.listSnapshots(cardId);
+      return Promise.all(raw.map(hydrateSnapshot));
+    },
+    listMetaOnly: (cardId) => storage.listSnapshots(cardId),
+    async diff(cardId, snapIdA, snapIdB) {
+      const [a, b] = await Promise.all([storage.getSnapshot(snapIdA), storage.getSnapshot(snapIdB)]);
+      if (!a || !b || a.cardId !== cardId || b.cardId !== cardId) throw new Error("Snapshot not found");
+      if (a.merkle && b.merkle) return diffMerkleManifests(a.merkle, b.merkle);
+      const [ha, hb] = await Promise.all([hydrateSnapshot(a), hydrateSnapshot(b)]);
+      const [ma, mb] = await Promise.all([writeMerkleManifest(storage, ha.data), writeMerkleManifest(storage, hb.data)]);
+      return diffMerkleManifests(ma, mb);
+    },
     async rollback(cardId, snapId) {
       const res = await withCardLock(cardId, async () => {
-        const [current, snap] = await Promise.all([readFullCardUnlocked(cardId), storage.getSnapshot(snapId)]);
+        const [current, rawSnap] = await Promise.all([readFullCardUnlocked(cardId), storage.getSnapshot(snapId)]);
+        const snap = await hydrateSnapshot(rawSnap);
         if (!current || !snap || snap.cardId !== cardId) throw new Error("Snapshot not found");
         return commitInternalUnlocked(cardId, current.rev, snap.data, { reason: `rollback:${snapId}`, avatarHash: snap.avatarHash, skipSnapshot: true });
       });
@@ -254,6 +300,16 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
       id: makeId("snap_legacy"), cardId, rev: 0, reason: s.reason || "legacy",
       avatarHash: "", data: s.data || s, createdAt: s.ts || Date.now(),
     }),
+    stats: async (cardId) => {
+      const raw = await storage.listSnapshots(cardId);
+      let manifestBytes = 0, merkleCount = 0;
+      for (const s of raw) {
+        if (s.merkle) merkleCount++;
+        manifestBytes += JSON.stringify(s).length;
+      }
+      const chunkInfo = typeof storage.chunkStats === "function" ? storage.chunkStats() : null;
+      return { count: raw.length, merkleCount, manifestBytes, chunkInfo };
+    },
   });
 
   const kv = Object.freeze({
@@ -314,12 +370,12 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
         return { ...cur, model: id, models, slots };
       });
     },
-    async setModelMeta(modelId, patch) {
+    async setModelMeta(modelId, patchVal) {
       const id = String(modelId || "").trim();
       if (!id) throw new Error("模型 ID 不能为空");
       await writeAiCfg((cur) => {
         const prevMap = cur.modelMeta && typeof cur.modelMeta === "object" ? { ...cur.modelMeta } : {};
-        prevMap[id] = mergeModelMeta(id, prevMap[id], patch, { source: "manual" });
+        prevMap[id] = mergeModelMeta(id, prevMap[id], patchVal, { source: "manual" });
         return { ...cur, modelMeta: prevMap };
       });
       return this.getModelMeta(id);
@@ -340,8 +396,11 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     },
   });
 
+  const search = createIncrementalSearchIndex({ cards, events: bus });
+  const utils = Object.freeze({ flexMatch, replaceFirst, extractBalancedJson, fixAndParse, canonicalJson });
+
   return Object.freeze({
-    blobs, cards, patch, worldbook, verify, snapshots, ai, kv, scheduler,
+    blobs, cards, patch, worldbook, verify, snapshots, search, utils, ai, kv, scheduler,
     rphubSource: createRphubSourceIndex({ kv }),
     workspaces: createWorkspaceNamespaceStore({ kv }),
     skills: createMarkdownSkillsStore({ kv }),

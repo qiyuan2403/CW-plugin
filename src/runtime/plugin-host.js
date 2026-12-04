@@ -105,7 +105,7 @@ export function createPluginHost(kernel) {
     return Object.freeze({
       pluginId, cards: kernel.cards, patch: kernel.patch, worldbook: kernel.worldbook, verify: kernel.verify,
       rphubSource: kernel.rphubSource, workspaces: kernel.workspaces, skills: kernel.skills,
-      snapshots: kernel.snapshots, blobs: kernel.blobs, ai: kernel.ai,
+      snapshots: kernel.snapshots, search: kernel.search, utils: kernel.utils, blobs: kernel.blobs, ai: kernel.ai,
       ui: createWorkspaceApi(pluginId, track),
       kv: Object.freeze({
         get(a, b) { return arguments.length >= 2 ? (assertPluginKvAccess(pluginId, a), kernel.kv.get(String(a).trim(), b)) : kernel.kv.get(`plugin:${pluginId}`, a); },

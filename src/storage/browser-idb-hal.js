@@ -2,7 +2,7 @@ import { CW_DB_NAME, encodeCompositeKvKey, sha256Hex } from "./dexie-schema.js";
 
 function openDb(dbName = CW_DB_NAME, onReset = null) {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(dbName, 1);
+    const req = indexedDB.open(dbName, 2);
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
       const ensure = (name, keyPath, idx) => {
@@ -13,6 +13,7 @@ function openDb(dbName = CW_DB_NAME, onReset = null) {
       };
       ensure("meta", "id", "updatedAt"); ensure("shards", "id"); ensure("blobs", "hash");
       ensure("snapshots", "id", "cardId"); ensure("quarantine", "id", "cardId"); ensure("kv", "k");
+      ensure("chunks", "hash");
     };
     req.onsuccess = () => {
       const db = req.result, reset = () => { if (typeof onReset === "function") onReset(); };
@@ -65,6 +66,12 @@ export function createBrowserIdbHAL(dbName = CW_DB_NAME) {
       return { hash, size: bytes.byteLength, mime, deduplicated: !!existing };
     },
     getBlob: (hash) => getOne("blobs", hash),
+    async putChunk(hash, raw) {
+      const existing = await getOne("chunks", hash);
+      if (!existing) await withStores(["chunks"], "readwrite", (tx) => tx.objectStore("chunks").put({ hash, raw, size: raw.length }));
+      return { hash, deduplicated: !!existing };
+    },
+    getChunk: async (hash) => (await getOne("chunks", hash))?.raw,
     putSnapshot: async (snap) => { await withStores(["snapshots"], "readwrite", (tx) => tx.objectStore("snapshots").put(snap)); return snap; },
     listSnapshots: async (cardId) => (await reqP((await roStore("snapshots")).index("cardId").getAll(cardId))).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.rev || 0) - (a.rev || 0)),
     getSnapshot: (id) => getOne("snapshots", id),

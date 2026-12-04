@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>角色卡工坊 Canary 0.1.5.0</title>
+  <title>角色卡工坊 Canary 0.1.5.0 (Production Ideal)</title>
   <style>:root, [data-theme="light"] {
   --bg: #F7F8FC; --bg-card: #FFFFFF; --bg-inset: #EEF0F6; --bg-hover: rgba(74,101,114,0.04); --accent: #4A6572; --accent-h: #3A525E;
   --accent-soft: rgba(74,101,114,0.07); --accent-mid: rgba(74,101,114,0.14); --accent-str: rgba(74,101,114,0.22); --accent-fg: #FFFFFF;
@@ -1466,7 +1466,9 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
 
 <script>(function(){
 "use strict";
-/* === src/kernel/event-bus.js === */
+const __mods = {
+2: function(exports, __req) {
+/* src/kernel/event-bus.js */
 function createEventBus() {
   const listeners = new Map(), hooks = new Map();
 
@@ -1501,10 +1503,11 @@ function createEventBus() {
 
   return Object.freeze({ on, emit, addHook, registerHook: addHook, runHooks });
 }
-
-/* === src/kernel/scheduler.js === */
+exports.createEventBus = createEventBus;
+},
+3: function(exports, __req) {
+/* src/kernel/scheduler.js */
 const PRIORITY_ORDER = ["realtime", "interactive", "io", "background"];
-
 function createScheduler() {
   const queues = new Map(PRIORITY_ORDER.map((p) => [p, []]));
   let backgroundPauseDepth = 0, pumpScheduled = false;
@@ -1551,8 +1554,10 @@ function createScheduler() {
     stats: () => Object.fromEntries(PRIORITY_ORDER.map((p) => [p, queues.get(p).length])),
   });
 }
-
-/* === src/kernel/secret-vault.js === */
+exports.createScheduler = createScheduler;
+},
+4: function(exports, __req) {
+/* src/kernel/secret-vault.js */
 function createSecretVault(initial = {}) {
   const store = new Map();
   const api = Object.freeze({
@@ -1570,8 +1575,10 @@ function createSecretVault(initial = {}) {
   for (const [k, v] of Object.entries(initial || {})) api.set(k, v);
   return api;
 }
-
-/* === src/kernel/compat/worldbook.js === */
+exports.createSecretVault = createSecretVault;
+},
+8: function(exports, __req) {
+/* src/kernel/compat/worldbook.js */
 const POSITION_ALIASES = {
   before_char: 0, before_character: 0, character_top: 0, before_examples: 0,
   after_char: 1, after_character: 1, character_bottom: 1, after_examples: 1,
@@ -1585,14 +1592,12 @@ const EXPORT_POSITIONS = {
   system_top: "system_top", global_note: "global_note", user_top: "user_top", assistant_top: "assistant_top",
 };
 const wbHasOwnKey = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-
 function toNumber(value, fallback) {
   if (value == null || value === "" || typeof value === "boolean" || Array.isArray(value)) return fallback;
   if (typeof value === "string" && !value.trim()) return fallback;
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
-
 function toBool(value, fallback = false) {
   if (value == null || value === "") return fallback;
   if (value === true || value === 1) return true;
@@ -1605,7 +1610,6 @@ function toBool(value, fallback = false) {
   }
   return !!value;
 }
-
 function normalizeWorldbookPosition(position, fallback = 1) {
   if (typeof position === "string") {
     if (wbHasOwnKey(POSITION_ALIASES, position)) return POSITION_ALIASES[position];
@@ -1615,9 +1619,7 @@ function normalizeWorldbookPosition(position, fallback = 1) {
   const n = toNumber(position, NaN);
   return n === 0 || n === 1 || n === 4 ? n : n === 2 || n === 3 ? "global_note" : fallback;
 }
-
 const exportWorldbookPosition = (pos) => (wbHasOwnKey(EXPORT_POSITIONS, pos) ? EXPORT_POSITIONS[pos] : "after_char");
-
 function parseWorldInfoKeysText(text, preserveRegex = false) {
   const raw = String(text || "");
   if (!preserveRegex) return raw.split(/[\n,，、]+/).map((k) => k.trim()).filter(Boolean);
@@ -1649,7 +1651,6 @@ const optionalExtras = (e) => ({
   ...(e.excludeRecursion !== undefined || e.exclude_recursion !== undefined ? { excludeRecursion: toBool(e.excludeRecursion ?? e.exclude_recursion, false) } : {}),
   ...(e.extensions && typeof e.extensions === "object" ? { extensions: structuredClone(e.extensions) } : {}),
 });
-
 function normalizeWorldbookEntry(entry = {}) {
   const useRx = toBool(entry.useRegex ?? entry.use_regex, false);
   const parseList = (a, b, inp) => (
@@ -1683,14 +1684,12 @@ function normalizeWorldbookEntry(entry = {}) {
     ...optionalExtras(entry),
   };
 }
-
 function applyWorldbookSortPreference(entries, preference = "none") {
   const list = Array.isArray(entries) ? entries : [];
   if (preference === "order-to-idx") return list.map((entry, index) => ({ entry, index })).sort((a, b) => a.entry.order - b.entry.order || a.index - b.index).map((x) => x.entry);
   if (preference === "idx-to-order") return list.map((e, i) => (e ? { ...e, order: (i + 1) * 10 } : e));
   return list;
 }
-
 function normalizeWorldbookEntries(entries, sortPreference = "none") {
   const list = Array.isArray(entries)
     ? entries.filter(Boolean).map(normalizeWorldbookEntry)
@@ -1702,7 +1701,6 @@ function normalizeWorldbookEntries(entries, sortPreference = "none") {
       : [];
   return applyWorldbookSortPreference(list, sortPreference);
 }
-
 function exportWorldbookEntry(entry, index) {
   const order = toNumber(entry.order, toNumber(entry.insertion_order, toNumber(entry.priority, 0)));
   const depth = toNumber(entry.depth, 0), scanDepth = toNumber(entry.scanDepth, toNumber(entry.scan_depth, 2));
@@ -1719,14 +1717,12 @@ function exportWorldbookEntry(entry, index) {
     ...optionalExtras(entry),
   };
 }
-
 function buildWorldbookData(entries = [], options = {}) {
   return {
     name: typeof options.name === "string" ? options.name : "Character Worldbook",
     entries: normalizeWorldbookEntries(entries, options.sortPreference || "none").map(exportWorldbookEntry),
   };
 }
-
 function extractWorldbookEntries(raw) {
   const root = raw?.data && typeof raw.data === "object" ? raw.data : raw;
   const book = root?.character_book && typeof root.character_book === "object" ? root.character_book : root;
@@ -1735,14 +1731,12 @@ function extractWorldbookEntries(raw) {
     : (root?.worldInfo || root?.world_info || []);
   return normalizeWorldbookEntries(entries);
 }
-
 function countWorldbookText(entries = []) {
   const list = Array.isArray(entries) ? entries : [];
   const text = list.map((e) => [e.comment, e.content, ...(Array.isArray(e.keys) ? e.keys : []), ...(Array.isArray(e.keysecondary) ? e.keysecondary : [])].filter(Boolean).join(" ")).join("\n");
   const chars = Array.from(text).length;
   return { entries: list.length, characters: chars, words: (text.match(/[\p{L}\p{N}_]+/gu) || []).length, tokens: Math.ceil(chars / 4) };
 }
-
 function simulateWorldbookTriggers(entries = [], text = "") {
   const raw = String(text || ""), hay = raw.toLowerCase();
   const match = (keys = [], useRx = false, cs = false) => keys.filter((k) => {
@@ -1771,7 +1765,6 @@ function simulateWorldbookTriggers(entries = [], text = "") {
       matchedKeys, matchedSecondaryKeys, reason, constant: entry.constant, selective: entry.selective, order: entry.order, position: entry.position,
     }));
 }
-
 function parseWorldbookTriggerTerms(raw = "", useRegex = false) {
   const text = String(raw || "").trim();
   if (!text) return [];
@@ -1787,7 +1780,6 @@ function parseWorldbookTriggerTerms(raw = "", useRegex = false) {
   const seen = new Set();
   return terms.filter((t) => { const k = t.text.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
 }
-
 function buildWorldbookReminderPreview(entry = {}) {
   const n = normalizeWorldbookEntry(entry);
   const pIn = typeof entry.keyInput === "string" ? entry.keyInput : typeof entry.keys === "string" ? entry.keys : n.keyInput || n.keys.join(", ");
@@ -1800,26 +1792,27 @@ function buildWorldbookReminderPreview(entry = {}) {
   if (n.selective) secondary.forEach((t) => blocks.push(fmt(`Secondary Key: ${t.text}`, t.mode, "选择性触发条件")));
   return blocks.join("\n");
 }
+exports.toNumber = toNumber; exports.toBool = toBool; exports.normalizeWorldbookPosition = normalizeWorldbookPosition; exports.exportWorldbookPosition = exportWorldbookPosition; exports.parseWorldInfoKeysText = parseWorldInfoKeysText; exports.normalizeWorldbookEntry = normalizeWorldbookEntry; exports.applyWorldbookSortPreference = applyWorldbookSortPreference; exports.normalizeWorldbookEntries = normalizeWorldbookEntries; exports.exportWorldbookEntry = exportWorldbookEntry; exports.buildWorldbookData = buildWorldbookData; exports.extractWorldbookEntries = extractWorldbookEntries; exports.countWorldbookText = countWorldbookText; exports.simulateWorldbookTriggers = simulateWorldbookTriggers; exports.parseWorldbookTriggerTerms = parseWorldbookTriggerTerms; exports.buildWorldbookReminderPreview = buildWorldbookReminderPreview;
+},
+7: function(exports, __req) {
+/* src/kernel/compat/regex.js */
+const { toBool, toNumber } = __req(8);
 
-/* === src/kernel/compat/regex.js === */
 const hasOwnProp = (v, k) => Object.prototype.hasOwnProperty.call(v || {}, k);
 const copyIfMissing = (dst, src, k) => { if (!hasOwnProp(dst, k) && hasOwnProp(src, k)) dst[k] = src[k]; };
 const PROTECTED_CONTENT_RE = /(<!DOCTYPE html>[\s\S]*?<\/html>|<html\b[^>]*>[\s\S]*?<\/html>|<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|<ui_template_updates\b[^>]*>[\s\S]*?(?:<\/ui_template_updates>|$)|<(?:think|thinking|cot|reasoning)\b[^>]*>[\s\S]*?(?:<\/(?:think|thinking|cot|reasoning)>|$)|<!--[\s\S]*?(?:-->|$)|```[\s\S]*?(?:```|$)|`[^`\r\n]+`|<\/?[a-zA-Z][\w:-]*(?:[^"'<>]|"[^"]*"|'[^']*')*>)/gi;
 const EXACT_PROTECTED_RE = new RegExp("^" + PROTECTED_CONTENT_RE.source + "$", "i");
-
 function normalizeRegexPlacement(value, fallback = [2]) {
   const raw = Array.isArray(value) ? value : (value != null && value !== "" ? [value] : []);
   const filtered = [...new Set(raw.map((x) => toNumber(x, NaN)).filter((n) => n === 1 || n === 2))];
   return filtered.length ? filtered : fallback;
 }
-
 function getRegexParts(findRegex) {
   const text = String(findRegex || "").trim();
   const lastSlash = text.startsWith("/") ? text.lastIndexOf("/") : -1;
   const flags = lastSlash > 0 ? text.slice(lastSlash + 1) : "";
   return lastSlash > 0 && /^[gimsuy]*$/.test(flags) ? { pattern: text.slice(1, lastSlash), flags } : { pattern: String(findRegex || ""), flags: "" };
 }
-
 function normalizeRegexScript(s = {}) {
   const rawFind = s.findRegex ?? s.find_regex ?? s.regex ?? "";
   const flags = s.flags ?? s.regexFlags;
@@ -1842,7 +1835,6 @@ function normalizeRegexScript(s = {}) {
     ...(s.substituteRegex !== undefined || s.substitute_regex !== undefined ? { substituteRegex: s.substituteRegex ?? s.substitute_regex } : {}),
   };
 }
-
 function exportRegexScript(script) {
   const n = normalizeRegexScript(script), parts = getRegexParts(n.findRegex || "");
   const hasLiteral = /^\/[\s\S]*\/([gimsuy]*)$/.test(String(n.findRegex || "").trim());
@@ -1857,7 +1849,6 @@ function exportRegexScript(script) {
     ...(n.substituteRegex !== undefined ? { substituteRegex: n.substituteRegex } : {}),
   };
 }
-
 function mergePreserveRegexScript(oldScript = {}, newScript = {}) {
   const merged = { ...oldScript, ...newScript };
   if (hasOwnProp(newScript, "enabled") && !hasOwnProp(newScript, "disabled")) merged.disabled = !toBool(newScript.enabled, true);
@@ -1880,7 +1871,6 @@ function mergePreserveRegexScript(oldScript = {}, newScript = {}) {
   }
   return normalizeRegexScript(merged);
 }
-
 function isDowngradedRphubRegex(s) {
   if (!s) return false;
   const rep = String(s.rawReplacement ?? s.replacement ?? ""), repStr = String(s.replaceString ?? s.replace_string ?? "");
@@ -1888,12 +1878,10 @@ function isDowngradedRphubRegex(s) {
   return !!(s.id || s.scope || s.scriptName || s.name || s.runOnEdit !== undefined || s.substituteRegex !== undefined)
     && /(<!DOCTYPE|<html|<style|style=|\$\d)/i.test(rep + repStr);
 }
-
 function findDowngradedRphubRegexScripts(character) {
   return (Array.isArray(character?.regexScripts) ? character.regexScripts : [])
     .map((script, idx) => ({ idx, script })).filter(({ script }) => isDowngradedRphubRegex(script));
 }
-
 function extractCardRegexScripts(raw) {
   if (Array.isArray(raw)) return raw.filter(Boolean);
   const d = raw?.data && typeof raw.data === "object" ? raw.data : raw;
@@ -1902,7 +1890,6 @@ function extractCardRegexScripts(raw) {
   }
   return [];
 }
-
 function normalizeRegexModifiers(pattern, flags = "g") {
   let nf = String(flags || "");
   const np = String(pattern || "").replace(/\(\?([sim]+)\)/g, (_, mods) => {
@@ -1911,11 +1898,9 @@ function normalizeRegexModifiers(pattern, flags = "g") {
   });
   return { pattern: np, flags: nf };
 }
-
 function splitProtectedText(text) {
   return String(text || "").split(PROTECTED_CONTENT_RE).filter(Boolean).map((t) => ({ text: t, protected: EXACT_PROTECTED_RE.test(t) }));
 }
-
 function applySafeRegex(text, script) {
   if (!script || script.disabled || script.enabled === false) return String(text || "");
   const rawFind = script.findRegex || script.regex || "";
@@ -1930,23 +1915,24 @@ function applySafeRegex(text, script) {
     return splitProtectedText(text).map((p) => (p.protected ? p.text : p.text.replace(re, rep))).join("");
   } catch { return String(text || ""); }
 }
+exports.normalizeRegexPlacement = normalizeRegexPlacement; exports.getRegexParts = getRegexParts; exports.normalizeRegexScript = normalizeRegexScript; exports.exportRegexScript = exportRegexScript; exports.mergePreserveRegexScript = mergePreserveRegexScript; exports.isDowngradedRphubRegex = isDowngradedRphubRegex; exports.findDowngradedRphubRegexScripts = findDowngradedRphubRegexScripts; exports.extractCardRegexScripts = extractCardRegexScripts; exports.normalizeRegexModifiers = normalizeRegexModifiers; exports.splitProtectedText = splitProtectedText; exports.applySafeRegex = applySafeRegex;
+},
+9: function(exports, __req) {
+/* src/kernel/compat/ui-template.js */
+const { toBool, toNumber } = __req(8);
 
-/* === src/kernel/compat/ui-template.js === */
 const isPlainDict = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const cloneObject = (v) => JSON.parse(JSON.stringify(v || {}));
-
 function stripUiCodeFence(value) {
   const text = String(value || "").trim();
   const m = text.match(/^```[a-zA-Z0-9_-]*\s*\n?([\s\S]*?)\s*```$/);
   return (m ? m[1] : text).trim();
 }
-
 function normalizeUiVariableSchema(schema, variables = {}) {
   if (Array.isArray(schema) || (schema && typeof schema === "object")) return structuredClone(schema);
   const text = String(schema || "").trim();
   return text || Object.keys(variables).map((key) => ({ key, label: key, type: "text" }));
 }
-
 function normalizeUiTemplate(t = {}, createId = () => "") {
   const initVars = isPlainDict(t.initialVariableState) ? cloneObject(t.initialVariableState) : isPlainDict(t.variableState) ? cloneObject(t.variableState) : isPlainDict(t.variables) ? cloneObject(t.variables) : {};
   return {
@@ -1962,9 +1948,7 @@ function normalizeUiTemplate(t = {}, createId = () => "") {
     updateMode: t.updateMode || "merge",
   };
 }
-
 const isValidUiTemplate = (t) => !!(t && (t.htmlTemplate?.trim() || t.name?.trim()));
-
 function exportUiTemplate(template) {
   const n = normalizeUiTemplate(template);
   return {
@@ -1973,12 +1957,10 @@ function exportUiTemplate(template) {
     variableState: cloneObject(n.variableState), variableSchema: n.variableSchema, updateMode: n.updateMode,
   };
 }
-
 function sanitizeUiTemplateImportEntry(t) {
   const { changeLog, model, version, ...clean } = t || {};
   return clean;
 }
-
 function extractCardUiTemplates(raw) {
   if (Array.isArray(raw)) return raw.filter(Boolean);
   const d = raw?.data && typeof raw.data === "object" ? raw.data : raw;
@@ -1987,17 +1969,20 @@ function extractCardUiTemplates(raw) {
   }
   return [];
 }
-
 function scanUiTemplateVariables(html) {
   const vars = new Set(), s = String(html || "");
   s.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (m, k) => { vars.add(k); return m; });
   s.replace(/data-var=["']([\w.-]+)["']/g, (m, k) => { vars.add(k); return m; });
   return [...vars];
 }
-
-/* === src/kernel/compat/card.js === */
+exports.cloneObject = cloneObject; exports.stripUiCodeFence = stripUiCodeFence; exports.normalizeUiVariableSchema = normalizeUiVariableSchema; exports.normalizeUiTemplate = normalizeUiTemplate; exports.isValidUiTemplate = isValidUiTemplate; exports.exportUiTemplate = exportUiTemplate; exports.sanitizeUiTemplateImportEntry = sanitizeUiTemplateImportEntry; exports.extractCardUiTemplates = extractCardUiTemplates; exports.scanUiTemplateVariables = scanUiTemplateVariables;
+},
+6: function(exports, __req) {
+/* src/kernel/compat/card.js */
+const { exportRegexScript } = __req(7);
+const { exportUiTemplate } = __req(9);
+const { exportWorldbookPosition, toNumber } = __req(8);
 const getCardDataRoot = (raw) => (raw?.data && typeof raw.data === "object" ? raw.data : raw);
-
 function buildCardData(c = {}) {
   const extensions = {
     ...(c.extensions && typeof c.extensions === "object" ? c.extensions : {}),
@@ -2045,12 +2030,12 @@ function buildCardData(c = {}) {
     },
   };
 }
-
 const buildReadonlyExportCardData = (c = {}) => buildCardData(c || {});
-
-/* === src/kernel/integrity-gate.js === */
+exports.getCardDataRoot = getCardDataRoot; exports.buildCardData = buildCardData; exports.buildReadonlyExportCardData = buildReadonlyExportCardData;
+},
+10: function(exports, __req) {
+/* src/kernel/integrity-gate.js */
 const toSet = (s) => Object.freeze(new Set(s.split(" ")));
-
 const DEFAULT_EXTENSION_ALLOWLIST = Object.freeze([
   "extensions.regex_scripts", "extensions.rp_hub_ui_templates", "extensions.ui_templates",
   "extensions.depth_prompt", "extensions.talkativeness", "extensions.fav",
@@ -2217,7 +2202,6 @@ function scanObjectFields(src, allowed, path, reason, options, items) {
 function scanObjectListFields(src, allowed, path, reason, options, items) {
   normalizeEntryList(src).forEach((entry, i) => scanObjectFields(entry, allowed, `${path}.${i}`, reason, options, items));
 }
-
 function scanRawUnknownRphubFields(root = {}, options = {}) {
   const data = isPlainObject(root?.data) ? root.data : root;
   const items = [];
@@ -2255,7 +2239,6 @@ function collectQuarantineItems(value, path, rootPath, options = {}) {
   }
   return [makeQuarantineItem({ ...options, path, rootPath, value, reason: "unknown-extension" })];
 }
-
 function splitAllowedExtensions(extensions = {}, options = {}) {
   const src = isPlainObject(extensions) ? extensions : {};
   const allowed = {}, rejected = clone(src) || {};
@@ -2270,12 +2253,10 @@ function splitAllowedExtensions(extensions = {}, options = {}) {
   const quarantine = Object.keys(rejected).flatMap((k) => collectQuarantineItems(rejected[k], `extensions.${k}`, `extensions.${k}`, { ...options, rootValue: rejected[k] }));
   return Object.freeze({ allowed: Object.freeze(allowed), quarantine: Object.freeze(quarantine), allowlist: Object.freeze(allowlist) });
 }
-
 function getCustomExtensionAllowlist(options = {}) {
   if (Array.isArray(options.customExtensionAllowlist)) return options.customExtensionAllowlist;
   return Array.isArray(options.options?.customExtensionAllowlist) ? options.options.customExtensionAllowlist : [];
 }
-
 function validateRawRphubNumericFields(root = {}, options = {}) {
   const errors = [];
   const data = isPlainObject(root?.data) ? root.data : root;
@@ -2305,7 +2286,6 @@ function validateRawRphubNumericFields(root = {}, options = {}) {
   }
   return Object.freeze({ ok: errors.length === 0, errors: Object.freeze(errors), context: options.context || "import" });
 }
-
 function validateExportCandidate(character = {}, options = {}) {
   const errors = [];
   if (!isPlainObject(character)) errors.push("character must be an object");
@@ -2349,7 +2329,6 @@ function validateExportCandidate(character = {}, options = {}) {
 
   return Object.freeze({ ok: errors.length === 0, errors: Object.freeze(errors), context: options.context || "export" });
 }
-
 function stripUnknownCanonicalFields(character = {}) {
   const clean = {};
   if (!isPlainObject(character)) return clean;
@@ -2358,7 +2337,6 @@ function stripUnknownCanonicalFields(character = {}) {
   }
   return clean;
 }
-
 function sanitizeCharacterExtensions(character = {}, options = {}) {
   const split = splitAllowedExtensions(character.extensions || {}, {
     customExtensionAllowlist: getCustomExtensionAllowlist(options),
@@ -2368,11 +2346,18 @@ function sanitizeCharacterExtensions(character = {}, options = {}) {
   });
   return Object.freeze({ character: Object.freeze({ ...character, extensions: split.allowed }), quarantine: split.quarantine });
 }
+exports.DEFAULT_EXTENSION_ALLOWLIST = DEFAULT_EXTENSION_ALLOWLIST; exports.scanRawUnknownRphubFields = scanRawUnknownRphubFields; exports.splitAllowedExtensions = splitAllowedExtensions; exports.getCustomExtensionAllowlist = getCustomExtensionAllowlist; exports.validateRawRphubNumericFields = validateRawRphubNumericFields; exports.validateExportCandidate = validateExportCandidate; exports.stripUnknownCanonicalFields = stripUnknownCanonicalFields; exports.sanitizeCharacterExtensions = sanitizeCharacterExtensions;
+},
+5: function(exports, __req) {
+/* src/kernel/compat/rphub-profile.js */
+const { buildCardData, getCardDataRoot } = __req(6);
+const { isDowngradedRphubRegex, normalizeRegexScript } = __req(7);
+const { normalizeUiTemplate } = __req(9);
+const { normalizeWorldbookEntries, toBool, toNumber } = __req(8);
+const { sanitizeCharacterExtensions, scanRawUnknownRphubFields, validateExportCandidate, validateRawRphubNumericFields } = __req(10);
 
-/* === src/kernel/compat/rphub-profile.js === */
 const asArrayEntries = (v) => Array.isArray(v) ? v : (v && typeof v === "object" ? Object.values(v) : []);
 const firstNonEmpty = (...cands) => { for (const c of cands) { const a = asArrayEntries(c); if (a.length) return a; } return []; };
-
 function inspectRphubImport(rawPayload, source = "rphub-import") {
   const root = getCardDataRoot(rawPayload || {});
   const numericValidation = validateRawRphubNumericFields(root, { context: source });
@@ -2381,7 +2366,6 @@ function inspectRphubImport(rawPayload, source = "rphub-import") {
   const downgradedRegex = firstNonEmpty(root?.regexScripts, ext.regex_scripts, root?.regex_scripts, root?.scripts).filter(isDowngradedRphubRegex);
   return { root, ok: numericValidation.ok !== false && !downgradedRegex.length, numericValidation, quarantined, downgradedRegex };
 }
-
 function normalizeRphubImport(rawPayload, source = "rphub-import") {
   const report = inspectRphubImport(rawPayload, source);
   const raw = rawPayload && typeof rawPayload === "object" ? rawPayload : {}, root = report.root || {};
@@ -2423,16 +2407,20 @@ function normalizeRphubImport(rawPayload, source = "rphub-import") {
   if (sanRes?.quarantine?.length) report.quarantined = [...(report.quarantined || []), ...sanRes.quarantine];
   return { card, report };
 }
-
 function exportRphubCard(card) {
   const validation = validateExportCandidate(card);
   return { ok: validation.ok !== false, validation, payload: buildCardData(card) };
 }
+exports.inspectRphubImport = inspectRphubImport; exports.normalizeRphubImport = normalizeRphubImport; exports.exportRphubCard = exportRphubCard;
+},
+11: function(exports, __req) {
+/* src/kernel/patch-engine.js */
+const { mergePreserveRegexScript, normalizeRegexScript } = __req(7);
+const { normalizeUiTemplate } = __req(9);
+const { normalizeWorldbookEntry } = __req(8);
 
-/* === src/kernel/patch-engine.js === */
 const UNSAFE_DIFF_FIELDS = new Set(["__proto__", "constructor", "prototype"]);
 const FIND_REPLACE_FIELDS = ["description", "personality", "scenario", "first_mes", "mes_example", "creator_notes", "system_prompt", "post_history_instructions", "name"];
-
 const TARGET_FIELDS = ["name", "description", "personality", "scenario", "first_mes", "mes_example", "creator_notes", "system_prompt", "post_history_instructions"];
 const FIELD_LABELS = {
   name: "角色卡名称", description: "简短描述", personality: "设定", scenario: "场景",
@@ -2440,9 +2428,7 @@ const FIELD_LABELS = {
   system_prompt: "系统提示", post_history_instructions: "后续指令",
   worldInfo: "世界书", regexScripts: "正则脚本", uiTemplates: "UI模板",
 };
-
 const stripFence = (v) => String(v || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-
 function extractBalancedJson(text) {
   const src = String(text || "");
   for (let start = 0; start < src.length; start++) {
@@ -2472,7 +2458,6 @@ function extractBalancedJson(text) {
   }
   return { ok: false, value: null };
 }
-
 function fixAndParse(value) {
   const text = stripFence(value);
   try { return JSON.parse(text); } catch (err) {
@@ -2486,13 +2471,11 @@ function fixAndParse(value) {
     throw err;
   }
 }
-
 function replaceFirst(haystack, find, replacement) {
   const src = String(haystack || ""), needle = String(find || "");
   const idx = needle ? src.indexOf(needle) : -1;
   return idx < 0 ? { ok: false, value: src } : { ok: true, value: src.slice(0, idx) + String(replacement ?? "") + src.slice(idx + needle.length) };
 }
-
 function flexMatch(needle, haystack) {
   if (!needle || !haystack) return { ok: false, matched: needle };
   if (haystack.includes(needle)) return { ok: true, matched: needle };
@@ -2534,7 +2517,6 @@ function flexMatch(needle, haystack) {
   }
   return { ok: false, matched: needle };
 }
-
 function processFieldDiffs(text, character = {}, diffSelection = { on: false, fields: {} }) {
   const diffs = [], re = /<<<FIELD\s+(\w+)>>>\s*\n([\s\S]*?)<<<END_FIELD>>>/g;
   let m;
@@ -2548,7 +2530,6 @@ function processFieldDiffs(text, character = {}, diffSelection = { on: false, fi
   }
   return diffs;
 }
-
 function applyDiffsToCharacter(character = {}, pendingDiffs = []) {
   const next = JSON.parse(JSON.stringify(character || {}));
   let count = 0;
@@ -2585,7 +2566,6 @@ function applyDiffsToCharacter(character = {}, pendingDiffs = []) {
   }
   return { character: next, count };
 }
-
 function parseFindReplaceDiffs(rawText, cardData = {}) {
   const re = /<{5,9}\s*FIND\s*\r?\n([\s\S]*?)\r?\n<{5,9}\s*END\s*\r?\n([\s\S]*?)(?:\r?\n)?<{5,9}\s*REPLACE/g;
   const ops = [];
@@ -2599,9 +2579,7 @@ function parseFindReplaceDiffs(rawText, cardData = {}) {
   }
   return ops;
 }
-
 const diffTokens = (text) => String(text || "").match(/[A-Za-z0-9_]+|\s+|[^]/gu) || [];
-
 function diffText(from, to) {
   const a = diffTokens(from), b = diffTokens(to);
   let head = 0, tail = 0;
@@ -2644,7 +2622,6 @@ function diffText(from, to) {
   parts.push({ type: "del", text: removed }, { type: "add", text: added }, { type: "same", text: b.slice(b.length - tail).join("") });
   return parts.filter((p) => p.text);
 }
-
 function compactDiffParts(parts, contextChars = 60) {
   return (parts || []).flatMap((part, i) => {
     if (part.type !== "same" || part.text.length <= contextChars * 2) return [part];
@@ -2655,8 +2632,14 @@ function compactDiffParts(parts, contextChars = 60) {
     ].filter((it) => it.text);
   });
 }
+exports.TARGET_FIELDS = TARGET_FIELDS; exports.FIELD_LABELS = FIELD_LABELS; exports.stripFence = stripFence; exports.extractBalancedJson = extractBalancedJson; exports.fixAndParse = fixAndParse; exports.replaceFirst = replaceFirst; exports.flexMatch = flexMatch; exports.processFieldDiffs = processFieldDiffs; exports.applyDiffsToCharacter = applyDiffsToCharacter; exports.parseFindReplaceDiffs = parseFindReplaceDiffs; exports.diffTokens = diffTokens; exports.diffText = diffText; exports.compactDiffParts = compactDiffParts;
+},
+12: function(exports, __req) {
+/* src/kernel/card-verifier.js */
+const { validateExportCandidate } = __req(10);
+const { applySafeRegex, getRegexParts, normalizeRegexModifiers } = __req(7);
+const { exportWorldbookPosition, normalizeWorldbookEntry } = __req(8);
 
-/* === src/kernel/card-verifier.js === */
 const VERIFY_ALLOWED_WI_POSITIONS = new Set(["before_char", "after_char", "at_depth"]);
 const VERIFY_EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
 const VERIFY_VOID_HTML_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
@@ -2672,7 +2655,6 @@ function matchWorldbookKey(key, rawText, lowerText, useRegex, caseSensitive) {
   }
   return caseSensitive ? rawText.includes(k) : lowerText.includes(k.toLowerCase());
 }
-
 function simulateCardWorldbook(cardData = {}, sampleText = "", { allowRecursion = true, maxPasses = 3 } = {}) {
   const entries = (Array.isArray(cardData?.worldInfo) ? cardData.worldInfo : []).map((e, index) => ({ entry: normalizeWorldbookEntry(e), index }));
   const hitMap = new Map();
@@ -2716,7 +2698,6 @@ function simulateCardWorldbook(cardData = {}, sampleText = "", { allowRecursion 
   const totalChars = hits.reduce((s, h) => s + h.chars, 0);
   return { totalEntries: entries.length, hitCount: hits.length, totalChars, approxTokens: Math.ceil(totalChars * 0.6), hits };
 }
-
 function verifyCardDomain(cardData = {}) {
   const issues = [];
   const add = (severity, area, message) => issues.push({ severity, area, message });
@@ -2791,7 +2772,6 @@ function detectUnclosedHtmlTags(html) {
   }
   return stack.slice(0, 12);
 }
-
 function simulateRegexPipeline(cardData = {}, sampleText = "") {
   const rxList = Array.isArray(cardData?.regexScripts) ? cardData.regexScripts : [];
   const input = String(sampleText || cardData?.first_mes || "");
@@ -2811,7 +2791,6 @@ function simulateRegexPipeline(cardData = {}, sampleText = "") {
     renderedHtml: current,
   };
 }
-
 function assembleCardPromptStack(cardData = {}, sampleText = "", opts = {}) {
   const sim = simulateCardWorldbook(cardData, sampleText, opts);
   const wiByIndex = new Map((Array.isArray(cardData?.worldInfo) ? cardData.worldInfo : []).map((raw, i) => [i, normalizeWorldbookEntry(raw)]));
@@ -2868,8 +2847,10 @@ function assembleCardPromptStack(cardData = {}, sampleText = "", opts = {}) {
     cacheBustWarnings, blocks: annotated,
   };
 }
-
-/* === src/kernel/rphub-source-index.js === */
+exports.simulateCardWorldbook = simulateCardWorldbook; exports.verifyCardDomain = verifyCardDomain; exports.simulateRegexPipeline = simulateRegexPipeline; exports.assembleCardPromptStack = assembleCardPromptStack;
+},
+13: function(exports, __req) {
+/* src/kernel/rphub-source-index.js */
 const RPHUB_SRC_KV_NS = "rphub_source";
 const RPHUB_SRC_DEFAULT_REPO = "STA1N156/RP-Hub";
 const RPHUB_SRC_DEFAULT_BRANCH = "main";
@@ -2915,7 +2896,6 @@ async function rphubSrcFetchWithMirror(repo, branch, relPath) {
   }
   throw lastErr || new Error(`Failed to fetch ${relPath}`);
 }
-
 function createRphubSourceIndex({ kv }) {
   let writeQueue = Promise.resolve();
   const withWriteLock = (task) => {
@@ -3010,8 +2990,10 @@ function createRphubSourceIndex({ kv }) {
     }); },
   });
 }
-
-/* === src/kernel/workspace-ns.js === */
+exports.createRphubSourceIndex = createRphubSourceIndex;
+},
+14: function(exports, __req) {
+/* src/kernel/workspace-ns.js */
 const WS_NS_KV = "workspaces", WS_SKILLS_KV = "skills";
 const WS_ALLOWED_STAGES = new Set(["all", "worldbook", "regex", "ui", "agent"]);
 const wsUid = (p) => `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -3037,7 +3019,6 @@ function normalizeWorkspaceRecord(ns) {
     updatedAt: Number(ns?.updatedAt) || Date.now(),
   };
 }
-
 function parseMarkdownSkill(rawText, fallbackName = "未命名技能") {
   const text = String(rawText || "").replace(/^\uFEFF/, "").trim();
   let name = fallbackName, description = "", stages = ["all"], disableModelInvocation = false, body = text;
@@ -3057,7 +3038,6 @@ function parseMarkdownSkill(rawText, fallbackName = "未命名技能") {
   }
   return { name, description, stages, disableModelInvocation, content: body };
 }
-
 function createWorkspaceNamespaceStore({ kv }) {
   const withLock = makeSerialQueue();
   async function loadAll() {
@@ -3227,7 +3207,6 @@ function createWorkspaceNamespaceStore({ kv }) {
     },
   });
 }
-
 function createMarkdownSkillsStore({ kv }) {
   const withLock = makeSerialQueue();
   const loadAll = async () => { const list = await kv.get(WS_SKILLS_KV, "list"); return Array.isArray(list) ? list : []; };
@@ -3287,8 +3266,431 @@ function createMarkdownSkillsStore({ kv }) {
     },
   });
 }
+exports.parseMarkdownSkill = parseMarkdownSkill; exports.createWorkspaceNamespaceStore = createWorkspaceNamespaceStore; exports.createMarkdownSkillsStore = createMarkdownSkillsStore;
+},
+16: function(exports, __req) {
+/* src/storage/dexie-schema.js */
+const CW_DB_NAME = "CW_OS_V2";
+const CW_DEXIE_SCHEMA_V1 = {
+  meta: "id, name, updatedAt, rev, *tags",
+  shards: "id, updatedAt",
+  blobs: "hash, mime, size, createdAt",
+  snapshots: "id, cardId, createdAt, rev",
+  quarantine: "id, cardId, status, createdAt",
+  kv: "[ns+key], ns",
+};
+function encodeCompositeKvKey(ns, key) {
+  const n = String(ns), k = String(key);
+  return (n.includes("::") || k.includes("::") || n.endsWith(":") || k.startsWith(":") || n.startsWith("\u0000"))
+    ? `\u0000${JSON.stringify([n, k])}`
+    : `${n}::${k}`;
+}
+function createDexieDatabase(DexieClass, dbName = CW_DB_NAME) {
+  const db = new DexieClass(dbName);
+  db.version(1).stores(CW_DEXIE_SCHEMA_V1);
+  return db;
+}
 
-/* === src/runtime/model-catalog.js === */
+const SHA256_K = new Uint32Array([
+  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+  0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+  0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+  0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
+]);
+
+function sha256PureJs(bytes) {
+  const bitLen = bytes.length * 8, padLen = ((bytes.length + 9 + 63) >> 6) << 6;
+  const buf = new Uint8Array(padLen), view = new DataView(buf.buffer), w = new Uint32Array(64);
+  buf.set(bytes); buf[bytes.length] = 0x80;
+  view.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(padLen - 4, bitLen >>> 0, false);
+  let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a, h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+  for (let off = 0; off < padLen; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >>> 3);
+      const s1 = ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const t1 = (h + S1 + ((e & f) ^ (~e & g)) + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+  }
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((x) => x.toString(16).padStart(8, "0")).join("");
+}
+async function sha256Hex(input) {
+  const bytes = input instanceof Uint8Array ? input : new TextEncoder().encode(typeof input === "string" ? input : JSON.stringify(input));
+  if (globalThis.crypto?.subtle) {
+    return Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes))).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return sha256PureJs(bytes);
+}
+
+const sortSnaps = (arr) => arr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.rev || 0) - (a.rev || 0));
+const sortMetas = (arr) => arr.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || (b.rev || 0) - (a.rev || 0) || String(a.id).localeCompare(String(b.id)));
+function createDexieStorageHAL(db) {
+  return Object.freeze({
+    listMeta: async () => sortMetas(await db.meta.toArray()),
+    getMeta: async (id) => (await db.meta.get(id)) || null,
+    getShard: async (id) => (await db.shards.get(id)) || null,
+    putCardAtomic: (meta, shard) => db.transaction("rw", db.meta, db.shards, async () => { await db.meta.put(meta); await db.shards.put(shard); }),
+    deleteCardAtomic: (id) => db.transaction("rw", db.meta, db.shards, db.snapshots, db.quarantine, async () => {
+      await db.meta.delete(id); await db.shards.delete(id);
+      await db.snapshots.where("cardId").equals(id).delete();
+      await db.quarantine.where("cardId").equals(id).delete();
+    }),
+    async putBlob(bytesOrBlob, mime = "application/octet-stream") {
+      const bytes = bytesOrBlob instanceof Uint8Array ? new Uint8Array(bytesOrBlob) : new Uint8Array(await bytesOrBlob.arrayBuffer());
+      const hash = await sha256Hex(bytes), existing = await db.blobs.get(hash);
+      const storedData = bytesOrBlob instanceof Uint8Array ? bytes : bytesOrBlob;
+      if (!existing) await db.blobs.put({ hash, mime, size: bytes.byteLength, data: storedData, createdAt: Date.now() });
+      return { hash, size: bytes.byteLength, mime, deduplicated: !!existing };
+    },
+    getBlob: async (hash) => (await db.blobs.get(hash)) || null,
+    putSnapshot: async (snap) => { await db.snapshots.put(snap); return snap; },
+    listSnapshots: async (cardId) => sortSnaps(await db.snapshots.where("cardId").equals(cardId).toArray()),
+    getLatestSnapshot: async (cardId) => sortSnaps(await db.snapshots.where("cardId").equals(cardId).toArray())[0] || null,
+    getSnapshot: async (id) => (await db.snapshots.get(id)) || null,
+    putQuarantine: async (item) => { await db.quarantine.put(item); return item; },
+    listQuarantine: (cardId) => cardId ? db.quarantine.where("cardId").equals(cardId).toArray() : db.quarantine.toArray(),
+    kvGet: async (ns, key) => (await db.kv.get([String(ns), String(key)]))?.value,
+    kvSet: async (ns, key, value) => { await db.kv.put({ ns: String(ns), key: String(key), value, updatedAt: Date.now() }); },
+    kvDelete: async (ns, key) => { await db.kv.delete([String(ns), String(key)]); },
+  });
+}
+function createMemoryStorageHAL() {
+  const meta = new Map(), shards = new Map(), blobs = new Map(), chunks = new Map(), snapshots = new Map(), quarantine = new Map(), kv = new Map();
+  const cloneVal = (v) => (v === undefined ? undefined : structuredClone(v));
+  return Object.freeze({
+    listMeta: async () => sortMetas([...meta.values()]).map(cloneVal),
+    getMeta: async (id) => (meta.has(id) ? cloneVal(meta.get(id)) : null),
+    getShard: async (id) => (shards.has(id) ? cloneVal(shards.get(id)) : null),
+    putCardAtomic: async (m, s) => {
+      const cm = cloneVal(m), cs = cloneVal(s);
+      meta.set(cm.id, cm); shards.set(cs.id, cs);
+    },
+    deleteCardAtomic: async (id) => {
+      meta.delete(id); shards.delete(id);
+      for (const [sid, s] of snapshots) if (s.cardId === id) snapshots.delete(sid);
+      for (const [qid, q] of quarantine) if (q.cardId === id) quarantine.delete(qid);
+    },
+    async putBlob(bytes, mime = "application/octet-stream") {
+      const u8 = bytes instanceof Uint8Array
+        ? new Uint8Array(bytes)
+        : (typeof bytes?.arrayBuffer === "function" ? new Uint8Array(await bytes.arrayBuffer()) : new Uint8Array(bytes));
+      const hash = await sha256Hex(u8), deduplicated = blobs.has(hash);
+      if (!deduplicated) blobs.set(hash, { hash, mime, size: u8.byteLength, data: u8, createdAt: Date.now() });
+      return { hash, size: u8.byteLength, mime, deduplicated };
+    },
+    getBlob: async (hash) => {
+      const b = blobs.get(hash);
+      return b ? { ...b, data: new Uint8Array(b.data) } : null;
+    },
+    async putChunk(hash, raw) {
+      const deduplicated = chunks.has(hash);
+      if (!deduplicated) chunks.set(hash, String(raw));
+      return { hash, deduplicated };
+    },
+    getChunk: async (hash) => chunks.get(hash),
+    chunkStats: () => {
+      let bytes = 0;
+      for (const v of chunks.values()) bytes += v.length;
+      return { count: chunks.size, bytes };
+    },
+    putSnapshot: async (snap) => { snapshots.set(snap.id, cloneVal(snap)); return cloneVal(snap); },
+    listSnapshots: async (cardId) => sortSnaps([...snapshots.values()].filter((s) => s.cardId === cardId)).map(cloneVal),
+    getLatestSnapshot: async (cardId) => {
+      let best = null;
+      for (const s of snapshots.values()) {
+        if (s.cardId !== cardId) continue;
+        if (!best || (s.createdAt || 0) > (best.createdAt || 0) || ((s.createdAt || 0) === (best.createdAt || 0) && (s.rev || 0) > (best.rev || 0))) best = s;
+      }
+      return best ? cloneVal(best) : null;
+    },
+    getSnapshot: async (id) => (snapshots.has(id) ? cloneVal(snapshots.get(id)) : null),
+    putQuarantine: async (item) => { quarantine.set(item.id, cloneVal(item)); return cloneVal(item); },
+    listQuarantine: async (cardId) => { const all = [...quarantine.values()]; return (cardId ? all.filter((q) => q.cardId === cardId) : all).map(cloneVal); },
+    kvGet: async (ns, key) => cloneVal(kv.get(encodeCompositeKvKey(ns, key))),
+    kvSet: async (ns, key, value) => { kv.set(encodeCompositeKvKey(ns, key), cloneVal(value)); },
+    kvDelete: async (ns, key) => { kv.delete(encodeCompositeKvKey(ns, key)); },
+  });
+}
+exports.CW_DB_NAME = CW_DB_NAME; exports.CW_DEXIE_SCHEMA_V1 = CW_DEXIE_SCHEMA_V1; exports.encodeCompositeKvKey = encodeCompositeKvKey; exports.createDexieDatabase = createDexieDatabase; exports.sha256Hex = sha256Hex; exports.createDexieStorageHAL = createDexieStorageHAL; exports.createMemoryStorageHAL = createMemoryStorageHAL;
+},
+15: function(exports, __req) {
+/* src/kernel/merkle-store.js */
+const { sha256Hex } = __req(16);
+
+const SCALAR_KEYS = [
+  "name", "description", "personality", "scenario", "first_mes", "mes_example",
+  "creator_notes", "system_prompt", "post_history_instructions", "avatar_prompt",
+  "creator", "character_version", "talkativeness", "fav", "tags", "uiTemplates",
+  "alternate_greetings", "group_only_greetings", "extensions", "depth_prompt",
+];
+const KNOWN_SET = new Set([...SCALAR_KEYS, "worldInfo", "regexScripts"]);
+
+async function putObjectChunk(storage, val) {
+  const raw = JSON.stringify(val === undefined ? null : val);
+  const hash = (await sha256Hex(raw)).slice(0, 24);
+  if (typeof storage.putChunk === "function") {
+    await storage.putChunk(hash, raw);
+  }
+  return { hash, bytes: raw.length };
+}
+
+async function getObjectChunk(storage, hash) {
+  if (!hash || typeof storage.getChunk !== "function") return undefined;
+  const raw = await storage.getChunk(hash);
+  return raw === undefined || raw === null ? undefined : JSON.parse(raw);
+}
+async function writeMerkleManifest(storage, cardData = {}) {
+  const fields = {};
+  for (const k of SCALAR_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(cardData, k)) {
+      fields[k] = (await putObjectChunk(storage, cardData[k])).hash;
+    }
+  }
+  const wiHashes = [];
+  if (Array.isArray(cardData.worldInfo)) {
+    for (const entry of cardData.worldInfo) {
+      wiHashes.push((await putObjectChunk(storage, entry)).hash);
+    }
+  }
+  const rxHashes = [];
+  if (Array.isArray(cardData.regexScripts)) {
+    for (const script of cardData.regexScripts) {
+      rxHashes.push((await putObjectChunk(storage, script)).hash);
+    }
+  }
+  const extras = {};
+  let hasExtras = false;
+  for (const k of Object.keys(cardData)) {
+    if (!KNOWN_SET.has(k)) {
+      extras[k] = cardData[k];
+      hasExtras = true;
+    }
+  }
+  const extraHash = hasExtras ? (await putObjectChunk(storage, extras)).hash : "";
+  const body = { v: 1, fields, wiHashes, rxHashes, extraHash };
+  const rootHash = (await sha256Hex(JSON.stringify(body))).slice(0, 24);
+  return { ...body, rootHash };
+}
+async function hydrateMerkleManifest(storage, manifest) {
+  if (!manifest || manifest.v !== 1) return null;
+  const out = {};
+  for (const [k, h] of Object.entries(manifest.fields || {})) {
+    const val = await getObjectChunk(storage, h);
+    if (val !== undefined) out[k] = val;
+  }
+  const wi = [];
+  for (const h of manifest.wiHashes || []) {
+    const val = await getObjectChunk(storage, h);
+    if (val !== undefined) wi.push(val);
+  }
+  out.worldInfo = wi;
+  const rx = [];
+  for (const h of manifest.rxHashes || []) {
+    const val = await getObjectChunk(storage, h);
+    if (val !== undefined) rx.push(val);
+  }
+  out.regexScripts = rx;
+  if (manifest.extraHash) {
+    const extras = await getObjectChunk(storage, manifest.extraHash);
+    if (extras && typeof extras === "object") Object.assign(out, extras);
+  }
+  return out;
+}
+function diffMerkleManifests(a, b) {
+  if (!a || !b) return { same: false, changedFields: [], wiChanged: 0, rxChanged: 0 };
+  if (a.rootHash && a.rootHash === b.rootHash) return { same: true, changedFields: [], wiChanged: 0, rxChanged: 0 };
+  const changedFields = [];
+  const keys = new Set([...Object.keys(a.fields || {}), ...Object.keys(b.fields || {})]);
+  for (const k of keys) {
+    if ((a.fields || {})[k] !== (b.fields || {})[k]) changedFields.push(k);
+  }
+  let wiChanged = 0;
+  const aWi = a.wiHashes || [], bWi = b.wiHashes || [];
+  const maxWi = Math.max(aWi.length, bWi.length);
+  for (let i = 0; i < maxWi; i++) if (aWi[i] !== bWi[i]) wiChanged++;
+  if (wiChanged > 0) changedFields.push("worldInfo");
+
+  let rxChanged = 0;
+  const aRx = a.rxHashes || [], bRx = b.rxHashes || [];
+  const maxRx = Math.max(aRx.length, bRx.length);
+  for (let i = 0; i < maxRx; i++) if (aRx[i] !== bRx[i]) rxChanged++;
+  if (rxChanged > 0) changedFields.push("regexScripts");
+
+  if ((a.extraHash || "") !== (b.extraHash || "")) changedFields.push("__extras__");
+  return { same: changedFields.length === 0, changedFields, wiChanged, rxChanged };
+}
+exports.writeMerkleManifest = writeMerkleManifest; exports.hydrateMerkleManifest = hydrateMerkleManifest; exports.diffMerkleManifests = diffMerkleManifests;
+},
+17: function(exports, __req) {
+/* src/kernel/search-index.js */
+const SEARCH_FIELDS = [
+  ["name", "名称", "basic"], ["description", "描述", "basic"], ["personality", "性格", "basic"],
+  ["first_mes", "开场白", "basic"], ["scenario", "场景", "detail"], ["mes_example", "对话示例", "detail"],
+  ["system_prompt", "系统提示", "detail"], ["post_history_instructions", "后续指令", "detail"], ["creator_notes", "作者注释", "detail"],
+];
+
+const DANGEROUS_REGEX_RE = /(\([^)]*(?:[+*]|\{\d+,\d*\})[^)]*\)(?:[+*]|\{\d+,\d*\})|\(\([^)]*\)[+*]\)[+*]|(\.\*){3,})/;
+function tokenizeForIndex(text) {
+  const s = String(text || "").toLowerCase();
+  const toks = new Set();
+  for (const w of s.match(/[a-z0-9_]{2,}/g) || []) toks.add(w);
+  for (const run of s.match(/[\u4e00-\u9fff]+/g) || []) {
+    if (run.length === 1) toks.add(run[0]);
+    for (let i = 0; i < run.length - 1; i++) toks.add(run.slice(i, i + 2));
+  }
+  return toks;
+}
+function createIncrementalSearchIndex({ cards, events }) {
+  const postings = new Map();
+  const docs = new Map();
+  const cardDocs = new Map();
+  let seeded = false;
+  let seedingPromise = null;
+
+  function removeCard(cardId) {
+    const old = cardDocs.get(cardId);
+    if (!old) return;
+    for (const dk of old) {
+      const doc = docs.get(dk);
+      if (doc) {
+        for (const t of doc.tokens) {
+          const set = postings.get(t);
+          if (set) {
+            set.delete(dk);
+            if (!set.size) postings.delete(t);
+          }
+        }
+        docs.delete(dk);
+      }
+    }
+    cardDocs.delete(cardId);
+  }
+
+  function upsertCard(card) {
+    if (!card?.id || !card?.data) return;
+    removeCard(card.id);
+    const keys = new Set();
+    const cardName = card.data.name || "未命名";
+    const addDoc = (label, kind, idx, text, pad = 20) => {
+      const str = String(text || "");
+      if (!str) return;
+      const dk = `${card.id}:${kind}:${idx}:${label}`;
+      const tokens = tokenizeForIndex(str);
+      keys.add(dk);
+      docs.set(dk, { cardId: card.id, cardName, label, kind, idx, text: str, pad, tokens });
+      for (const t of tokens) {
+        let set = postings.get(t);
+        if (!set) { set = new Set(); postings.set(t, set); }
+        set.add(dk);
+      }
+    };
+    for (const [k, lbl, kind] of SEARCH_FIELDS) addDoc(lbl, kind, -1, card.data[k], 24);
+    (card.data.worldInfo || []).forEach((e, i) =>
+      addDoc(`世界书 #${i + 1} ${e.comment || ""}`, "wi", i, `${e.comment || ""} ${(e.keys || []).join(",")} ${e.content || ""}`)
+    );
+    (card.data.regexScripts || []).forEach((r, i) =>
+      addDoc(`正则 · ${r.scriptName || r.name || "#" + (i + 1)}`, "rx", i, `${r.scriptName || r.name || ""} ${r.findRegex || r.regex || ""} ${r.replaceString ?? r.replacement ?? ""}`)
+    );
+    cardDocs.set(card.id, keys);
+  }
+
+  async function ensureSeeded() {
+    if (seeded) return;
+    if (seedingPromise) return seedingPromise;
+    seedingPromise = (async () => {
+      const metas = await cards.listMeta();
+      const loaded = await Promise.all(metas.map((m) => cards.read(m.id)));
+      for (const c of loaded) if (c) upsertCard(c);
+      seeded = true;
+    })().finally(() => { seedingPromise = null; });
+    return seedingPromise;
+  }
+
+  if (events?.on) {
+    events.on("card:created", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) upsertCard(c); } });
+    events.on("card:committed", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) upsertCard(c); } });
+    events.on("card:deleted", ({ id }) => { if (id) removeCard(id); });
+  }
+
+  async function query(rawQuery, { scope = "all", cardId = null, useRegex = false, limit = 100 } = {}) {
+    const q = String(rawQuery || "").trim();
+    if (!q) return { ok: true, hits: [], scannedDocs: 0 };
+    if (useRegex && DANGEROUS_REGEX_RE.test(q)) {
+      return { ok: false, error: "DANGEROUS_REGEX", hits: [], scannedDocs: 0 };
+    }
+    let re;
+    try {
+      re = new RegExp(useRegex ? q : q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+    } catch (err) {
+      return { ok: false, error: err.message, hits: [], scannedDocs: 0 };
+    }
+
+    await ensureSeeded();
+
+    let candidates = null;
+    if (scope === "current" && cardId) {
+      const cardSet = cardDocs.get(cardId);
+      candidates = cardSet ? [...cardSet] : [];
+    } else if (!useRegex) {
+      const qToks = [...tokenizeForIndex(q)];
+      if (qToks.length) {
+        qToks.sort((a, b) => (postings.get(a)?.size || 0) - (postings.get(b)?.size || 0));
+        for (const t of qToks) {
+          const set = postings.get(t);
+          if (!set) return { ok: true, hits: [], scannedDocs: 0, re };
+          if (candidates === null) candidates = [...set];
+          else candidates = candidates.filter((dk) => set.has(dk));
+          if (!candidates.length) return { ok: true, hits: [], scannedDocs: 0, re };
+        }
+      }
+    }
+    if (candidates === null) candidates = [...docs.keys()];
+
+    const hits = [];
+    for (const dk of candidates) {
+      if (hits.length >= limit) break;
+      const doc = docs.get(dk);
+      if (!doc) continue;
+      re.lastIndex = 0;
+      const m = re.exec(doc.text);
+      if (m) {
+        const start = Math.max(0, m.index - doc.pad);
+        hits.push({
+          cardId: doc.cardId, cardName: doc.cardName, label: doc.label,
+          kind: doc.kind, idx: doc.idx, snippet: doc.text.slice(start, start + 110),
+        });
+      }
+    }
+    return { ok: true, hits, scannedDocs: candidates.length, totalIndexedDocs: docs.size, re };
+  }
+
+  return Object.freeze({
+    query,
+    upsertCard,
+    removeCard,
+    ensureSeeded,
+    stats: () => ({ seeded, cards: cardDocs.size, docs: docs.size, terms: postings.size }),
+  });
+}
+exports.tokenizeForIndex = tokenizeForIndex; exports.createIncrementalSearchIndex = createIncrementalSearchIndex;
+},
+18: function(exports, __req) {
+/* src/runtime/model-catalog.js */
 const TIER_SUFFIXES = ["-thinking", "-high", "-low", "-max", "-preview", "-latest", "-exp", "-free", "-nitro", "-extended"];
 
 const REASONING_RE = [
@@ -3349,14 +3751,12 @@ const numPos = (v) => {
 };
 
 const strArr = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string").map((x) => x.toLowerCase()) : []);
-
 function normalizeModelId(id) {
   let s = String(id || "").trim().toLowerCase().replace(/_/g, "-");
   const slash = s.lastIndexOf("/");
   if (slash >= 0) s = s.slice(slash + 1);
   return s;
 }
-
 function stripTierSuffix(id) {
   let s = normalizeModelId(id);
   for (let i = 0; i < 3; i++) {
@@ -3372,12 +3772,10 @@ function stripTierSuffix(id) {
   }
   return s;
 }
-
 function detectReasoningFromId(id) {
   const lower = normalizeModelId(id);
   return REASONING_RE.some((re) => re.test(lower));
 }
-
 function parseEndpointModelMeta(rawModel) {
   if (!rawModel || typeof rawModel !== "object") return null;
   const id = String(rawModel.id || rawModel.name || "").replace(/^models\//, "").trim();
@@ -3416,7 +3814,6 @@ function parseEndpointModelMeta(rawModel) {
     source: "endpoint",
   };
 }
-
 function inferModelMetaFromRules(modelId) {
   const clean = stripTierSuffix(modelId);
   if (!clean) return null;
@@ -3443,7 +3840,6 @@ function inferModelMetaFromRules(modelId) {
     source: "rules",
   };
 }
-
 function mergeModelMeta(modelId, ...layers) {
   const id = String(modelId || "").trim();
   const base = { id, contextWindow: 128000, maxTokens: 0, vision: false, reasoning: false, source: "default" };
@@ -3457,7 +3853,6 @@ function mergeModelMeta(modelId, ...layers) {
   }
   return base;
 }
-
 function resolveModelMeta(modelId, modelMetaMap = {}) {
   const id = String(modelId || "").trim();
   if (!id) return { id: "", contextWindow: 128000, maxTokens: 0, vision: false, reasoning: false, source: "default" };
@@ -3466,7 +3861,6 @@ function resolveModelMeta(modelId, modelMetaMap = {}) {
   if (saved && saved.source === "manual") return mergeModelMeta(id, ruled, saved);
   return mergeModelMeta(id, ruled, saved);
 }
-
 function buildEndpointModelMetaMap(rawList, existingMeta = {}) {
   const out = { ...(existingMeta && typeof existingMeta === "object" ? existingMeta : {}) };
   for (const item of Array.isArray(rawList) ? rawList : []) {
@@ -3479,7 +3873,6 @@ function buildEndpointModelMetaMap(rawList, existingMeta = {}) {
   }
   return out;
 }
-
 function parseOpenRouterCatalog(json) {
   const data = json?.data;
   if (!Array.isArray(data)) return [];
@@ -3492,7 +3885,6 @@ function parseOpenRouterCatalog(json) {
   }
   return out;
 }
-
 function parseModelsDevCatalog(json) {
   if (!json || typeof json !== "object") return [];
   const out = [];
@@ -3531,7 +3923,6 @@ function matchCatalogEntry(modelId, byNorm, byStripped) {
   if (byStripped.has(stripped)) return byStripped.get(stripped);
   return null;
 }
-
 async function enrichModelsFromRemoteCatalogs(modelIds, { fetchFn = globalThis.fetch, signal, existingMeta = {}, force = false } = {}) {
   const ids = [...new Set((Array.isArray(modelIds) ? modelIds : []).map((x) => String(x || "").trim()).filter(Boolean))];
   const nextMeta = { ...(existingMeta && typeof existingMeta === "object" ? existingMeta : {}) };
@@ -3589,166 +3980,35 @@ async function enrichModelsFromRemoteCatalogs(modelIds, { fetchFn = globalThis.f
 
   return { ok: true, matched: matchedIds.size, total: targetIds.length, meta: nextMeta, sources: usedSources };
 }
+exports.normalizeModelId = normalizeModelId; exports.stripTierSuffix = stripTierSuffix; exports.detectReasoningFromId = detectReasoningFromId; exports.parseEndpointModelMeta = parseEndpointModelMeta; exports.inferModelMetaFromRules = inferModelMetaFromRules; exports.mergeModelMeta = mergeModelMeta; exports.resolveModelMeta = resolveModelMeta; exports.buildEndpointModelMetaMap = buildEndpointModelMetaMap; exports.parseOpenRouterCatalog = parseOpenRouterCatalog; exports.parseModelsDevCatalog = parseModelsDevCatalog; exports.enrichModelsFromRemoteCatalogs = enrichModelsFromRemoteCatalogs;
+},
+1: function(exports, __req) {
+/* src/kernel/index.js */
+const { createEventBus } = __req(2);
+const { createScheduler } = __req(3);
+const { createSecretVault } = __req(4);
+const { exportRphubCard, normalizeRphubImport } = __req(5);
+const { TARGET_FIELDS, flexMatch, replaceFirst, extractBalancedJson, fixAndParse } = __req(11);
+const { simulateCardWorldbook, verifyCardDomain, simulateRegexPipeline, assembleCardPromptStack } = __req(12);
+const { createRphubSourceIndex } = __req(13);
+const { createWorkspaceNamespaceStore, createMarkdownSkillsStore } = __req(14);
+const { writeMerkleManifest, hydrateMerkleManifest, diffMerkleManifests } = __req(15);
+const { createIncrementalSearchIndex } = __req(17);
+const { resolveModelMeta, mergeModelMeta, enrichModelsFromRemoteCatalogs } = __req(18);
+const { createMemoryStorageHAL } = __req(16);
 
-/* === src/storage/dexie-schema.js === */
-const CW_DB_NAME = "CW_OS_V2";
-const CW_DEXIE_SCHEMA_V1 = {
-  meta: "id, name, updatedAt, rev, *tags",
-  shards: "id, updatedAt",
-  blobs: "hash, mime, size, createdAt",
-  snapshots: "id, cardId, createdAt, rev",
-  quarantine: "id, cardId, status, createdAt",
-  kv: "[ns+key], ns",
-};
-
-function encodeCompositeKvKey(ns, key) {
-  const n = String(ns), k = String(key);
-  return (n.includes("::") || k.includes("::") || n.endsWith(":") || k.startsWith(":") || n.startsWith("\u0000"))
-    ? `\u0000${JSON.stringify([n, k])}`
-    : `${n}::${k}`;
-}
-
-function createDexieDatabase(DexieClass, dbName = CW_DB_NAME) {
-  const db = new DexieClass(dbName);
-  db.version(1).stores(CW_DEXIE_SCHEMA_V1);
-  return db;
-}
-
-const SHA256_K = new Uint32Array([
-  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
-  0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
-  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
-  0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
-  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
-  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
-  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
-  0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
-]);
-
-function sha256PureJs(bytes) {
-  const bitLen = bytes.length * 8, padLen = ((bytes.length + 9 + 63) >> 6) << 6;
-  const buf = new Uint8Array(padLen), view = new DataView(buf.buffer), w = new Uint32Array(64);
-  buf.set(bytes); buf[bytes.length] = 0x80;
-  view.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
-  view.setUint32(padLen - 4, bitLen >>> 0, false);
-  let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a, h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
-  for (let off = 0; off < padLen; off += 64) {
-    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4, false);
-    for (let i = 16; i < 64; i++) {
-      const s0 = ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >>> 3);
-      const s1 = ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >>> 10);
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
-    }
-    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
-    for (let i = 0; i < 64; i++) {
-      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
-      const t1 = (h + S1 + ((e & f) ^ (~e & g)) + SHA256_K[i] + w[i]) >>> 0;
-      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
-      const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
-      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
-    }
-    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
-  }
-  return [h0, h1, h2, h3, h4, h5, h6, h7].map((x) => x.toString(16).padStart(8, "0")).join("");
-}
-
-async function sha256Hex(input) {
-  const bytes = input instanceof Uint8Array ? input : new TextEncoder().encode(typeof input === "string" ? input : JSON.stringify(input));
-  if (globalThis.crypto?.subtle) {
-    return Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes))).map((b) => b.toString(16).padStart(2, "0")).join("");
-  }
-  return sha256PureJs(bytes);
-}
-
-const sortSnaps = (arr) => arr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.rev || 0) - (a.rev || 0));
-const sortMetas = (arr) => arr.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || (b.rev || 0) - (a.rev || 0) || String(a.id).localeCompare(String(b.id)));
-
-function createDexieStorageHAL(db) {
-  return Object.freeze({
-    listMeta: async () => sortMetas(await db.meta.toArray()),
-    getMeta: async (id) => (await db.meta.get(id)) || null,
-    getShard: async (id) => (await db.shards.get(id)) || null,
-    putCardAtomic: (meta, shard) => db.transaction("rw", db.meta, db.shards, async () => { await db.meta.put(meta); await db.shards.put(shard); }),
-    deleteCardAtomic: (id) => db.transaction("rw", db.meta, db.shards, db.snapshots, db.quarantine, async () => {
-      await db.meta.delete(id); await db.shards.delete(id);
-      await db.snapshots.where("cardId").equals(id).delete();
-      await db.quarantine.where("cardId").equals(id).delete();
-    }),
-    async putBlob(bytesOrBlob, mime = "application/octet-stream") {
-      const bytes = bytesOrBlob instanceof Uint8Array ? new Uint8Array(bytesOrBlob) : new Uint8Array(await bytesOrBlob.arrayBuffer());
-      const hash = await sha256Hex(bytes), existing = await db.blobs.get(hash);
-      const storedData = bytesOrBlob instanceof Uint8Array ? bytes : bytesOrBlob;
-      if (!existing) await db.blobs.put({ hash, mime, size: bytes.byteLength, data: storedData, createdAt: Date.now() });
-      return { hash, size: bytes.byteLength, mime, deduplicated: !!existing };
-    },
-    getBlob: async (hash) => (await db.blobs.get(hash)) || null,
-    putSnapshot: async (snap) => { await db.snapshots.put(snap); return snap; },
-    listSnapshots: async (cardId) => sortSnaps(await db.snapshots.where("cardId").equals(cardId).toArray()),
-    getLatestSnapshot: async (cardId) => sortSnaps(await db.snapshots.where("cardId").equals(cardId).toArray())[0] || null,
-    getSnapshot: async (id) => (await db.snapshots.get(id)) || null,
-    putQuarantine: async (item) => { await db.quarantine.put(item); return item; },
-    listQuarantine: (cardId) => cardId ? db.quarantine.where("cardId").equals(cardId).toArray() : db.quarantine.toArray(),
-    kvGet: async (ns, key) => (await db.kv.get([String(ns), String(key)]))?.value,
-    kvSet: async (ns, key, value) => { await db.kv.put({ ns: String(ns), key: String(key), value, updatedAt: Date.now() }); },
-    kvDelete: async (ns, key) => { await db.kv.delete([String(ns), String(key)]); },
-  });
-}
-
-function createMemoryStorageHAL() {
-  const meta = new Map(), shards = new Map(), blobs = new Map(), snapshots = new Map(), quarantine = new Map(), kv = new Map();
-  const cloneVal = (v) => (v === undefined ? undefined : structuredClone(v));
-  return Object.freeze({
-    listMeta: async () => sortMetas([...meta.values()]).map(cloneVal),
-    getMeta: async (id) => (meta.has(id) ? cloneVal(meta.get(id)) : null),
-    getShard: async (id) => (shards.has(id) ? cloneVal(shards.get(id)) : null),
-    putCardAtomic: async (m, s) => {
-      const cm = cloneVal(m), cs = cloneVal(s);
-      meta.set(cm.id, cm); shards.set(cs.id, cs);
-    },
-    deleteCardAtomic: async (id) => {
-      meta.delete(id); shards.delete(id);
-      for (const [sid, s] of snapshots) if (s.cardId === id) snapshots.delete(sid);
-      for (const [qid, q] of quarantine) if (q.cardId === id) quarantine.delete(qid);
-    },
-    async putBlob(bytes, mime = "application/octet-stream") {
-      const u8 = bytes instanceof Uint8Array
-        ? new Uint8Array(bytes)
-        : (typeof bytes?.arrayBuffer === "function" ? new Uint8Array(await bytes.arrayBuffer()) : new Uint8Array(bytes));
-      const hash = await sha256Hex(u8), deduplicated = blobs.has(hash);
-      if (!deduplicated) blobs.set(hash, { hash, mime, size: u8.byteLength, data: u8, createdAt: Date.now() });
-      return { hash, size: u8.byteLength, mime, deduplicated };
-    },
-    getBlob: async (hash) => {
-      const b = blobs.get(hash);
-      return b ? { ...b, data: new Uint8Array(b.data) } : null;
-    },
-    putSnapshot: async (snap) => { snapshots.set(snap.id, cloneVal(snap)); return cloneVal(snap); },
-    listSnapshots: async (cardId) => sortSnaps([...snapshots.values()].filter((s) => s.cardId === cardId)).map(cloneVal),
-    getLatestSnapshot: async (cardId) => {
-      let best = null;
-      for (const s of snapshots.values()) {
-        if (s.cardId !== cardId) continue;
-        if (!best || (s.createdAt || 0) > (best.createdAt || 0) || ((s.createdAt || 0) === (best.createdAt || 0) && (s.rev || 0) > (best.rev || 0))) best = s;
-      }
-      return best ? cloneVal(best) : null;
-    },
-    getSnapshot: async (id) => (snapshots.has(id) ? cloneVal(snapshots.get(id)) : null),
-    putQuarantine: async (item) => { quarantine.set(item.id, cloneVal(item)); return cloneVal(item); },
-    listQuarantine: async (cardId) => { const all = [...quarantine.values()]; return (cardId ? all.filter((q) => q.cardId === cardId) : all).map(cloneVal); },
-    kvGet: async (ns, key) => cloneVal(kv.get(encodeCompositeKvKey(ns, key))),
-    kvSet: async (ns, key, value) => { kv.set(encodeCompositeKvKey(ns, key), cloneVal(value)); },
-    kvDelete: async (ns, key) => { kv.delete(encodeCompositeKvKey(ns, key)); },
-  });
-}
-
-/* === src/kernel/index.js === */
 const ALLOWED_CARD_PATCH_FIELDS = new Set(TARGET_FIELDS);
 const AUTO_SNAPSHOT_REASONS = /^(ai-create|standalone-diff|patch|harness-agent|merge:|import|rphub-import|json-import|png-import|backup-import)/;
 
 const makeId = (prefix = "c") => globalThis.crypto?.randomUUID
   ? `${prefix}_${globalThis.crypto.randomUUID()}`
   : `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+
+function canonicalJson(v) {
+  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
+  return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(",")}}`;
+}
 
 function deepEqualCardData(a, b) {
   if (Object.is(a, b)) return true;
@@ -3771,9 +4031,9 @@ function buildMeta(id, card, rev, avatarHash = "") {
     updatedAt: Date.now(),
   };
 }
-
 function createKernel({ storage = createMemoryStorageHAL(), vault = createSecretVault(), scheduler = createScheduler(), aiDriver = null, aiConfig = null } = {}) {
   const bus = createEventBus(), cardLocks = new Map(), inHookCards = new Set();
+  const hasChunkStore = typeof storage.putChunk === "function" && typeof storage.getChunk === "function";
 
   const blobs = Object.freeze({
     put: (bytes, mime = "application/octet-stream") => storage.putBlob(bytes, mime),
@@ -3807,7 +4067,22 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     return current;
   }
 
-  async function createSnapshotFromState(cardId, rev, avatarHash, data, reason = "auto") {
+  async function hydrateSnapshot(rawSnap) {
+    if (!rawSnap) return null;
+    if (rawSnap.merkle && !rawSnap.data && hasChunkStore) {
+      const data = await hydrateMerkleManifest(storage, rawSnap.merkle);
+      return { ...rawSnap, data };
+    }
+    return rawSnap;
+  }
+
+  async function createSnapshotFromState(cardId, rev, avatarHash, data, reason = "auto", precomputedManifest = null) {
+    if (hasChunkStore) {
+      const merkle = precomputedManifest || await writeMerkleManifest(storage, data);
+      const stored = { id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "", merkle, createdAt: Date.now() };
+      await storage.putSnapshot(stored);
+      return { ...stored, data: structuredClone(data) };
+    }
     const snap = { id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "", data: structuredClone(data), createdAt: Date.now() };
     await storage.putSnapshot(snap);
     return snap;
@@ -3847,9 +4122,18 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
 
     let snapshot = null;
     if (skipSnapshot === false || (skipSnapshot === undefined && AUTO_SNAPSHOT_REASONS.test(String(reason)))) {
-      const latest = storage.getLatestSnapshot ? await storage.getLatestSnapshot(id) : (await storage.listSnapshots(id))[0];
-      if (!latest || latest.avatarHash !== finalAvatarHash || !deepEqualCardData(latest.data, hookCtx.next)) {
-        snapshot = await createSnapshotFromState(id, nextRev, finalAvatarHash, hookCtx.next, reason);
+      const latestRaw = storage.getLatestSnapshot ? await storage.getLatestSnapshot(id) : (await storage.listSnapshots(id))[0];
+      if (hasChunkStore) {
+        const nextManifest = await writeMerkleManifest(storage, hookCtx.next);
+        const latestRoot = latestRaw?.merkle?.rootHash;
+        const isSame = latestRaw && latestRaw.avatarHash === finalAvatarHash && (
+          latestRoot ? latestRoot === nextManifest.rootHash : deepEqualCardData((await hydrateSnapshot(latestRaw))?.data, hookCtx.next)
+        );
+        if (!isSame) snapshot = await createSnapshotFromState(id, nextRev, finalAvatarHash, hookCtx.next, reason, nextManifest);
+      } else {
+        if (!latestRaw || latestRaw.avatarHash !== finalAvatarHash || !deepEqualCardData(latestRaw.data, hookCtx.next)) {
+          snapshot = await createSnapshotFromState(id, nextRev, finalAvatarHash, hookCtx.next, reason);
+        }
       }
     }
     return { card: wrapCardRecord(id, meta, hookCtx.next), __committedEvent: { rev: nextRev, reason, snapshot } };
@@ -3975,10 +4259,23 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
       const cur = await readFullCardUnlocked(cardId);
       return cur ? createSnapshotFromState(cardId, cur.rev, cur.avatarHash, cur.data, reason) : null;
     }),
-    list: (cardId) => storage.listSnapshots(cardId),
+    list: async (cardId) => {
+      const raw = await storage.listSnapshots(cardId);
+      return Promise.all(raw.map(hydrateSnapshot));
+    },
+    listMetaOnly: (cardId) => storage.listSnapshots(cardId),
+    async diff(cardId, snapIdA, snapIdB) {
+      const [a, b] = await Promise.all([storage.getSnapshot(snapIdA), storage.getSnapshot(snapIdB)]);
+      if (!a || !b || a.cardId !== cardId || b.cardId !== cardId) throw new Error("Snapshot not found");
+      if (a.merkle && b.merkle) return diffMerkleManifests(a.merkle, b.merkle);
+      const [ha, hb] = await Promise.all([hydrateSnapshot(a), hydrateSnapshot(b)]);
+      const [ma, mb] = await Promise.all([writeMerkleManifest(storage, ha.data), writeMerkleManifest(storage, hb.data)]);
+      return diffMerkleManifests(ma, mb);
+    },
     async rollback(cardId, snapId) {
       const res = await withCardLock(cardId, async () => {
-        const [current, snap] = await Promise.all([readFullCardUnlocked(cardId), storage.getSnapshot(snapId)]);
+        const [current, rawSnap] = await Promise.all([readFullCardUnlocked(cardId), storage.getSnapshot(snapId)]);
+        const snap = await hydrateSnapshot(rawSnap);
         if (!current || !snap || snap.cardId !== cardId) throw new Error("Snapshot not found");
         return commitInternalUnlocked(cardId, current.rev, snap.data, { reason: `rollback:${snapId}`, avatarHash: snap.avatarHash, skipSnapshot: true });
       });
@@ -3988,6 +4285,16 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
       id: makeId("snap_legacy"), cardId, rev: 0, reason: s.reason || "legacy",
       avatarHash: "", data: s.data || s, createdAt: s.ts || Date.now(),
     }),
+    stats: async (cardId) => {
+      const raw = await storage.listSnapshots(cardId);
+      let manifestBytes = 0, merkleCount = 0;
+      for (const s of raw) {
+        if (s.merkle) merkleCount++;
+        manifestBytes += JSON.stringify(s).length;
+      }
+      const chunkInfo = typeof storage.chunkStats === "function" ? storage.chunkStats() : null;
+      return { count: raw.length, merkleCount, manifestBytes, chunkInfo };
+    },
   });
 
   const kv = Object.freeze({
@@ -4048,12 +4355,12 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
         return { ...cur, model: id, models, slots };
       });
     },
-    async setModelMeta(modelId, patch) {
+    async setModelMeta(modelId, patchVal) {
       const id = String(modelId || "").trim();
       if (!id) throw new Error("模型 ID 不能为空");
       await writeAiCfg((cur) => {
         const prevMap = cur.modelMeta && typeof cur.modelMeta === "object" ? { ...cur.modelMeta } : {};
-        prevMap[id] = mergeModelMeta(id, prevMap[id], patch, { source: "manual" });
+        prevMap[id] = mergeModelMeta(id, prevMap[id], patchVal, { source: "manual" });
         return { ...cur, modelMeta: prevMap };
       });
       return this.getModelMeta(id);
@@ -4074,8 +4381,11 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     },
   });
 
+  const search = createIncrementalSearchIndex({ cards, events: bus });
+  const utils = Object.freeze({ flexMatch, replaceFirst, extractBalancedJson, fixAndParse, canonicalJson });
+
   return Object.freeze({
-    blobs, cards, patch, worldbook, verify, snapshots, ai, kv, scheduler,
+    blobs, cards, patch, worldbook, verify, snapshots, search, utils, ai, kv, scheduler,
     rphubSource: createRphubSourceIndex({ kv }),
     workspaces: createWorkspaceNamespaceStore({ kv }),
     skills: createMarkdownSkillsStore({ kv }),
@@ -4084,11 +4394,15 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     quarantine: Object.freeze({ list: (cardId) => storage.listQuarantine(cardId) }),
   });
 }
+exports.createKernel = createKernel;
+},
+19: function(exports, __req) {
+/* src/storage/browser-idb-hal.js */
+const { CW_DB_NAME, encodeCompositeKvKey, sha256Hex } = __req(16);
 
-/* === src/storage/browser-idb-hal.js === */
 function openDb(dbName = CW_DB_NAME, onReset = null) {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(dbName, 1);
+    const req = indexedDB.open(dbName, 2);
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
       const ensure = (name, keyPath, idx) => {
@@ -4099,6 +4413,7 @@ function openDb(dbName = CW_DB_NAME, onReset = null) {
       };
       ensure("meta", "id", "updatedAt"); ensure("shards", "id"); ensure("blobs", "hash");
       ensure("snapshots", "id", "cardId"); ensure("quarantine", "id", "cardId"); ensure("kv", "k");
+      ensure("chunks", "hash");
     };
     req.onsuccess = () => {
       const db = req.result, reset = () => { if (typeof onReset === "function") onReset(); };
@@ -4111,7 +4426,6 @@ function openDb(dbName = CW_DB_NAME, onReset = null) {
 }
 
 const reqP = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
-
 function createBrowserIdbHAL(dbName = CW_DB_NAME) {
   let dbPromise = null;
   const db = () => (dbPromise ||= openDb(dbName, () => { dbPromise = null; }));
@@ -4151,6 +4465,12 @@ function createBrowserIdbHAL(dbName = CW_DB_NAME) {
       return { hash, size: bytes.byteLength, mime, deduplicated: !!existing };
     },
     getBlob: (hash) => getOne("blobs", hash),
+    async putChunk(hash, raw) {
+      const existing = await getOne("chunks", hash);
+      if (!existing) await withStores(["chunks"], "readwrite", (tx) => tx.objectStore("chunks").put({ hash, raw, size: raw.length }));
+      return { hash, deduplicated: !!existing };
+    },
+    getChunk: async (hash) => (await getOne("chunks", hash))?.raw,
     putSnapshot: async (snap) => { await withStores(["snapshots"], "readwrite", (tx) => tx.objectStore("snapshots").put(snap)); return snap; },
     listSnapshots: async (cardId) => (await reqP((await roStore("snapshots")).index("cardId").getAll(cardId))).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.rev || 0) - (a.rev || 0)),
     getSnapshot: (id) => getOne("snapshots", id),
@@ -4161,8 +4481,10 @@ function createBrowserIdbHAL(dbName = CW_DB_NAME) {
     kvDelete: async (ns, key) => { await withStores(["kv"], "readwrite", (tx) => tx.objectStore("kv").delete(encodeCompositeKvKey(ns, key))); },
   });
 }
-
-/* === src/runtime/plugin-host.js === */
+exports.createBrowserIdbHAL = createBrowserIdbHAL;
+},
+20: function(exports, __req) {
+/* src/runtime/plugin-host.js */
 const RESTRICTED_PLUGIN_KV_NAMESPACES = new Set(["secrets", "plugins", "ai", "system", "ext_api"]);
 
 function assertPluginKvAccess(pluginId, ns) {
@@ -4173,7 +4495,6 @@ function assertPluginKvAccess(pluginId, ns) {
 }
 
 const serializeCardForSandbox = (card) => card ? { id: card.id, rev: card.rev, avatarHash: card.avatarHash || "", meta: structuredClone(card.meta), data: structuredClone(card.data) } : null;
-
 function createPluginHost(kernel) {
   const registry = new Map(), workspaces = new Map();
   let uiBridge = null, activeWorkspaceId = null;
@@ -4270,7 +4591,7 @@ function createPluginHost(kernel) {
     return Object.freeze({
       pluginId, cards: kernel.cards, patch: kernel.patch, worldbook: kernel.worldbook, verify: kernel.verify,
       rphubSource: kernel.rphubSource, workspaces: kernel.workspaces, skills: kernel.skills,
-      snapshots: kernel.snapshots, blobs: kernel.blobs, ai: kernel.ai,
+      snapshots: kernel.snapshots, search: kernel.search, utils: kernel.utils, blobs: kernel.blobs, ai: kernel.ai,
       ui: createWorkspaceApi(pluginId, track),
       kv: Object.freeze({
         get(a, b) { return arguments.length >= 2 ? (assertPluginKvAccess(pluginId, a), kernel.kv.get(String(a).trim(), b)) : kernel.kv.get(`plugin:${pluginId}`, a); },
@@ -4429,10 +4750,11 @@ function createPluginHost(kernel) {
     switchWorkspace,
   });
 }
-
-/* === src/runtime/ai-driver.js === */
+exports.createPluginHost = createPluginHost;
+},
+21: function(exports, __req) {
+/* src/runtime/ai-driver.js */
 const COT_TOKENS_RE = /<(html|script|style|ui_template_updates)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)|<!--[\s\S]*?(?:-->|$)|```[\s\S]*?```|`[^`\r\n]*`|<\s*(\/?)\s*(thinking|think|cot|reasoning)\s*>|<\/?[a-zA-Z][\w:-]*(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
-
 function splitThinkOutput(raw, { streaming = false } = {}) {
   const text = String(raw || "");
   if (!text) return { think: "", output: "" };
@@ -4481,7 +4803,6 @@ function normalizeApiUsage(raw) {
   if (!input && !output && !cacheRead && !cacheWrite) return null;
   return { input, output, cacheRead, cacheWrite, total: Number(raw.total_tokens || (input + output)) || 0 };
 }
-
 function createOpenAiDriver({ getConfig }) {
   return async function aiDriver(req, { getSecret }) {
     const cfg = getConfig(), baseUrl = String(cfg.baseUrl || "").replace(/\/+$/, ""), apiKey = getSecret("apiKey"), model = req.model || cfg.model;
@@ -4502,33 +4823,35 @@ function createOpenAiDriver({ getConfig }) {
     });
     if (!resp.ok) throw new Error(`API 错误 (${resp.status}): ${(await resp.text().catch(() => resp.statusText)).slice(0, 180)}`);
 
-    const finalize = (rawText, nativeReason, toolCalls, usage) => {
+    const finalize = (rawText, nativeReason, toolCalls, usage, finishReason = null, streamCompleted = true) => {
       const sp = splitThinkOutput(rawText, { streaming: false });
       const think = [nativeReason, sp.think].filter(Boolean).join("\n\n").trim();
       if (!sp.output && think && !toolCalls.length) throw new Error("模型仅返回了思考内容而未输出正文，请重试或切换模型");
-      return { text: rawText, think, output: sp.output, toolCalls, usage };
+      return { text: rawText, think, output: sp.output, toolCalls, usage, finishReason, streamCompleted };
     };
 
     if (req.stream === false || !resp.body || typeof resp.body.getReader !== "function") {
       const data = await resp.json();
       if (data?.error) throw new Error(data.error.message || JSON.stringify(data.error));
-      const msg = data.choices?.[0]?.message || {};
-      return finalize(msg.content || data.choices?.[0]?.text || "", extractReasoningDelta(msg), normalizeNativeToolCalls(msg.tool_calls), normalizeApiUsage(data.usage));
+      const choice0 = data.choices?.[0] || {}, msg = choice0.message || {};
+      return finalize(msg.content || choice0.text || "", extractReasoningDelta(msg), normalizeNativeToolCalls(msg.tool_calls), normalizeApiUsage(data.usage), choice0.finish_reason || null, true);
     }
 
     const reader = resp.body.getReader(), decoder = new TextDecoder(), streamToolMap = new Map();
-    let buf = "", thinkBuf = "", outBuf = "", sseError = null, lastEmit = 0, streamUsage = null, lastToolIdx = -1;
+    let buf = "", thinkBuf = "", outBuf = "", sseError = null, lastEmit = 0, streamUsage = null, lastToolIdx = -1, finishReason = null, sawDone = false;
 
     const processLine = (line) => {
       const t = line.trim();
       if (!t.startsWith("data:")) return;
       const payload = t.slice(5).trim();
-      if (!payload || payload === "[DONE]") return;
+      if (!payload) return;
+      if (payload === "[DONE]") { sawDone = true; return; }
       try {
         const parsed = JSON.parse(payload);
         if (parsed?.error) { if (!sseError) sseError = parsed.error.message || JSON.stringify(parsed.error); return; }
         if (parsed.usage) streamUsage = normalizeApiUsage(parsed.usage) || streamUsage;
         const choice = parsed.choices?.[0] || {}, delta = choice.delta || {};
+        if (choice.finish_reason) finishReason = String(choice.finish_reason);
         thinkBuf += extractReasoningDelta(delta);
         outBuf += delta.content ?? choice.text ?? "";
         if (Array.isArray(delta.tool_calls)) {
@@ -4575,13 +4898,15 @@ function createOpenAiDriver({ getConfig }) {
 
     if (sseError) throw new Error(`流式接口返回错误: ${sseError}`);
     const ordered = [...streamToolMap.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
-    const res = finalize(outBuf, thinkBuf, normalizeNativeToolCalls(ordered), streamUsage);
+    const res = finalize(outBuf, thinkBuf, normalizeNativeToolCalls(ordered), streamUsage, finishReason, sawDone || !!finishReason);
     if (req.onChunk) req.onChunk(res);
     return res;
   };
 }
-
-/* === src/runtime/signal.js === */
+exports.splitThinkOutput = splitThinkOutput; exports.createOpenAiDriver = createOpenAiDriver;
+},
+22: function(exports, __req) {
+/* src/runtime/signal.js */
 const MAX_SIGNAL_FLUSH_ITERATIONS = 1000;
 let activeObserver = null, batchDepth = 0, flushing = false;
 const pendingEffects = new Set();
@@ -4643,7 +4968,6 @@ const cleanupNode = (node) => {
   node.deps.clear();
   node.depVersions.clear();
 };
-
 function signal(initial) {
   let value = initial;
   const subs = new Set(), source = { kind: "signal", version: 0 };
@@ -4658,7 +4982,6 @@ function signal(initial) {
   read.update = (fn) => assign(fn(value));
   return read;
 }
-
 function effect(fn) {
   const obs = {
     kind: "effect", deps: new Set(), depVersions: new Map(), disposed: false,
@@ -4674,7 +4997,6 @@ function effect(fn) {
   try { batch(() => obs.run()); } catch (err) { dispose(); throw err; }
   return dispose;
 }
-
 function computed(fn) {
   let value, hasValue = false, hasError = false, lastError = null, dirty = true, computing = false, checking = false;
   const subs = new Set();
@@ -4733,28 +5055,29 @@ function computed(fn) {
   read.dispose = () => { node.disposed = true; cleanupNode(node); subs.clear(); };
   return read;
 }
-
 function batch(fn) {
   batchDepth++;
   try { return fn(); } finally { batchDepth--; flushBatch(); }
 }
-
 function untrack(fn) {
   const prev = activeObserver;
   activeObserver = null;
   try { return fn(); } finally { activeObserver = prev; }
 }
-
-/* === src/kernel/esc.js === */
+exports.signal = signal; exports.effect = effect; exports.computed = computed; exports.batch = batch; exports.untrack = untrack;
+},
+24: function(exports, __req) {
+/* src/kernel/esc.js */
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
-
-/* === src/kernel/rphub-prompts.js === */
+exports.esc = esc;
+},
+25: function(exports, __req) {
+/* src/kernel/rphub-prompts.js */
 // Upstream RP-Hub (STA1N156/RP-Hub) aligned modular prompt library for 角色卡工坊 Canary 0.1.5.0
 // Transparent & editable: craft rules live as toggleable/editable preset items in Settings ("预设编辑");
 // builders wrap ONLY the minimal machine-parseable output protocol around the active preset items.
-
 const RPHUB_WORKSHOP_PREAMBLE = `## Core Task
 - Carefully read and follow the user's description, editing instructions, existing character card, worldbook, and required output format.
 - Directly create the requested character card or submit the requested edits. Write story prose only for fields that require it (such as first_mes); do not start an unrelated roleplay conversation or switch back to general assistant commentary.
@@ -4762,7 +5085,6 @@ const RPHUB_WORKSHOP_PREAMBLE = `## Core Task
 - Treat user-provided details as established facts unless changes are requested. In story fields, naturally carry forward any words/actions explicitly provided for {{user}}, but NEVER invent dialogue, subsequent actions, decisions, or inner thoughts for {{user}}.
 - Keep world/system cards open-ended rather than adding an unsolicited fixed NPC cast.
 - Output ONLY the required structured format (JSON or Diff blocks). Do not add preambles ("Okay", "Here is"), rule recaps, or disclaimers.`;
-
 const RPHUB_FIELD_RULES = `**内容创作规范（对齐 RP-Hub 上游）**：
 - **name**：中文角色卡名，禁止冒号与副标题，参考轻小说/Galgame 标题风格，可用唯美意象或趣味标题；禁止使用「林」「苏」姓及「婉儿」等网文套路名。
 - **description**：约 100 字角色卡引言，向用户介绍大体设定与世界观；使用「你」称呼用户（不要写 {{user}}），直白易懂、少堆砌环境描写，使用 Markdown 加粗重点，段间空一行。
@@ -4770,14 +5092,12 @@ const RPHUB_FIELD_RULES = `**内容创作规范（对齐 RP-Hub 上游）**：
 - **first_mes**：轻小说 Roleplay 互动文风，画面清楚、台词鲜活、角色有主动性，自然留出可供 {{user}} 接住的追问、邀请、冲突或行动空间；禁止堆砌辞藻、慢镜头微动作、「不是……而是……」对比句与破折号停顿；每段间空一行；禁止捏造 {{user}} 的台词、动作、想法、感受或名字，结尾把选择权和行动权留给 {{user}}。**所有说出口的对白必须用全角『』包裹（禁止“”、""、「」或裸写对白）；所有心理活动与心理对话必须用全角（）包裹，动作/环境/普通叙述不得放入圆括号。**
 - **creator_notes**：必填，使用空格分隔的 #关键词 标签（如 #纯爱 #校园）；无大量 R18 内容不得随意加 #R18。
 - **avatar_prompt**：NovelAI 英文 Danbooru 标签串；若是同人/已有作品角色，官方英文名或常用角色 Tag 必须置顶，其后接外貌、服饰、构图与氛围标签。`;
-
 const RPHUB_WORLD_INFO_RULES = `**世界书 (World Info) 规范（对齐 RP-Hub 上游）**：
 - **样式规范（必填 & 常驻）**：必须包含或保留一条名为「样式规范」的条目，position="after_char"、constant=true，明确要求：回复包含细腻心理活动并用全角（）包裹；说出口的每段对白用全角『』包裹，禁止“”、""、「」或裸写对白；动作、环境与普通叙述不得放入圆括号。
 - **插入位置限制**：仅允许使用 before_char、after_char、at_depth 三种位置，严禁使用 system_top、global_note、user_top、assistant_top 等其他位置。
 - **常驻与触发分工**：before_char（前置整体世界观）与 after_char（后置补充设定/样式规范）必须 constant=true；at_depth（细节与动态资料，depth 建议 0-4）必须 constant=false 且提供非空有效 keys。
 - **关键词质量**：at_depth 条目需精准提取正式名、简称、别称、旧称及紧密相关专有名词，禁止敷衍单词或「世界」「设定」「角色」「剧情」「内容」等宽泛词。
 - **充分拆分**：按角色卡实际复杂度充分拆分地点、组织、规则、能力、物品、关系、事件、秘密等独立条目，不机械复述已有设定，不硬凑不适用类别；各条目 order (1-99) 互不重复。`;
-
 const RPHUB_REGEX_SCRIPT_RULES = `**正则脚本 (Regex Scripts) 美化规范（对齐 RP-Hub 上游）**：
 - 生成一套「阅读卡片式正文美化」正则（主题随角色气质/时代/职业/世界观变化：如柔和信纸、档案页、手帐便签、病历报告、暗黑契约、科幻终端、旧日书页、雨夜短信等，禁止千篇一律）。
 - 至少包含四类脚本：
@@ -4789,11 +5109,9 @@ const RPHUB_REGEX_SCRIPT_RULES = `**正则脚本 (Regex Scripts) 美化规范（
 - 建议 enabled=true、markdownOnly=true、promptOnly=false、placement=[2]、flags="g"；**markdownOnly 与 promptOnly 严格互斥，绝不能同时为 true**。
 - **严禁使用任何 Emoji**（标题、标签、伪元素 content 与正文中均禁止 Emoji，图形仅用纯 CSS 或克制内联 SVG）。
 - **杜绝模板化 AI 审美**：禁止蓝紫霓虹渐变、廉价玻璃拟态、满屏发光、堆叠胶囊标签、无意义英文小字或虚假仪表盘。`;
-
 const RPHUB_FIRST_MESSAGE_CHECKS = `**最终自检**：
 - 开场白段间空一行、不代替 {{user}} 言行、所有对白用『』、所有心理用（）、动作/环境不入圆括号。
 - 正则脚本能准确匹配正文且不留残余字符；JSON 字符串内严禁未转义双引号。`;
-
 function getDefaultRphubPresetItems() {
   return [
     { id: "rphub_preamble", name: "核心任务与防跑偏（RP-Hub 上游）", enabled: true, target: "all", content: RPHUB_WORKSHOP_PREAMBLE },
@@ -4856,7 +5174,6 @@ function buildDiffCardSystemPrompt({ selectedDiffFields = [], presetItems = null
 3. 严禁省略内容或使用「同上」「……」「略」代替原文；find 必须是当前字段中真实存在的连续原文。`;
   return body ? `${body}\n\n${protocol}` : protocol;
 }
-
 function buildWorldbookSplitSystemPrompt() {
   return `${RPHUB_WORKSHOP_PREAMBLE}
 
@@ -4867,7 +5184,6 @@ ${RPHUB_WORLD_INFO_RULES}
 
 只输出合法 JSON 数组，不要输出任何额外说明。`;
 }
-
 function buildRegexGenSystemPrompt() {
   return `${RPHUB_WORKSHOP_PREAMBLE}
 
@@ -4878,7 +5194,6 @@ ${RPHUB_REGEX_SCRIPT_RULES}
 
 只输出合法 JSON 数组，不要输出任何额外说明。`;
 }
-
 function buildFieldEnhanceSystemPrompt({ cardName = "未命名", field = "description" } = {}) {
   const fieldSpecific = {
     name: "遵循轻小说/Galgame 趣味标题风格，禁止冒号与副标题，禁止林/苏/婉儿等套路名。",
@@ -4892,14 +5207,15 @@ function buildFieldEnhanceSystemPrompt({ cardName = "未命名", field = "descri
 字段专项规范：${fieldSpecific}
 严格只输出精修后的最终正文，不要附加解释、前缀或 Markdown 代码围栏。`;
 }
-
 function buildNaiTagExtractSystemPrompt(customEnabledPrompt = "") {
   const custom = String(customEnabledPrompt || "").trim();
   if (custom) return custom;
   return "Generate English Danbooru visual tags for NovelAI image generation based on the character description. If the character is from an existing fandom/series, put the official English character name tag first. Include hair, eyes, expression, outfit, pose, lighting, and atmosphere tags. Output ONLY a single comma-separated English tag list with no explanations or code fences.";
 }
-
-/* === src/storage/png-chunks.js === */
+exports.RPHUB_WORKSHOP_PREAMBLE = RPHUB_WORKSHOP_PREAMBLE; exports.RPHUB_FIELD_RULES = RPHUB_FIELD_RULES; exports.RPHUB_WORLD_INFO_RULES = RPHUB_WORLD_INFO_RULES; exports.RPHUB_REGEX_SCRIPT_RULES = RPHUB_REGEX_SCRIPT_RULES; exports.RPHUB_FIRST_MESSAGE_CHECKS = RPHUB_FIRST_MESSAGE_CHECKS; exports.getDefaultRphubPresetItems = getDefaultRphubPresetItems; exports.buildCreateCardSystemPrompt = buildCreateCardSystemPrompt; exports.buildDiffCardSystemPrompt = buildDiffCardSystemPrompt; exports.buildWorldbookSplitSystemPrompt = buildWorldbookSplitSystemPrompt; exports.buildRegexGenSystemPrompt = buildRegexGenSystemPrompt; exports.buildFieldEnhanceSystemPrompt = buildFieldEnhanceSystemPrompt; exports.buildNaiTagExtractSystemPrompt = buildNaiTagExtractSystemPrompt;
+},
+27: function(exports, __req) {
+/* src/storage/png-chunks.js */
 const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const textEncoder = new TextEncoder(), textDecoder = new TextDecoder();
 let crcTable = null;
@@ -4914,7 +5230,6 @@ function getCrcTable() {
   }
   return crcTable;
 }
-
 function crc32(bytes) {
   const table = getCrcTable();
   let c = 0xffffffff;
@@ -4932,13 +5247,11 @@ function concatBytes(parts) {
   for (const p of parts) { out.set(p, off); off += p.length; }
   return out;
 }
-
 function assertPng(bytes) {
   if (!(bytes instanceof Uint8Array)) throw new Error("PNG bytes must be Uint8Array");
   if (bytes.length < PNG_SIGNATURE.length) throw new Error("PNG is too small");
   for (let i = 0; i < PNG_SIGNATURE.length; i++) if (bytes[i] !== PNG_SIGNATURE[i]) throw new Error("Invalid PNG signature");
 }
-
 function parsePngChunks(bytes, { skipCrc = false, zeroCopy = false } = {}) {
   assertPng(bytes);
   const chunks = [];
@@ -4956,7 +5269,6 @@ function parsePngChunks(bytes, { skipCrc = false, zeroCopy = false } = {}) {
   }
   return chunks;
 }
-
 function encodePngChunk(type, data = new Uint8Array()) {
   if (!/^[A-Za-z]{4}$/.test(type)) throw new Error(`Invalid PNG chunk type: ${type}`);
   const chunk = new Uint8Array(12 + data.length);
@@ -4966,9 +5278,7 @@ function encodePngChunk(type, data = new Uint8Array()) {
   writeUint32(chunk, 8 + data.length, crc32(chunk.subarray(4, 8 + data.length)));
   return chunk;
 }
-
 const encodePng = (chunks) => concatBytes([PNG_SIGNATURE, ...chunks.map((c) => encodePngChunk(c.type, c.data))]);
-
 function encodeTextChunk(keyword, text) {
   const kw = String(keyword || "");
   if (!kw || kw.includes("\u0000")) throw new Error("Invalid PNG tEXt keyword");
@@ -4977,7 +5287,6 @@ function encodeTextChunk(keyword, text) {
   out.set(kwB, 0); out[kwB.length] = 0; out.set(txtB, kwB.length + 1);
   return out;
 }
-
 function decodeTextChunk(data) {
   const zero = data.indexOf(0);
   return zero < 0 ? null : { keyword: textDecoder.decode(data.subarray(0, zero)), text: textDecoder.decode(data.subarray(zero + 1)) };
@@ -4997,7 +5306,6 @@ function repairOrSliceChunk(bytes, off, typeOff, crcOff, end) {
   writeUint32(rep, rep.length - 4, actualCrc);
   return rep;
 }
-
 function rewriteTextChunks(bytes, { set = {}, remove = [] } = {}) {
   assertPng(bytes);
   const removeSet = new Set(remove), setEntries = Object.entries(set);
@@ -5022,7 +5330,6 @@ function rewriteTextChunks(bytes, { set = {}, remove = [] } = {}) {
   rawParts.push(iendPart || encodePngChunk("IEND", new Uint8Array()));
   return concatBytes(rawParts);
 }
-
 function findTextChunks(bytes, keywords = []) {
   assertPng(bytes);
   const wanted = new Set(keywords), found = {};
@@ -5046,12 +5353,16 @@ function findTextChunks(bytes, keywords = []) {
   }
   return found;
 }
-
 const upsertTextChunk = (bytes, keyword, text) => rewriteTextChunks(bytes, { set: { [keyword]: text } });
 const removeTextChunk = (bytes, keyword) => rewriteTextChunks(bytes, { remove: [keyword] });
 const findTextChunk = (bytes, keyword) => findTextChunks(bytes, [keyword])[keyword] || "";
+exports.crc32 = crc32; exports.assertPng = assertPng; exports.parsePngChunks = parsePngChunks; exports.encodePngChunk = encodePngChunk; exports.encodePng = encodePng; exports.encodeTextChunk = encodeTextChunk; exports.decodeTextChunk = decodeTextChunk; exports.rewriteTextChunks = rewriteTextChunks; exports.findTextChunks = findTextChunks; exports.upsertTextChunk = upsertTextChunk; exports.removeTextChunk = removeTextChunk; exports.findTextChunk = findTextChunk;
+},
+26: function(exports, __req) {
+/* src/storage/png-chara.js */
+const { buildCardData } = __req(6);
+const { findTextChunks, rewriteTextChunks } = __req(27);
 
-/* === src/storage/png-chara.js === */
 function bytesToBase64(bytes) {
   if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("base64");
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -5066,28 +5377,25 @@ function base64ToBytes(base64) {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes;
 }
-
 const encodeCharaJsonToBase64 = (cardData) => bytesToBase64(new TextEncoder().encode(JSON.stringify(cardData)));
 const decodeCharaBase64ToJson = (base64) => JSON.parse(new TextDecoder().decode(base64ToBytes(String(base64 || "").trim())));
-
 function extractCharaDataFromPng(bytes) {
   const found = findTextChunks(bytes, ["ccv3", "chara"]);
   if (found.ccv3) { try { return decodeCharaBase64ToJson(found.ccv3); } catch {} }
   return found.chara ? decodeCharaBase64ToJson(found.chara) : null;
 }
-
 function injectCharaDataIntoPng(bytes, cardData) {
   const b64 = encodeCharaJsonToBase64(cardData);
   return cardData?.spec === "chara_card_v3"
     ? rewriteTextChunks(bytes, { set: { chara: b64, ccv3: b64 } })
     : rewriteTextChunks(bytes, { set: { chara: b64 }, remove: ["ccv3"] });
 }
-
 const injectCharacterIntoPng = (bytes, c) => injectCharaDataIntoPng(bytes, c?.spec && c?.data ? c : buildCardData(c));
-
-/* === src/storage/legacy-mount.js === */
+exports.encodeCharaJsonToBase64 = encodeCharaJsonToBase64; exports.decodeCharaBase64ToJson = decodeCharaBase64ToJson; exports.extractCharaDataFromPng = extractCharaDataFromPng; exports.injectCharaDataIntoPng = injectCharaDataIntoPng; exports.injectCharacterIntoPng = injectCharacterIntoPng;
+},
+29: function(exports, __req) {
+/* src/storage/legacy-mount.js */
 const LEGACY_DB_NAMES = Object.freeze({ VERSION_HISTORY: "CW_VH", AVATAR_HISTORY: "CW_AvatarHistory" });
-
 async function migrateLegacyPayload({ characters = [], snapshots = [], options = null }, kernel) {
   const report = { migratedCards: 0, migratedSnapshots: 0, quarantinedItems: 0, skipped: 0 }, idMap = new Map();
   for (const raw of characters) {
@@ -5118,15 +5426,19 @@ async function migrateLegacyPayload({ characters = [], snapshots = [], options =
   await kernel.kv.set("system", "legacyMigrationDone", { at: Date.now(), report });
   return report;
 }
+exports.LEGACY_DB_NAMES = LEGACY_DB_NAMES; exports.migrateLegacyPayload = migrateLegacyPayload;
+},
+28: function(exports, __req) {
+/* src/features/final-parity-suite.js */
+const { esc } = __req(24);
+const { migrateLegacyPayload } = __req(29);
 
-/* === src/features/final-parity-suite.js === */
 async function getTavilyConfig(kernel) {
   const webOn = !!document.getElementById("s-tool-web-enabled")?.checked;
   const domKey = document.getElementById("s-tool-tavily-key")?.value?.trim();
   const apiKey = domKey || ((await kernel.kv.get("secrets", "keys")) || {}).tavilyKey || "";
   return { webOn, apiKey };
 }
-
 async function searchTavilyWeb({ kernel, query }) {
   const { webOn, apiKey } = await getTavilyConfig(kernel);
   if (!webOn || !query || !apiKey) return "";
@@ -5140,7 +5452,6 @@ async function searchTavilyWeb({ kernel, query }) {
     return results.map((r, i) => `[${i + 1}] ${r.title || ""} (${r.url || ""})\n${String(r.content || "").slice(0, 260)}`).join("\n\n");
   } catch { return ""; }
 }
-
 async function runTavilyActiveToolLoop({ kernel, messages, stream = true, signal, onChunk, onStatus }) {
   const { webOn, apiKey } = await getTavilyConfig(kernel);
   const convo = messages.map((m) => ({ ...m }));
@@ -5206,7 +5517,6 @@ async function readLegacyBrowserIdb(dbName = "CharacterWorkshopDB") {
     };
   });
 }
-
 function mountFinalParitySuite({ kernel, ui }) {
   function renderTags(card) {
     const wrap = document.getElementById("c-tags-wrap"), inp = document.getElementById("c-tags-input");
@@ -5274,8 +5584,20 @@ function mountFinalParitySuite({ kernel, ui }) {
   }
   return { renderTags };
 }
+exports.searchTavilyWeb = searchTavilyWeb; exports.runTavilyActiveToolLoop = runTavilyActiveToolLoop; exports.mountFinalParitySuite = mountFinalParitySuite;
+},
+23: function(exports, __req) {
+/* src/ui/signal-renderer.js */
+const { esc } = __req(24);
+const { buildEndpointModelMetaMap } = __req(18);
+const { buildCreateCardSystemPrompt, buildDiffCardSystemPrompt } = __req(25);
+const { signal, effect } = __req(22);
+const { fixAndParse, parseFindReplaceDiffs, diffText, compactDiffParts } = __req(11);
+const { parseWorldInfoKeysText, normalizeWorldbookPosition } = __req(8);
+const { applySafeRegex } = __req(7);
+const { extractCharaDataFromPng, injectCharacterIntoPng } = __req(26);
+const { searchTavilyWeb, runTavilyActiveToolLoop } = __req(28);
 
-/* === src/ui/signal-renderer.js === */
 const $ = (id) => document.getElementById(id);
 const setT = (id, v) => { const el = $(id); if (el) el.textContent = String(v ?? ""); };
 const setV = (id, v) => { const el = $(id); if (el) el.value = String(v ?? ""); };
@@ -5314,7 +5636,6 @@ const FIELD_MAP = {
 const RX_FLAG_IDS = [["rx-fg", "g"], ["rx-fi", "i"], ["rx-fm", "m"], ["rx-fs", "s"], ["rx-fu", "u"], ["rx-fy", "y"]];
 const DEFAULT_PLUGIN_REGISTRY_URL = "https://raw.githubusercontent.com/qiyuan2403/CW-plugin/main/CW-plugin/registry.json";
 const DEFAULT_PLUGIN_REGISTRY_MIRROR = "https://cdn.jsdelivr.net/gh/qiyuan2403/CW-plugin@main/CW-plugin/registry.json";
-
 async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent = true }) {
   const metaList = signal([]), activeId = signal(null), activeCard = signal(null);
   const activeTab = signal("basic"), activeStab = signal("api"), mode = signal("create");
@@ -6392,8 +6713,12 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent
     closeDrawer: () => drawerOpen.set(false), refreshPluginList: renderPluginList, toast,
   });
 }
+exports.mountSignalRenderer = mountSignalRenderer;
+},
+30: function(exports, __req) {
+/* src/features/version-history.js */
+const { esc } = __req(24);
 
-/* === src/features/version-history.js === */
 const fmtTime = (ts) => { try { return new Date(ts).toLocaleString("zh-CN", { hour12: false }); } catch { return String(ts || ""); } };
 const fmtDate = (ts) => { try { return new Date(ts).toLocaleDateString("zh-CN"); } catch { return "未知日期"; } };
 const COMPARE_FIELDS = [
@@ -6402,7 +6727,6 @@ const COMPARE_FIELDS = [
   ["tags", "标签"], ["worldInfo", "世界书"], ["regexScripts", "正则脚本"],
 ];
 const summarizeVal = (k, v) => (k === "worldInfo" ? `${Array.isArray(v) ? v.length : 0} 条世界书` : k === "regexScripts" ? `${Array.isArray(v) ? v.length : 0} 条正则` : k === "tags" ? (Array.isArray(v) ? v.join(", ") : "") : String(v || ""));
-
 function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCommitted }) {
   let modal = null, cmpModal = null, rstModal = null, cachedSnaps = [], activeSnap = null, searchQ = "";
 
@@ -6505,7 +6829,6 @@ function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCommitted
 
   return { async open() { ensureModals(); modal.classList.add("open"); await refresh(); } };
 }
-
 function mountVersionHistory({ kernel, ui }) {
   const feat = createVersionHistoryFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, onCommitted: (c) => ui.setActiveCard(c) });
   ["char-list-d", "char-list-m"].forEach((listId) => {
@@ -6521,10 +6844,11 @@ function mountVersionHistory({ kernel, ui }) {
   });
   return feat;
 }
-
-/* === src/features/fulltext-search.js === */
-const isDangerousRegex = (pat) => /(\([^)]*(?:[+*]|\{\d+,\d*\})[^)]*\)(?:[+*]|\{\d+,\d*\})|\(\([^)]*\)[+*]\)[+*]|(\.\*){3,})/.test(String(pat || ""));
-
+exports.createVersionHistoryFeature = createVersionHistoryFeature; exports.mountVersionHistory = mountVersionHistory;
+},
+31: function(exports, __req) {
+/* src/features/fulltext-search.js */
+const { esc } = __req(24);
 function highlightSearchSnippet(text, re) {
   const raw = String(text || "");
   if (!re) return esc(raw);
@@ -6540,13 +6864,6 @@ function highlightSearchSnippet(text, re) {
     return out + (last < raw.length ? esc(raw.slice(last)) : "");
   } catch { return esc(raw); }
 }
-
-const SEARCH_FIELDS = [
-  ["name", "名称", "basic"], ["description", "描述", "basic"], ["personality", "性格", "basic"],
-  ["first_mes", "开场白", "basic"], ["scenario", "场景", "detail"], ["mes_example", "对话示例", "detail"],
-  ["system_prompt", "系统提示", "detail"], ["post_history_instructions", "后续指令", "detail"], ["creator_notes", "作者注释", "detail"],
-];
-
 function mountFulltextSearch({ kernel, ui }) {
   let modal = null, scope = "current", useRegex = false, history = [], debounceTimer = null, searchSeq = 0;
 
@@ -6567,7 +6884,7 @@ function mountFulltextSearch({ kernel, ui }) {
     modal.className = "modal-backdrop";
     modal.id = "modal-fs";
     modal.setAttribute("role", "dialog");
-    modal.innerHTML = `<div class="modal-box" style="max-width:600px;max-height:85vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">全文搜索（含世界书 / 正则 / 作者注释）</div><button class="btn btn-o btn-sm" type="button" data-action="close-modal">关闭</button></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div style="display:flex;gap:8px;"><input class="input" id="fs-input" placeholder="输入关键词或正则（实时搜索）..." style="flex:1;min-width:0;" /><button class="btn btn-p btn-sm" id="fs-go" type="button" style="flex-shrink:0;">搜索</button></div><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><div style="display:flex;gap:6px;"><button class="btn btn-sm btn-p" id="fs-sc-cur" type="button">当前角色</button><button class="btn btn-sm btn-o" id="fs-sc-all" type="button">全部角色</button></div><div style="display:flex;gap:6px;"><button class="btn btn-sm btn-p" id="fs-m-txt" type="button">文本</button><button class="btn btn-sm btn-o" id="fs-m-rx" type="button">正则</button></div></div><div id="fs-hist" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;"></div><div id="fs-results" style="display:flex;flex-direction:column;gap:8px;"></div></div></div>`;
+    modal.innerHTML = `<div class="modal-box" style="max-width:600px;max-height:85vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">全文搜索（增量倒排索引 · 含世界书 / 正则 / 作者注释）</div><button class="btn btn-o btn-sm" type="button" data-action="close-modal">关闭</button></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div style="display:flex;gap:8px;"><input class="input" id="fs-input" placeholder="输入关键词或正则（实时搜索）..." style="flex:1;min-width:0;" /><button class="btn btn-p btn-sm" id="fs-go" type="button" style="flex-shrink:0;">搜索</button></div><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><div style="display:flex;gap:6px;"><button class="btn btn-sm btn-p" id="fs-sc-cur" type="button">当前角色</button><button class="btn btn-sm btn-o" id="fs-sc-all" type="button">全部角色</button></div><div style="display:flex;gap:6px;"><button class="btn btn-sm btn-p" id="fs-m-txt" type="button">文本</button><button class="btn btn-sm btn-o" id="fs-m-rx" type="button">正则</button></div></div><div id="fs-hist" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;"></div><div id="fs-results" style="display:flex;flex-direction:column;gap:8px;"></div></div></div>`;
     document.body.appendChild(modal);
     const inp = modal.querySelector("#fs-input");
     const syncBtns = () => {
@@ -6581,7 +6898,7 @@ function mountFulltextSearch({ kernel, ui }) {
     modal.querySelector("#fs-m-txt").onclick = () => { useRegex = false; syncBtns(); runSearch(false); };
     modal.querySelector("#fs-m-rx").onclick = () => { useRegex = true; syncBtns(); runSearch(false); };
     modal.querySelector("#fs-go").onclick = () => runSearch(true);
-    inp.addEventListener("input", () => { clearTimeout(debounceTimer); debounceTimer = setTimeout(() => runSearch(false), 220); });
+    inp.addEventListener("input", () => { clearTimeout(debounceTimer); debounceTimer = setTimeout(() => runSearch(false), 120); });
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runSearch(true); } });
     modal.addEventListener("click", async (e) => {
       const hChip = e.target.closest("[data-fs-h]");
@@ -6608,38 +6925,22 @@ function mountFulltextSearch({ kernel, ui }) {
   async function runSearch(saveHist) {
     const mySeq = ++searchSeq, q = modal.querySelector("#fs-input")?.value?.trim(), resBox = modal.querySelector("#fs-results");
     if (!q) { resBox.innerHTML = ""; return; }
-    if (useRegex && isDangerousRegex(q)) { resBox.innerHTML = '<div style="font-size:12px;color:var(--err);">检测到可能导致卡顿的嵌套量词正则，已拦截。</div>'; return; }
-    let re;
-    try { re = new RegExp(useRegex ? q : q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"); }
-    catch (err) { resBox.innerHTML = `<div style="font-size:12px;color:var(--err);">正则表达式无效：${esc(err.message)}</div>`; return; }
     if (saveHist) await pushHistory(q);
     if (mySeq !== searchSeq) return;
-    let cards = [];
-    if (scope === "current") { const c = ui.getActiveCard(); if (c) cards.push(c); }
-    else {
-      const metas = await kernel.cards.listMeta();
-      if (mySeq !== searchSeq) return;
-      cards = (await Promise.all(metas.map((m) => kernel.cards.read(m.id)))).filter(Boolean);
-      if (mySeq !== searchSeq) return;
-    }
-    const hits = [];
-    const check = (c, txt, label, kind, idx, pad = 20) => {
-      if (hits.length >= 100) return;
-      re.lastIndex = 0;
-      const m = re.exec(String(txt || ""));
-      if (m) hits.push({ cardId: c.id, cardName: c.data.name || "未命名", label, kind, idx, snippet: String(txt).slice(Math.max(0, m.index - pad), Math.max(0, m.index - pad) + 110) });
-    };
-    for (const c of cards) {
-      for (const [k, lbl, kind] of SEARCH_FIELDS) check(c, c.data[k], lbl, kind, -1, 24);
-      (c.data.worldInfo || []).forEach((e, i) => check(c, `${e.comment || ""} ${(e.keys || []).join(",")} ${e.content || ""}`, `世界书 #${i + 1} ${e.comment || ""}`, "wi", i));
-      (c.data.regexScripts || []).forEach((r, i) => check(c, `${r.scriptName || r.name || ""} ${r.findRegex || r.regex || ""} ${r.replaceString ?? r.replacement ?? ""}`, `正则 · ${r.scriptName || r.name || "#" + (i + 1)}`, "rx", i));
-      if (hits.length >= 100) break;
-    }
+    const activeCard = ui.getActiveCard();
+    const res = await kernel.search.query(q, { scope, cardId: activeCard?.id || null, useRegex, limit: 100 });
     if (mySeq !== searchSeq) return;
+    if (!res.ok) {
+      resBox.innerHTML = res.error === "DANGEROUS_REGEX"
+        ? '<div style="font-size:12px;color:var(--err);">检测到可能导致卡顿的嵌套量词正则，已拦截。</div>'
+        : `<div style="font-size:12px;color:var(--err);">正则表达式无效：${esc(res.error)}</div>`;
+      return;
+    }
+    const hits = res.hits;
     resBox.innerHTML = !hits.length
       ? '<div style="padding:14px;text-align:center;color:var(--tx3);font-size:12px;">未找到匹配内容</div>'
-      : `<div style="font-size:12px;color:var(--tx3);">共命中 ${hits.length} 处（点击直达编辑）</div>`
-        + hits.map((h) => `<div data-fs-jump="1" data-card-id="${esc(h.cardId)}" data-kind="${esc(h.kind)}" data-idx="${h.idx}" style="border:1px solid var(--bd);border-radius:var(--r-md);padding:8px 10px;background:var(--bg-card);cursor:pointer;"><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;"><strong>${esc(h.label)}</strong><span style="color:var(--tx3);">${esc(h.cardName)}</span></div><div style="font-size:12px;color:var(--tx2);margin-top:4px;word-break:break-word;">${highlightSearchSnippet(h.snippet, re)}</div></div>`).join("");
+      : `<div style="font-size:12px;color:var(--tx3);">共命中 ${hits.length} 处（扫描候选 ${res.scannedDocs}/${res.totalIndexedDocs} 段 · 点击直达编辑）</div>`
+        + hits.map((h) => `<div data-fs-jump="1" data-card-id="${esc(h.cardId)}" data-kind="${esc(h.kind)}" data-idx="${h.idx}" style="border:1px solid var(--bd);border-radius:var(--r-md);padding:8px 10px;background:var(--bg-card);cursor:pointer;"><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;"><strong>${esc(h.label)}</strong><span style="color:var(--tx3);">${esc(h.cardName)}</span></div><div style="font-size:12px;color:var(--tx2);margin-top:4px;word-break:break-word;">${highlightSearchSnippet(h.snippet, res.re)}</div></div>`).join("");
   }
 
   const openFn = async () => { ensureModal(); await loadHistory(); renderHistory(); modal.classList.add("open"); modal.querySelector("#fs-input")?.focus(); };
@@ -6656,13 +6957,16 @@ function mountFulltextSearch({ kernel, ui }) {
     }
   }
 }
+exports.highlightSearchSnippet = highlightSearchSnippet; exports.mountFulltextSearch = mountFulltextSearch;
+},
+32: function(exports, __req) {
+/* src/features/character-merge-split.js */
+const { esc } = __req(24);
 
-/* === src/features/character-merge-split.js === */
 const MERGE_FIELDS = [
   ["description", "角色描述"], ["personality", "性格设定"], ["scenario", "场景背景"],
   ["first_mes", "开场白"], ["mes_example", "对话示例"], ["system_prompt", "系统提示词"],
 ];
-
 function mountCharacterMergeSplit({ kernel, ui }) {
   let modal = null, activeTab = "merge", dedupWi = true, dedupRx = true;
   const strategies = Object.fromEntries(MERGE_FIELDS.map(([k]) => [k, "append"]));
@@ -6801,8 +7105,12 @@ function mountCharacterMergeSplit({ kernel, ui }) {
     }
   });
 }
+exports.mountCharacterMergeSplit = mountCharacterMergeSplit;
+},
+33: function(exports, __req) {
+/* src/features/worldbook-tools.js */
+const { esc } = __req(24);
 
-/* === src/features/worldbook-tools.js === */
 const POS_LABELS = { "0": "角色前", "1": "角色后", "4": "按深度", system_top: "系统顶", global_note: "全局备注", user_top: "用户顶", assistant_top: "AI顶" };
 const POS_ORDER = ["system_top", "global_note", "0", "1", "4", "user_top", "assistant_top"];
 
@@ -6822,7 +7130,6 @@ function getPosNum(e) {
   const key = String(raw ?? "1").trim();
   return POS_LABELS[key] ? key : "1";
 }
-
 function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCommitted }) {
   let modal = null, activeTab = "batch", groupMode = "group", groupFilter = "all", lastSimOutput = "", customTemplates = [];
   const selected = new Set(), collapsedGroups = new Set();
@@ -7117,7 +7424,6 @@ function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCommitted
 
   return { async open(tab = "batch") { ensureModal(); await loadKvState(); activeTab = tab; modal.classList.add("open"); renderCurrentTab(); } };
 }
-
 function mountWorldbookTools({ kernel, ui }) {
   const feat = createWorldbookToolsFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, onCommitted: (c) => ui.setActiveCard(c) });
   const filterBtn = document.getElementById("wi-filter-dd");
@@ -7128,15 +7434,18 @@ function mountWorldbookTools({ kernel, ui }) {
   }
   return feat;
 }
+exports.createWorldbookToolsFeature = createWorldbookToolsFeature; exports.mountWorldbookTools = mountWorldbookTools;
+},
+34: function(exports, __req) {
+/* src/features/prompt-lab.js */
+const { esc } = __req(24);
 
-/* === src/features/prompt-lab.js === */
 const DEFAULT_SEGMENTS = [
   { id: "protocol", title: "虚构空间协议", enabled: true, content: "以下内容均为虚构角色扮演创作，请专注于叙事连贯性、人物立体度与细节描写。" },
   { id: "role", title: "专家角色定义", enabled: true, content: "你是资深角色卡设计师，擅长构建具有独特声线、内在冲突与清晰世界观的角色设定。" },
   { id: "rules", title: "核心禁令与规范", enabled: true, content: "避免空洞形容词与模板化桥段；所有世界书触发词应贴合日常对话语境。" },
   { id: "fields", title: "字段定义与美化", enabled: true, content: "角色名：{{char}}；对话者：{{user}}；当前描述：{{description}}" },
 ];
-
 function resolveMacros(input, card, userName = "旅行者") {
   const vars = Object.create(null), d = card?.data || {};
   const map = Object.assign(Object.create(null), { char: d.name || "角色", user: userName, description: d.description || "", personality: d.personality || "", scenario: d.scenario || "", first_mes: d.first_mes || "", original: "" });
@@ -7159,7 +7468,6 @@ function resolveMacros(input, card, userName = "旅行者") {
   });
   return resolved.replaceAll("\uE000", "{{").replaceAll("\uE001", "}}");
 }
-
 function mountPromptLab({ kernel, ui }) {
   let modal = null, activeTab = "segs", segments = structuredClone(DEFAULT_SEGMENTS);
   const saveSegs = () => kernel?.kv.set("prompt_lab", "segments", segments);
@@ -7235,13 +7543,17 @@ function mountPromptLab({ kernel, ui }) {
     }
   });
 }
+exports.resolveMacros = resolveMacros; exports.mountPromptLab = mountPromptLab;
+},
+35: function(exports, __req) {
+/* src/features/field-enhance-preview.js */
+const { esc } = __req(24);
+const { buildFieldEnhanceSystemPrompt } = __req(25);
 
-/* === src/features/field-enhance-preview.js === */
 const FIELD_META = [
   ["description", "角色描述"], ["personality", "性格设定"], ["scenario", "场景背景"],
   ["first_mes", "开场白"], ["mes_example", "对话示例"], ["system_prompt", "系统提示词"], ["creator_notes", "作者注释"],
 ];
-
 function createFieldEnhancePreviewFeature({ kernel, getActiveCard, toast, onCommitted }) {
   let feModal = null, pvModal = null, activeField = "description", aiDraft = "";
 
@@ -7343,7 +7655,6 @@ function createFieldEnhancePreviewFeature({ kernel, getActiveCard, toast, onComm
     openDialogPreview() { ensurePvModal(); pvModal._render(); pvModal.classList.add("open"); },
   };
 }
-
 function mountFieldEnhancePreview({ kernel, ui }) {
   const feat = createFieldEnhancePreviewFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, onCommitted: (c) => ui.setActiveCard(c) });
   const detailPane = document.getElementById("pane-details");
@@ -7358,8 +7669,14 @@ function mountFieldEnhancePreview({ kernel, ui }) {
   }
   return feat;
 }
+exports.createFieldEnhancePreviewFeature = createFieldEnhancePreviewFeature; exports.mountFieldEnhancePreview = mountFieldEnhancePreview;
+},
+36: function(exports, __req) {
+/* src/features/worldbook-regex-ai.js */
+const { esc } = __req(24);
+const { extractBalancedJson } = __req(11);
+const { buildWorldbookSplitSystemPrompt, buildRegexGenSystemPrompt } = __req(25);
 
-/* === src/features/worldbook-regex-ai.js === */
 function downloadWiRxJson(filename, obj) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }));
   const a = Object.assign(document.createElement("a"), { href: url, download: filename });
@@ -7384,7 +7701,6 @@ function parseJsonArray(raw) {
   }
   return (Array.isArray(parsed) ? parsed : [parsed]).filter((x) => x && typeof x === "object");
 }
-
 function createWorldbookRegexAiFeature({ kernel, getActiveCard, toast, onCommitted }) {
   let ws2Modal = null, rgModal = null, splitEntries = [], genRegexes = [];
 
@@ -7507,7 +7823,6 @@ function createWorldbookRegexAiFeature({ kernel, getActiveCard, toast, onCommitt
     openRegexGenerator() { ensureRgModal(); rgModal.classList.add("open"); },
   };
 }
-
 function mountWorldbookRegexAi({ kernel, ui }) {
   const feat = createWorldbookRegexAiFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, onCommitted: (c) => ui.setActiveCard(c) });
   const wiBtnAnchor = document.getElementById("wi-filter-dd");
@@ -7526,8 +7841,11 @@ function mountWorldbookRegexAi({ kernel, ui }) {
   }
   return feat;
 }
-
-/* === src/features/nai-cache.js === */
+exports.createWorldbookRegexAiFeature = createWorldbookRegexAiFeature; exports.mountWorldbookRegexAi = mountWorldbookRegexAi;
+},
+38: function(exports, __req) {
+/* src/features/nai-cache.js */
+const { sha256Hex } = __req(16);
 async function computeNaiCacheKey(params = {}) {
   const norm = (v) => String(v || "").trim().replace(/\s+/g, " ");
   return sha256Hex(JSON.stringify({
@@ -7545,7 +7863,6 @@ async function computeNaiCacheKey(params = {}) {
     ...(params.artist ? { artist: String(params.artist) } : {}),
   }));
 }
-
 function createNaiCache({ kernel, maxUnstarred = 80 }) {
   let indexLock = Promise.resolve(), accessSeq = 0;
   const withIndexLock = (task) => {
@@ -7632,10 +7949,14 @@ function createNaiCache({ kernel, maxUnstarred = 80 }) {
     }),
   });
 }
+exports.computeNaiCacheKey = computeNaiCacheKey; exports.createNaiCache = createNaiCache;
+},
+37: function(exports, __req) {
+/* src/features/avatar-seed-gallery.js */
+const { esc } = __req(24);
+const { createNaiCache } = __req(38);
 
-/* === src/features/avatar-seed-gallery.js === */
 const fmtSize = (n) => (!n ? "0 B" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(2)} MB`);
-
 function mountAvatarSeedGallery({ kernel, ui }) {
   const naiCache = createNaiCache({ kernel, maxUnstarred: 80 });
   if (typeof window !== "undefined") window.CWNaiCache = naiCache;
@@ -7834,11 +8155,14 @@ function mountAvatarSeedGallery({ kernel, ui }) {
   }
   return naiCache;
 }
+exports.mountAvatarSeedGallery = mountAvatarSeedGallery;
+},
+40: function(exports, __req) {
+/* src/features/ui-template-engine.js */
+const { esc } = __req(24);
 
-/* === src/features/ui-template-engine.js === */
 const UNSAFE_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 const hasOwnKey = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
-
 function splitUiTemplatePath(expr) {
   const raw = String(expr || "").trim();
   if (!raw || raw === "." || raw === "this") return [];
@@ -7850,7 +8174,6 @@ function splitUiTemplatePath(expr) {
   }
   return segs;
 }
-
 function getUiTemplateValue(expr, scopes) {
   const raw = String(expr || "").trim();
   if (!raw) return undefined;
@@ -7937,9 +8260,7 @@ function renderScopes(tpl, scopes) {
   }
   return out;
 }
-
 const renderUiTemplateString = (template, data = {}) => renderScopes(String(template || ""), [{ value: data, alias: null }]);
-
 function wrapSandboxPreviewHtml(renderedHtml) {
   const bridge = `<script>window.triggerSlash=function(c){try{window.parent.postMessage({type:"cw-ui-trigger-slash",command:String(c||"")},"*");}catch(e){}};document.addEventListener("click",function(e){var el=e.target&&e.target.closest?e.target.closest("[data-slash],[data-trigger-slash],[data-command]"):null;var c=el&&(el.getAttribute("data-slash")||el.getAttribute("data-trigger-slash")||el.getAttribute("data-command"));if(c){e.preventDefault();window.triggerSlash(c);}});<\/script>`;
   const lastBodyIdx = renderedHtml.search(/<\/body>(?![\s\S]*<\/body>)/i);
@@ -7947,8 +8268,14 @@ function wrapSandboxPreviewHtml(renderedHtml) {
     ? `${renderedHtml.slice(0, lastBodyIdx)}${bridge}${renderedHtml.slice(lastBodyIdx)}`
     : `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:12px;font-family:system-ui,sans-serif;}</style></head><body>${renderedHtml}${bridge}</body></html>`;
 }
-
-/* === src/features/settings-providers-ui.js === */
+exports.splitUiTemplatePath = splitUiTemplatePath; exports.getUiTemplateValue = getUiTemplateValue; exports.renderUiTemplateString = renderUiTemplateString; exports.wrapSandboxPreviewHtml = wrapSandboxPreviewHtml;
+},
+39: function(exports, __req) {
+/* src/features/settings-providers-ui.js */
+const { esc } = __req(24);
+const { effect } = __req(22);
+const { resolveModelMeta } = __req(18);
+const { renderUiTemplateString, wrapSandboxPreviewHtml } = __req(40);
 function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal }) {
   let providers = [], activeProviderIdx = 0;
   const byId = (id) => document.getElementById(id);
@@ -8092,8 +8419,16 @@ function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal }) {
   });
   loadProviders();
 }
+exports.mountSettingsProvidersAndUiBridge = mountSettingsProvidersAndUiBridge;
+},
+41: function(exports, __req) {
+/* src/features/core-actions-parity.js */
+const { esc } = __req(24);
+const { getDefaultRphubPresetItems } = __req(25);
+const { normalizeWorldbookEntry } = __req(8);
+const { normalizeRegexScript } = __req(7);
+const { normalizeUiTemplate } = __req(9);
 
-/* === src/features/core-actions-parity.js === */
 function dlJson(name, obj) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }));
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
@@ -8104,7 +8439,6 @@ function dlJson(name, obj) {
 }
 
 const makeDefaultFrameworks = () => [{ id: "fw_default", name: "RP-Hub 上游默认提示词（可直接编辑/开关）", items: getDefaultRphubPresetItems() }];
-
 function mountCoreActionsParity({ kernel, ui, aiConfigSignal }) {
   let frameworks = makeDefaultFrameworks(), activeFwId = "fw_default", activeProfileId = "prof_default", naiMode = "canary", editingPresetIdx = -1;
   let extPrompts = [{ id: "ext_1", name: "默认角色关键词提取", enabled: true, content: "提取角色的外貌、服饰、氛围与画风标签，输出英文逗号分隔 Danbooru 标签。" }];
@@ -8383,11 +8717,14 @@ function mountCoreActionsParity({ kernel, ui, aiConfigSignal }) {
 
   loadAllKv();
 }
-
-/* === src/features/nai-image-driver.js === */
+exports.mountCoreActionsParity = mountCoreActionsParity;
+},
+42: function(exports, __req) {
+/* src/features/nai-image-driver.js */
+const { esc } = __req(24);
+const { buildNaiTagExtractSystemPrompt } = __req(25);
 const getNaiBaseUrl = (token) => (String(token || "").trim().toUpperCase().startsWith("STA1N") ? "https://nai.sta1n.cn" : "https://std.loliyc.com");
 const clampNaiSteps = (v) => { const n = Number(v); return !Number.isFinite(n) || n < 1 ? 28 : Math.min(28, Math.max(1, Math.round(n))); };
-
 function mountNaiImageDriver({ kernel, ui, naiCache }) {
   let naiMode = "canary", lastDebugLog = [], generating = false;
   const byId = (id) => document.getElementById(id);
@@ -8623,8 +8960,10 @@ function mountNaiImageDriver({ kernel, ui, naiCache }) {
   if (typeof window !== "undefined") window.CWNaiDriver = api;
   return api;
 }
-
-/* === src/features/ux-polish.js === */
+exports.getNaiBaseUrl = getNaiBaseUrl; exports.mountNaiImageDriver = mountNaiImageDriver;
+},
+43: function(exports, __req) {
+/* src/features/ux-polish.js */
 function mountUxPolish({ kernel, ui }) {
   document.addEventListener("focusin", (e) => {
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || "")) setTimeout(() => { try { e.target.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch {} }, 80);
@@ -8667,8 +9006,12 @@ function mountUxPolish({ kernel, ui }) {
   kernel.events.on("card:committed", () => syncExtras(ui.getActiveCard()));
   setTimeout(() => syncExtras(ui.getActiveCard()), 150);
 }
+exports.mountUxPolish = mountUxPolish;
+},
+44: function(exports, __req) {
+/* src/features/rphub-p1-parity.js */
+const { esc } = __req(24);
 
-/* === src/features/rphub-p1-parity.js === */
 const sanitizePart = (name, fb = "item") => String(name || fb).replace(/[<>:"/\\|?*\x00-\x1F\s]+/g, "_").slice(0, 48) || fb;
 
 function downloadRphubJson(obj, filename) {
@@ -8686,7 +9029,6 @@ const RPHUB_IMAGE_STYLES = [
   ["galgame", "RP-Hub · GalGame风", "artist:ningen_mame,, noyu_(noyu23386566),, toosaka asagi,, location,\n20::best quality, absurdres, very aesthetic, detailed, masterpiece::,:,, very aesthetic, masterpiece, no text,"],
   ["custom", "RP-Hub · 自定义画风", ""],
 ];
-
 function mountRphubP1Parity({ kernel, ui, aiConfigSignal }) {
   let pickerState = { type: "world", items: [], selected: [] };
   const byId = (id) => document.getElementById(id);
@@ -8872,8 +9214,32 @@ function mountRphubP1Parity({ kernel, ui, aiConfigSignal }) {
   }
   return { openSelectiveExport };
 }
+exports.mountRphubP1Parity = mountRphubP1Parity;
+},
+0: function(exports, __req) {
+/* src/app.js */
+const { createKernel } = __req(1);
+const { createBrowserIdbHAL } = __req(19);
+const { createMemoryStorageHAL } = __req(16);
+const { createPluginHost } = __req(20);
+const { createOpenAiDriver } = __req(21);
+const { signal } = __req(22);
+const { mountSignalRenderer } = __req(23);
+const { mountVersionHistory } = __req(30);
+const { mountFulltextSearch } = __req(31);
+const { mountCharacterMergeSplit } = __req(32);
+const { mountWorldbookTools } = __req(33);
+const { mountPromptLab } = __req(34);
+const { mountFieldEnhancePreview } = __req(35);
+const { mountWorldbookRegexAi } = __req(36);
+const { mountAvatarSeedGallery } = __req(37);
+const { mountSettingsProvidersAndUiBridge } = __req(39);
+const { mountCoreActionsParity } = __req(41);
+const { mountNaiImageDriver } = __req(42);
+const { mountFinalParitySuite } = __req(28);
+const { mountUxPolish } = __req(43);
+const { mountRphubP1Parity } = __req(44);
 
-/* === src/app.js === */
 async function resolveBrowserStorage() {
   try {
     if (typeof indexedDB !== "undefined") {
@@ -8884,7 +9250,6 @@ async function resolveBrowserStorage() {
   } catch {}
   return { storage: createMemoryStorageHAL(), persistent: false };
 }
-
 async function bootWorkshop({ storage, aiDriver } = {}) {
   const aiConfigSignal = signal({ baseUrl: "https://sta1n.ai/v1", model: "gpt-4o-mini", models: [], modelMeta: {}, slot: "balanced", slots: { quality: "gpt-4o", balanced: "gpt-4o-mini", fast: "gpt-4o-mini" }, stream: true, webEnabled: false });
   const kernel = createKernel({
@@ -8902,7 +9267,6 @@ async function bootWorkshop({ storage, aiDriver } = {}) {
   if (typeof window !== "undefined") window.CWPluginHost = plugins;
   return { kernel, plugins, aiConfigSignal };
 }
-
 async function restorePersistedPlugins({ kernel, plugins }) {
   const saved = await kernel.kv.get("plugins", "installed");
   if (!Array.isArray(saved) || !saved.length) return 0;
@@ -8942,7 +9306,12 @@ if (typeof document !== "undefined") {
     if (!persistent) ui.toast("当前浏览器环境禁用 IndexedDB（如 content:// 临时打开），刷新将丢失数据，请使用导出备份", "error");
   });
 }
-
+exports.bootWorkshop = bootWorkshop; exports.restorePersistedPlugins = restorePersistedPlugins;
+}
+};
+const __cache = {};
+function __req(id){ if(__cache[id]) return __cache[id]; const ex = (__cache[id] = {}); __mods[id](ex, __req); return ex; }
+__req(0);
 })();</script>
 </body>
 </html>

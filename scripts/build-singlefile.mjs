@@ -13,18 +13,22 @@ function parseExports(code) {
   return names;
 }
 
-function bundleEsmOffline(entryFile) {
-  const visited = new Set(), ordered = [], exportsByFile = new Map(), errors = [];
+function bundleEsmScoped(entryFile) {
+  const visited = new Map(), ordered = [], exportsByFile = new Map(), errors = [];
+
   function visit(filePath) {
     const abs = path.resolve(filePath);
-    if (visited.has(abs)) return;
-    visited.add(abs);
+    if (visited.has(abs)) return visited.get(abs);
+    const id = visited.size;
+    visited.set(abs, id);
     const code = fs.readFileSync(abs, "utf-8"), dir = path.dirname(abs);
     exportsByFile.set(abs, parseExports(code));
+    const deps = new Map();
     for (const m of code.matchAll(/^import\s+([^;]*?)\s+from\s+["'](\.[^"']+)["'];?[ \t]*$/gm)) {
       const target = path.resolve(dir, m[2]);
       if (!fs.existsSync(target)) { errors.push(`Missing module: ${path.relative(root, abs)} -> ${m[2]}`); continue; }
-      visit(target);
+      const depId = visit(target);
+      deps.set(m[2], depId);
       const brace = m[1].trim().match(/\{([^}]+)\}/);
       if (brace) {
         const ex = exportsByFile.get(target) || new Set();
@@ -34,42 +38,59 @@ function bundleEsmOffline(entryFile) {
         }
       }
     }
-    ordered.push({ abs, code });
+    ordered.push({ id, abs, code, deps });
+    return id;
   }
 
-  visit(entryFile);
-  const topDecls = new Map();
-  for (const { abs, code } of ordered) {
-    const rel = path.relative(root, abs);
-    for (const m of code.matchAll(/^(?:export\s+)?(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z0-9_$]+)/gm)) {
-      (topDecls.get(m[1]) || (topDecls.set(m[1], []), topDecls.get(m[1]))).push(rel);
-    }
-  }
-  for (const [name, files] of topDecls) if (files.length > 1) errors.push(`Top-level symbol collision "${name}" in: ${files.join(", ")}`);
+  const entryId = visit(entryFile);
   if (errors.length) throw new Error("Build-time module contract check failed:\n  - " + errors.join("\n  - "));
 
-  const chunks = ordered.map(({ abs, code }) => {
-    const cleaned = code
-      .replace(/^import\s+([^;]*?)\s+from\s+["'][^"']+["'];?[ \t]*$/gm, (_, spec) => {
-        const m = spec.match(/\{([^}]+)\}/);
-        if (!m) return "";
-        const aliases = m[1].split(",").map((x) => x.trim()).filter((x) => /\s+as\s+/.test(x)).map((x) => {
-          const [orig, alias] = x.split(/\s+as\s+/).map((t) => t.trim());
-          return orig && alias && orig !== alias ? `const ${alias} = ${orig};` : "";
-        }).filter(Boolean);
-        return aliases.join(" ");
+  const factories = ordered.map(({ id, abs, code, deps }) => {
+    const exportedNames = new Set();
+    let transformed = code.replace(/^import\s+([^;]*?)\s+from\s+["'](\.[^"']+)["'];?[ \t]*$/gm, (_, spec, relSpec) => {
+      const depId = deps.get(relSpec);
+      const trimmed = spec.trim();
+      const brace = trimmed.match(/^\{([^}]+)\}$/);
+      if (brace) {
+        const bindings = brace[1].split(",").map((x) => x.trim()).filter(Boolean).map((x) => {
+          if (/\s+as\s+/.test(x)) {
+            const [orig, alias] = x.split(/\s+as\s+/).map((t) => t.trim());
+            return `${orig}: ${alias}`;
+          }
+          return x;
+        }).join(", ");
+        return `const { ${bindings} } = __req(${depId});`;
+      }
+      if (trimmed.startsWith("* as ")) {
+        return `const ${trimmed.slice(5).trim()} = __req(${depId});`;
+      }
+      return `const ${trimmed} = __req(${depId}).default;`;
+    });
+
+    transformed = transformed
+      .replace(/^\s*export\s+default\s+/gm, "exports.default = ")
+      .replace(/^\s*export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z0-9_$]+))/gm, (_, name) => {
+        exportedNames.add(name);
+        return "";
       })
-      .replace(/^export\s*\{[^}]*\}\s*;?[ \t]*$/gm, "")
-      .replace(/^export\s+default\s+/gm, "")
-      .replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/gm, "");
-    return `/* === ${path.relative(root, abs)} === */\n${cleaned.trim()}\n`;
+      .replace(/^\s*export\s*\{([^}]*)\}\s*;?[ \t]*$/gm, (_, list) => {
+        return list.split(",").map((item) => item.trim()).filter(Boolean).map((item) => {
+          const parts = item.split(/\s+as\s+/).map((t) => t.trim());
+          return parts.length === 2 ? `exports.${parts[1]} = ${parts[0]};` : `exports.${parts[0]} = ${parts[0]};`;
+        }).join(" ");
+      });
+
+    const tailExports = [...exportedNames].map((n) => `exports.${n} = ${n};`).join(" ");
+    return `${id}: function(exports, __req) {\n/* ${path.relative(root, abs)} */\n${transformed.trim()}\n${tailExports}\n}`;
   });
-  return { js: `(function(){\n"use strict";\n${chunks.join("\n")}\n})();`, ordered };
+
+  const runtime = `(function(){\n"use strict";\nconst __mods = {\n${factories.join(",\n")}\n};\nconst __cache = {};\nfunction __req(id){ if(__cache[id]) return __cache[id]; const ex = (__cache[id] = {}); __mods[id](ex, __req); return ex; }\n__req(${entryId});\n})();`;
+  return { js: runtime, ordered };
 }
 
 const css = fs.readFileSync(path.join(root, "src/ui/styles.css"), "utf-8");
 const body = fs.readFileSync(path.join(root, "src/ui/body.html"), "utf-8");
-const { js, ordered } = bundleEsmOffline(path.join(root, "src/app.js"));
+const { js, ordered } = bundleEsmScoped(path.join(root, "src/app.js"));
 
 const definedIds = new Set([...body.matchAll(/\bid=["']([^"']+)["']/g)].map((m) => m[1]));
 for (const { code } of ordered) {
@@ -91,7 +112,7 @@ const html = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>角色卡工坊 Canary 0.1.5.0</title>
+  <title>角色卡工坊 Canary 0.1.5.0 (Production Ideal)</title>
   <style>${css.replace(/<\/style/gi, "<\\/style")}</style>
 </head>
 <body>
@@ -103,4 +124,4 @@ ${body}
 
 const outFile = path.join(outDir, "角色卡工坊 Canary 0.1.5.0.html");
 fs.writeFileSync(outFile, html, "utf-8");
-console.log(`Built 1:1 UI single-file HTML (guardrails PASS): ${outFile} (${Buffer.byteLength(html)} bytes)`);
+console.log(`Built scoped-module single-file HTML (guardrails PASS): ${outFile} (${Buffer.byteLength(html)} bytes, ${ordered.length} isolated modules)`);

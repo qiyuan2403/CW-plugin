@@ -1,0 +1,151 @@
+const SEARCH_FIELDS = [
+  ["name", "名称", "basic"], ["description", "描述", "basic"], ["personality", "性格", "basic"],
+  ["first_mes", "开场白", "basic"], ["scenario", "场景", "detail"], ["mes_example", "对话示例", "detail"],
+  ["system_prompt", "系统提示", "detail"], ["post_history_instructions", "后续指令", "detail"], ["creator_notes", "作者注释", "detail"],
+];
+
+const DANGEROUS_REGEX_RE = /(\([^)]*(?:[+*]|\{\d+,\d*\})[^)]*\)(?:[+*]|\{\d+,\d*\})|\(\([^)]*\)[+*]\)[+*]|(\.\*){3,})/;
+
+export function tokenizeForIndex(text) {
+  const s = String(text || "").toLowerCase();
+  const toks = new Set();
+  for (const w of s.match(/[a-z0-9_]{2,}/g) || []) toks.add(w);
+  for (const run of s.match(/[\u4e00-\u9fff]+/g) || []) {
+    if (run.length === 1) toks.add(run[0]);
+    for (let i = 0; i < run.length - 1; i++) toks.add(run.slice(i, i + 2));
+  }
+  return toks;
+}
+
+export function createIncrementalSearchIndex({ cards, events }) {
+  const postings = new Map();
+  const docs = new Map();
+  const cardDocs = new Map();
+  let seeded = false;
+  let seedingPromise = null;
+
+  function removeCard(cardId) {
+    const old = cardDocs.get(cardId);
+    if (!old) return;
+    for (const dk of old) {
+      const doc = docs.get(dk);
+      if (doc) {
+        for (const t of doc.tokens) {
+          const set = postings.get(t);
+          if (set) {
+            set.delete(dk);
+            if (!set.size) postings.delete(t);
+          }
+        }
+        docs.delete(dk);
+      }
+    }
+    cardDocs.delete(cardId);
+  }
+
+  function upsertCard(card) {
+    if (!card?.id || !card?.data) return;
+    removeCard(card.id);
+    const keys = new Set();
+    const cardName = card.data.name || "未命名";
+    const addDoc = (label, kind, idx, text, pad = 20) => {
+      const str = String(text || "");
+      if (!str) return;
+      const dk = `${card.id}:${kind}:${idx}:${label}`;
+      const tokens = tokenizeForIndex(str);
+      keys.add(dk);
+      docs.set(dk, { cardId: card.id, cardName, label, kind, idx, text: str, pad, tokens });
+      for (const t of tokens) {
+        let set = postings.get(t);
+        if (!set) { set = new Set(); postings.set(t, set); }
+        set.add(dk);
+      }
+    };
+    for (const [k, lbl, kind] of SEARCH_FIELDS) addDoc(lbl, kind, -1, card.data[k], 24);
+    (card.data.worldInfo || []).forEach((e, i) =>
+      addDoc(`世界书 #${i + 1} ${e.comment || ""}`, "wi", i, `${e.comment || ""} ${(e.keys || []).join(",")} ${e.content || ""}`)
+    );
+    (card.data.regexScripts || []).forEach((r, i) =>
+      addDoc(`正则 · ${r.scriptName || r.name || "#" + (i + 1)}`, "rx", i, `${r.scriptName || r.name || ""} ${r.findRegex || r.regex || ""} ${r.replaceString ?? r.replacement ?? ""}`)
+    );
+    cardDocs.set(card.id, keys);
+  }
+
+  async function ensureSeeded() {
+    if (seeded) return;
+    if (seedingPromise) return seedingPromise;
+    seedingPromise = (async () => {
+      const metas = await cards.listMeta();
+      const loaded = await Promise.all(metas.map((m) => cards.read(m.id)));
+      for (const c of loaded) if (c) upsertCard(c);
+      seeded = true;
+    })().finally(() => { seedingPromise = null; });
+    return seedingPromise;
+  }
+
+  if (events?.on) {
+    events.on("card:created", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) upsertCard(c); } });
+    events.on("card:committed", async ({ id }) => { if (seeded && id) { const c = await cards.read(id); if (c) upsertCard(c); } });
+    events.on("card:deleted", ({ id }) => { if (id) removeCard(id); });
+  }
+
+  async function query(rawQuery, { scope = "all", cardId = null, useRegex = false, limit = 100 } = {}) {
+    const q = String(rawQuery || "").trim();
+    if (!q) return { ok: true, hits: [], scannedDocs: 0 };
+    if (useRegex && DANGEROUS_REGEX_RE.test(q)) {
+      return { ok: false, error: "DANGEROUS_REGEX", hits: [], scannedDocs: 0 };
+    }
+    let re;
+    try {
+      re = new RegExp(useRegex ? q : q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+    } catch (err) {
+      return { ok: false, error: err.message, hits: [], scannedDocs: 0 };
+    }
+
+    await ensureSeeded();
+
+    let candidates = null;
+    if (scope === "current" && cardId) {
+      const cardSet = cardDocs.get(cardId);
+      candidates = cardSet ? [...cardSet] : [];
+    } else if (!useRegex) {
+      const qToks = [...tokenizeForIndex(q)];
+      if (qToks.length) {
+        qToks.sort((a, b) => (postings.get(a)?.size || 0) - (postings.get(b)?.size || 0));
+        for (const t of qToks) {
+          const set = postings.get(t);
+          if (!set) return { ok: true, hits: [], scannedDocs: 0, re };
+          if (candidates === null) candidates = [...set];
+          else candidates = candidates.filter((dk) => set.has(dk));
+          if (!candidates.length) return { ok: true, hits: [], scannedDocs: 0, re };
+        }
+      }
+    }
+    if (candidates === null) candidates = [...docs.keys()];
+
+    const hits = [];
+    for (const dk of candidates) {
+      if (hits.length >= limit) break;
+      const doc = docs.get(dk);
+      if (!doc) continue;
+      re.lastIndex = 0;
+      const m = re.exec(doc.text);
+      if (m) {
+        const start = Math.max(0, m.index - doc.pad);
+        hits.push({
+          cardId: doc.cardId, cardName: doc.cardName, label: doc.label,
+          kind: doc.kind, idx: doc.idx, snippet: doc.text.slice(start, start + 110),
+        });
+      }
+    }
+    return { ok: true, hits, scannedDocs: candidates.length, totalIndexedDocs: docs.size, re };
+  }
+
+  return Object.freeze({
+    query,
+    upsertCard,
+    removeCard,
+    ensureSeeded,
+    stats: () => ({ seeded, cards: cardDocs.size, docs: docs.size, terms: postings.size }),
+  });
+}

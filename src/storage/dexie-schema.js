@@ -103,7 +103,7 @@ export function createDexieStorageHAL(db) {
 }
 
 export function createMemoryStorageHAL() {
-  const meta = new Map(), shards = new Map(), blobs = new Map(), snapshots = new Map(), quarantine = new Map(), kv = new Map();
+  const meta = new Map(), shards = new Map(), blobs = new Map(), chunks = new Map(), snapshots = new Map(), quarantine = new Map(), kv = new Map();
   const cloneVal = (v) => (v === undefined ? undefined : structuredClone(v));
   return Object.freeze({
     listMeta: async () => sortMetas([...meta.values()]).map(cloneVal),
@@ -129,6 +129,17 @@ export function createMemoryStorageHAL() {
     getBlob: async (hash) => {
       const b = blobs.get(hash);
       return b ? { ...b, data: new Uint8Array(b.data) } : null;
+    },
+    async putChunk(hash, raw) {
+      const deduplicated = chunks.has(hash);
+      if (!deduplicated) chunks.set(hash, String(raw));
+      return { hash, deduplicated };
+    },
+    getChunk: async (hash) => chunks.get(hash),
+    chunkStats: () => {
+      let bytes = 0;
+      for (const v of chunks.values()) bytes += v.length;
+      return { count: chunks.size, bytes };
     },
     putSnapshot: async (snap) => { snapshots.set(snap.id, cloneVal(snap)); return cloneVal(snap); },
     listSnapshots: async (cardId) => sortSnaps([...snapshots.values()].filter((s) => s.cardId === cardId)).map(cloneVal),

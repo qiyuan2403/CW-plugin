@@ -69,33 +69,35 @@ export function createOpenAiDriver({ getConfig }) {
     });
     if (!resp.ok) throw new Error(`API 错误 (${resp.status}): ${(await resp.text().catch(() => resp.statusText)).slice(0, 180)}`);
 
-    const finalize = (rawText, nativeReason, toolCalls, usage) => {
+    const finalize = (rawText, nativeReason, toolCalls, usage, finishReason = null, streamCompleted = true) => {
       const sp = splitThinkOutput(rawText, { streaming: false });
       const think = [nativeReason, sp.think].filter(Boolean).join("\n\n").trim();
       if (!sp.output && think && !toolCalls.length) throw new Error("模型仅返回了思考内容而未输出正文，请重试或切换模型");
-      return { text: rawText, think, output: sp.output, toolCalls, usage };
+      return { text: rawText, think, output: sp.output, toolCalls, usage, finishReason, streamCompleted };
     };
 
     if (req.stream === false || !resp.body || typeof resp.body.getReader !== "function") {
       const data = await resp.json();
       if (data?.error) throw new Error(data.error.message || JSON.stringify(data.error));
-      const msg = data.choices?.[0]?.message || {};
-      return finalize(msg.content || data.choices?.[0]?.text || "", extractReasoningDelta(msg), normalizeNativeToolCalls(msg.tool_calls), normalizeApiUsage(data.usage));
+      const choice0 = data.choices?.[0] || {}, msg = choice0.message || {};
+      return finalize(msg.content || choice0.text || "", extractReasoningDelta(msg), normalizeNativeToolCalls(msg.tool_calls), normalizeApiUsage(data.usage), choice0.finish_reason || null, true);
     }
 
     const reader = resp.body.getReader(), decoder = new TextDecoder(), streamToolMap = new Map();
-    let buf = "", thinkBuf = "", outBuf = "", sseError = null, lastEmit = 0, streamUsage = null, lastToolIdx = -1;
+    let buf = "", thinkBuf = "", outBuf = "", sseError = null, lastEmit = 0, streamUsage = null, lastToolIdx = -1, finishReason = null, sawDone = false;
 
     const processLine = (line) => {
       const t = line.trim();
       if (!t.startsWith("data:")) return;
       const payload = t.slice(5).trim();
-      if (!payload || payload === "[DONE]") return;
+      if (!payload) return;
+      if (payload === "[DONE]") { sawDone = true; return; }
       try {
         const parsed = JSON.parse(payload);
         if (parsed?.error) { if (!sseError) sseError = parsed.error.message || JSON.stringify(parsed.error); return; }
         if (parsed.usage) streamUsage = normalizeApiUsage(parsed.usage) || streamUsage;
         const choice = parsed.choices?.[0] || {}, delta = choice.delta || {};
+        if (choice.finish_reason) finishReason = String(choice.finish_reason);
         thinkBuf += extractReasoningDelta(delta);
         outBuf += delta.content ?? choice.text ?? "";
         if (Array.isArray(delta.tool_calls)) {
@@ -142,7 +144,7 @@ export function createOpenAiDriver({ getConfig }) {
 
     if (sseError) throw new Error(`流式接口返回错误: ${sseError}`);
     const ordered = [...streamToolMap.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
-    const res = finalize(outBuf, thinkBuf, normalizeNativeToolCalls(ordered), streamUsage);
+    const res = finalize(outBuf, thinkBuf, normalizeNativeToolCalls(ordered), streamUsage, finishReason, sawDone || !!finishReason);
     if (req.onChunk) req.onChunk(res);
     return res;
   };

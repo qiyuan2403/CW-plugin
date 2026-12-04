@@ -1,7 +1,5 @@
 import { esc } from "../kernel/esc.js";
 
-const isDangerousRegex = (pat) => /(\([^)]*(?:[+*]|\{\d+,\d*\})[^)]*\)(?:[+*]|\{\d+,\d*\})|\(\([^)]*\)[+*]\)[+*]|(\.\*){3,})/.test(String(pat || ""));
-
 export function highlightSearchSnippet(text, re) {
   const raw = String(text || "");
   if (!re) return esc(raw);
@@ -17,12 +15,6 @@ export function highlightSearchSnippet(text, re) {
     return out + (last < raw.length ? esc(raw.slice(last)) : "");
   } catch { return esc(raw); }
 }
-
-const SEARCH_FIELDS = [
-  ["name", "名称", "basic"], ["description", "描述", "basic"], ["personality", "性格", "basic"],
-  ["first_mes", "开场白", "basic"], ["scenario", "场景", "detail"], ["mes_example", "对话示例", "detail"],
-  ["system_prompt", "系统提示", "detail"], ["post_history_instructions", "后续指令", "detail"], ["creator_notes", "作者注释", "detail"],
-];
 
 export function mountFulltextSearch({ kernel, ui }) {
   let modal = null, scope = "current", useRegex = false, history = [], debounceTimer = null, searchSeq = 0;
@@ -44,7 +36,7 @@ export function mountFulltextSearch({ kernel, ui }) {
     modal.className = "modal-backdrop";
     modal.id = "modal-fs";
     modal.setAttribute("role", "dialog");
-    modal.innerHTML = `<div class="modal-box" style="max-width:600px;max-height:85vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">全文搜索（含世界书 / 正则 / 作者注释）</div><button class="btn btn-o btn-sm" type="button" data-action="close-modal">关闭</button></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div style="display:flex;gap:8px;"><input class="input" id="fs-input" placeholder="输入关键词或正则（实时搜索）..." style="flex:1;min-width:0;" /><button class="btn btn-p btn-sm" id="fs-go" type="button" style="flex-shrink:0;">搜索</button></div><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><div style="display:flex;gap:6px;"><button class="btn btn-sm btn-p" id="fs-sc-cur" type="button">当前角色</button><button class="btn btn-sm btn-o" id="fs-sc-all" type="button">全部角色</button></div><div style="display:flex;gap:6px;"><button class="btn btn-sm btn-p" id="fs-m-txt" type="button">文本</button><button class="btn btn-sm btn-o" id="fs-m-rx" type="button">正则</button></div></div><div id="fs-hist" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;"></div><div id="fs-results" style="display:flex;flex-direction:column;gap:8px;"></div></div></div>`;
+    modal.innerHTML = `<div class="modal-box" style="max-width:600px;max-height:85vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">全文搜索（增量倒排索引 · 含世界书 / 正则 / 作者注释）</div><button class="btn btn-o btn-sm" type="button" data-action="close-modal">关闭</button></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div style="display:flex;gap:8px;"><input class="input" id="fs-input" placeholder="输入关键词或正则（实时搜索）..." style="flex:1;min-width:0;" /><button class="btn btn-p btn-sm" id="fs-go" type="button" style="flex-shrink:0;">搜索</button></div><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><div style="display:flex;gap:6px;"><button class="btn btn-sm btn-p" id="fs-sc-cur" type="button">当前角色</button><button class="btn btn-sm btn-o" id="fs-sc-all" type="button">全部角色</button></div><div style="display:flex;gap:6px;"><button class="btn btn-sm btn-p" id="fs-m-txt" type="button">文本</button><button class="btn btn-sm btn-o" id="fs-m-rx" type="button">正则</button></div></div><div id="fs-hist" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;"></div><div id="fs-results" style="display:flex;flex-direction:column;gap:8px;"></div></div></div>`;
     document.body.appendChild(modal);
     const inp = modal.querySelector("#fs-input");
     const syncBtns = () => {
@@ -58,7 +50,7 @@ export function mountFulltextSearch({ kernel, ui }) {
     modal.querySelector("#fs-m-txt").onclick = () => { useRegex = false; syncBtns(); runSearch(false); };
     modal.querySelector("#fs-m-rx").onclick = () => { useRegex = true; syncBtns(); runSearch(false); };
     modal.querySelector("#fs-go").onclick = () => runSearch(true);
-    inp.addEventListener("input", () => { clearTimeout(debounceTimer); debounceTimer = setTimeout(() => runSearch(false), 220); });
+    inp.addEventListener("input", () => { clearTimeout(debounceTimer); debounceTimer = setTimeout(() => runSearch(false), 120); });
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runSearch(true); } });
     modal.addEventListener("click", async (e) => {
       const hChip = e.target.closest("[data-fs-h]");
@@ -85,38 +77,22 @@ export function mountFulltextSearch({ kernel, ui }) {
   async function runSearch(saveHist) {
     const mySeq = ++searchSeq, q = modal.querySelector("#fs-input")?.value?.trim(), resBox = modal.querySelector("#fs-results");
     if (!q) { resBox.innerHTML = ""; return; }
-    if (useRegex && isDangerousRegex(q)) { resBox.innerHTML = '<div style="font-size:12px;color:var(--err);">检测到可能导致卡顿的嵌套量词正则，已拦截。</div>'; return; }
-    let re;
-    try { re = new RegExp(useRegex ? q : q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"); }
-    catch (err) { resBox.innerHTML = `<div style="font-size:12px;color:var(--err);">正则表达式无效：${esc(err.message)}</div>`; return; }
     if (saveHist) await pushHistory(q);
     if (mySeq !== searchSeq) return;
-    let cards = [];
-    if (scope === "current") { const c = ui.getActiveCard(); if (c) cards.push(c); }
-    else {
-      const metas = await kernel.cards.listMeta();
-      if (mySeq !== searchSeq) return;
-      cards = (await Promise.all(metas.map((m) => kernel.cards.read(m.id)))).filter(Boolean);
-      if (mySeq !== searchSeq) return;
-    }
-    const hits = [];
-    const check = (c, txt, label, kind, idx, pad = 20) => {
-      if (hits.length >= 100) return;
-      re.lastIndex = 0;
-      const m = re.exec(String(txt || ""));
-      if (m) hits.push({ cardId: c.id, cardName: c.data.name || "未命名", label, kind, idx, snippet: String(txt).slice(Math.max(0, m.index - pad), Math.max(0, m.index - pad) + 110) });
-    };
-    for (const c of cards) {
-      for (const [k, lbl, kind] of SEARCH_FIELDS) check(c, c.data[k], lbl, kind, -1, 24);
-      (c.data.worldInfo || []).forEach((e, i) => check(c, `${e.comment || ""} ${(e.keys || []).join(",")} ${e.content || ""}`, `世界书 #${i + 1} ${e.comment || ""}`, "wi", i));
-      (c.data.regexScripts || []).forEach((r, i) => check(c, `${r.scriptName || r.name || ""} ${r.findRegex || r.regex || ""} ${r.replaceString ?? r.replacement ?? ""}`, `正则 · ${r.scriptName || r.name || "#" + (i + 1)}`, "rx", i));
-      if (hits.length >= 100) break;
-    }
+    const activeCard = ui.getActiveCard();
+    const res = await kernel.search.query(q, { scope, cardId: activeCard?.id || null, useRegex, limit: 100 });
     if (mySeq !== searchSeq) return;
+    if (!res.ok) {
+      resBox.innerHTML = res.error === "DANGEROUS_REGEX"
+        ? '<div style="font-size:12px;color:var(--err);">检测到可能导致卡顿的嵌套量词正则，已拦截。</div>'
+        : `<div style="font-size:12px;color:var(--err);">正则表达式无效：${esc(res.error)}</div>`;
+      return;
+    }
+    const hits = res.hits;
     resBox.innerHTML = !hits.length
       ? '<div style="padding:14px;text-align:center;color:var(--tx3);font-size:12px;">未找到匹配内容</div>'
-      : `<div style="font-size:12px;color:var(--tx3);">共命中 ${hits.length} 处（点击直达编辑）</div>`
-        + hits.map((h) => `<div data-fs-jump="1" data-card-id="${esc(h.cardId)}" data-kind="${esc(h.kind)}" data-idx="${h.idx}" style="border:1px solid var(--bd);border-radius:var(--r-md);padding:8px 10px;background:var(--bg-card);cursor:pointer;"><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;"><strong>${esc(h.label)}</strong><span style="color:var(--tx3);">${esc(h.cardName)}</span></div><div style="font-size:12px;color:var(--tx2);margin-top:4px;word-break:break-word;">${highlightSearchSnippet(h.snippet, re)}</div></div>`).join("");
+      : `<div style="font-size:12px;color:var(--tx3);">共命中 ${hits.length} 处（扫描候选 ${res.scannedDocs}/${res.totalIndexedDocs} 段 · 点击直达编辑）</div>`
+        + hits.map((h) => `<div data-fs-jump="1" data-card-id="${esc(h.cardId)}" data-kind="${esc(h.kind)}" data-idx="${h.idx}" style="border:1px solid var(--bd);border-radius:var(--r-md);padding:8px 10px;background:var(--bg-card);cursor:pointer;"><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;"><strong>${esc(h.label)}</strong><span style="color:var(--tx3);">${esc(h.cardName)}</span></div><div style="font-size:12px;color:var(--tx2);margin-top:4px;word-break:break-word;">${highlightSearchSnippet(h.snippet, res.re)}</div></div>`).join("");
   }
 
   const openFn = async () => { ensureModal(); await loadHistory(); renderHistory(); modal.classList.add("open"); modal.querySelector("#fs-input")?.focus(); };
