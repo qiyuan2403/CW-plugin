@@ -13,7 +13,7 @@ function parseExports(code) {
   return names;
 }
 
-function bundleEsmScoped(entryFile) {
+export function bundleEsmScoped(entryFile) {
   const visited = new Map(), ordered = [], exportsByFile = new Map(), errors = [];
 
   function visit(filePath) {
@@ -123,5 +123,7 @@ ${body}
 `;
 
 const outFile = path.join(outDir, "角色卡工坊 Canary 0.1.5.0.html");
-fs.writeFileSync(outFile, html, "utf-8");
-console.log(`Built scoped-module single-file HTML (guardrails PASS): ${outFile} (${Buffer.byteLength(html)} bytes, ${ordered.length} isolated modules)`);
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+  fs.writeFileSync(outFile, html, "utf-8");
+  console.log(`Built scoped-module single-file HTML (guardrails PASS): ${outFile} (${Buffer.byteLength(html)} bytes, ${ordered.length} isolated modules)`);
+}

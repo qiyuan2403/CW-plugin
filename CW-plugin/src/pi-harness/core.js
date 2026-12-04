@@ -1,0 +1,1042 @@
+import {
+  ALL_TEXT_FIELDS, AGENTS_MAX_CHARS, MAX_SCREENSHOTS,
+  DEFAULT_MAX_STEPS, MAX_CONSECUTIVE_TOOL_ERRORS, DEFAULT_TOOL_TIMEOUT_MS,
+  uid, ellipsize, fieldLabel, posLabel, pruneForLlm,
+  defaultCanonicalJson, withTimeout, myersLineDiff,
+  flexFind, extractBalancedJsonObject, createTokenTracker,
+} from "./primitives.js";
+import { createSessionStore } from "./store.js";
+
+// ============================================================================
+// LAYER 4: HEADLESS PRODUCTION IDEAL CORE v4.1 (CapabilityBus + AgentEngine)
+// ============================================================================
+const mkTool = (name, description, properties = {}, required) => ({
+  type: "function",
+  function: { name, description, parameters: { type: "object", properties, ...(required ? { required } : {}) } },
+});
+const P = {
+  str: (d, e) => ({ type: "string", ...(e ? { enum: e } : {}), ...(d ? { description: d } : {}) }),
+  int: (d) => ({ type: "integer", ...(d ? { description: d } : {}) }),
+  bool: (d) => ({ type: "boolean", ...(d ? { description: d } : {}) }),
+};
+
+// Static 3-Tool JSON Surface (NEVER pruned per mode to preserve Provider Prompt KV-Cache!)
+const PI_OPENAI_TOOLS = [
+  mkTool(
+    "batch_read",
+    "批量执行 1–8 项只读探测/检索/校验/仿真/渲染/提示词栈/技能加载操作，无字符串转义问题。",
+    {
+      ops: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            op: P.str("操作名", ["ls", "cat", "grep", "verify", "sim", "render", "stack", "skill", "docs_list", "doc_read", "global_read", "test_regex"]),
+            target: P.str("目标（card/wi/rx/ui/field/worldbook/regex/depth_prompt/global_agents）"),
+            field: P.str("字段名或文档名"),
+            query: P.str("搜索词或正则"),
+            scope: P.str("检索范围", ["card", "refs", "rphub"]),
+            useRegex: P.bool("是否按正则匹配"),
+            index: P.int("0-based 索引"),
+            indices: { type: "array", items: { type: "integer" } },
+            keyword: P.str("世界书关键词"),
+            offset: P.int("起始偏移"),
+            limit: P.int("最大长度"),
+            text: P.str("测试文本"),
+            pattern: P.str("test_regex 正则"),
+            replace: P.str("test_regex 替换串"),
+            flags: P.str("正则标志"),
+            allowRecursion: P.bool("允许世界书递归"),
+            maxPasses: P.int("最大递归轮数"),
+            viewportWidth: P.int("视口宽度，默认 390"),
+            captureScreenshot: P.bool("是否截取 390px 渲染图"),
+            name: P.str("技能名或文档名"),
+            refId: P.str("项目文档 ID"),
+            cardId: P.str("跨项目读取卡 ID"),
+            projectId: P.str("跨项目读取项目 ID"),
+          },
+          required: ["op"],
+        },
+      },
+    },
+    ["ops"]
+  ),
+  mkTool(
+    "stage_patch",
+    "结构化修改补丁（无损多行正文/HTML/正则，Myers Diff，世界书与正则优先 UID 锚定防下标漂移）。",
+    {
+      patches: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            type: P.str("补丁类型", ["field", "depth_prompt", "worldbook", "regex"]),
+            field: P.str("字段名"), find: P.str("查找片段"), replace: P.str("替换文本"), value: P.str("整字段覆盖值"),
+            action: P.str("集合操作", ["add", "update", "delete"]),
+            uid: P.str("世界书/正则稳定 UID（推荐）"), index: P.int("0-based 下标（无 uid 时回退）"),
+            entry: { type: "object" }, comment: P.str(), keys: { type: "array", items: { type: "string" } }, content: P.str(), enabled: P.bool(),
+            scriptName: P.str(), findRegex: P.str(), replaceString: P.str(), disabled: P.bool(), markdownOnly: P.bool(), promptOnly: P.bool(),
+            depth: P.int(), role: P.str(), prompt: P.str(),
+          },
+        },
+      },
+    },
+    ["patches"]
+  ),
+  mkTool(
+    "workspace_act",
+    "执行计划更新、项目文档写入、全局资源写入或快照回滚。",
+    {
+      op: P.str("动作类型", ["update_plan", "write_project_doc", "write_global_resource", "rollback_snapshot"]),
+      steps: { type: "array", items: { type: "object", properties: { step: P.str(), status: P.str("", ["pending", "in_progress", "completed"]) } } },
+      refId: P.str(), name: P.str(), description: P.str(), content: P.str(), kind: P.str(),
+      target: P.str("全局写入目标", ["global_agents", "skill"]), snapId: P.str("回滚快照 ID"),
+    },
+    ["op"]
+  ),
+];
+
+const READ_ONLY_CAPABILITIES = new Set([
+  "batch_read", "inspect_index", "read_slice", "search_card", "simulate_worldbook",
+  "verify_card", "test_regex_render", "inspect_prompt_stack", "search_workspace_refs",
+  "search_rphub_source", "load_skill", "test_regex", "list_project_docs", "read_project_doc",
+  "read_global_resource", "ls", "cat", "grep", "verify", "sim", "render", "stack", "skill",
+  "docs_list", "doc_read", "global_read",
+]);
+
+function createProductionIdealCore(ctx, hooks = {}) {
+  const canonicalJson = ctx.utils?.canonicalJson || defaultCanonicalJson;
+  const store = createSessionStore(ctx.kv);
+  const tokenTracker = createTokenTracker();
+
+  const state = {
+    cardId: null, card: null, cardList: [],
+    sessionFilter: "all", sessionQuery: "",
+    mobileTab: "chat", deskRightTab: "card", cardSubTab: "profile",
+    settingsTab: "policy", contextSheetOpen: false,
+    wiQuery: "", wiPage: 1, wiPageSize: 12, wiOnlyEnabled: false, wiSearchTimer: null,
+    expandedField: null, editingWiUid: null,
+    running: false, runningLabel: "就绪", abortCtrl: null,
+    renderScreenshots: [], visionEnabled: false, visionUserOverride: null, expandedShotId: null,
+    expandedOutputs: new Set(),
+    promptStackSample: "", promptStackResult: null,
+    activeNsId: "default", activeNsName: "默认工作区",
+    activeProjectGrants: { read: false, write: false }, pendingGlobalGrant: null,
+    activeModel: "", modelList: [],
+    modelMeta: { contextWindow: 128000, maxTokens: 0, vision: false, reasoning: false, source: "default" },
+    skillCatalogBlock: "",
+    piSettingsOpen: false, piSessionsOpen: false, skillComposerOpen: false,
+    showThinking: false, branchPopOpen: false, chatAgentsOpen: false,
+    steeringQueue: [], followupQueue: [],
+    humanDeltasByCard: {}, stagedByCard: {}, stagedSheetOpen: false,
+    autoCompact: true, contextWindow: 128000, lastSnapId: null, lastManualSnapId: null,
+    agentsScope: "card", agentsGlobal: "", agentsNs: "", agentsCard: "",
+    agentsDraftGlobal: "", agentsDraftNs: "", agentsDraftCard: "", inputDraft: "",
+    lastIsDesktop: typeof window !== "undefined" ? window.innerWidth >= 860 : true,
+    aiMutating: false, lastKnownData: null, recentTools: [],
+    approvalMode: "auto-edit", toolExecutionMode: "parallel", queueMode: "all",
+    planSteps: [], slashMenuOpen: false, slashMenuIdx: 0, nativeToolsUnsupported: false,
+  };
+
+  const getCardStaged = (cid = state.cardId) => (cid ? (state.stagedByCard[cid] ||= []) : []);
+  const setCardStaged = (list, cid = state.cardId) => { if (cid) state.stagedByCard[cid] = list; };
+  const getCardDeltas = (cid = state.cardId) => (cid ? (state.humanDeltasByCard[cid] ||= []) : []);
+  const isVisionActive = () => (state.visionUserOverride !== null ? Boolean(state.visionUserOverride) : (Boolean(state.visionEnabled) || Boolean(state.modelMeta?.vision)));
+  const recordToolActivity = (toolName, summary, status = "完成") => {
+    state.recentTools.unshift({ toolName, summary, status, at: Date.now() });
+    if (state.recentTools.length > 10) state.recentTools.length = 10;
+  };
+
+  // A4: Immutable-frame + per-step read-through card cache (NEVER stale across writes!)
+  async function resolveCard(runCtx = null, { bypassCache = false } = {}) {
+    const targetCid = runCtx && runCtx.cardId !== undefined
+      ? runCtx.cardId
+      : (state.cardId || ctx.ui?.getActiveCard?.()?.id || (await ctx.cards.listMeta())[0]?.id || null);
+    if (!targetCid) return null;
+    const stepCache = !bypassCache ? runCtx?._stepReadCache : null;
+    if (stepCache && stepCache.has(targetCid)) return stepCache.get(targetCid);
+    const readPromise = ctx.cards.read(targetCid);
+    if (stepCache) stepCache.set(targetCid, readPromise);
+    const card = await readPromise;
+    if (card && (!runCtx || targetCid === state.cardId)) {
+      state.cardId = card.id;
+      state.card = card;
+      state.lastKnownData = structuredClone(card.data);
+    }
+    return card;
+  }
+
+  function ensureStableUid(entry, prefix = "wb") {
+    if (!entry || typeof entry !== "object") return null;
+    if (entry.uid !== undefined && entry.uid !== null && String(entry.uid).trim() !== "") return String(entry.uid);
+    if (entry.id !== undefined && entry.id !== null && String(entry.id).trim() !== "") return String(entry.id);
+    return `${prefix}_${Math.abs(String(entry.comment || entry.scriptName || "").split("").reduce((a, c) => ((a << 5) - a + c.charCodeAt(0)) | 0, 0)).toString(36)}`;
+  }
+
+  function findEntryIndex(list, { uid: targetUid, index }, prefix = "wb") {
+    if (targetUid !== undefined && targetUid !== null && String(targetUid).trim() !== "") {
+      const needle = String(targetUid);
+      const hit = list.findIndex((e) => e && (String(e.uid ?? "") === needle || String(e.id ?? "") === needle || ensureStableUid(e, prefix) === needle));
+      if (hit >= 0) return hit;
+    }
+    if (index !== undefined && index !== null && Number.isInteger(Number(index)) && Number(index) >= 0 && Number(index) < list.length) return Number(index);
+    return -1;
+  }
+
+  function getEffectiveAgentsText() {
+    const g = String(state.agentsGlobal || "").trim(), ns = String(state.agentsNs || "").trim(), c = String(state.agentsCard || "").trim();
+    return [
+      g && `<project_instructions path="global/AGENTS.md">\n${g.slice(0, AGENTS_MAX_CHARS)}\n</project_instructions>`,
+      ns && `<project_instructions path="namespace/AGENTS.md">\n${ns.slice(0, AGENTS_MAX_CHARS)}\n</project_instructions>`,
+      c && `<project_instructions path="card/AGENTS.md">\n${c.slice(0, AGENTS_MAX_CHARS)}\n</project_instructions>`,
+    ].filter(Boolean).join("\n\n");
+  }
+
+  function buildSystemPrompt(runCtx = null) {
+    const agentsText = getEffectiveAgentsText();
+    const agentsBlock = agentsText ? `\n\n[AGENTS.md]\n${agentsText}` : "";
+    const skillsBlock = state.skillCatalogBlock ? `\n\n<available_skills>\n（按需通过 batch_read({ ops: [{ op: "skill", name }] }) 加载完整指令）\n${state.skillCatalogBlock}\n</available_skills>` : "";
+    const sess = store.getActiveSessionMeta();
+    const activeMode = runCtx?.approvalMode || state.approvalMode;
+    const cardName = state.card?.data?.name || (runCtx?.cardId || state.cardId || "无");
+    const scopeLine = `当前项目：${sess?.projectId ? state.activeNsName : "未归属"} · 关联角色卡：${cardName}`;
+    const modeRule = {
+      plan: "执行策略=plan（只读规划，禁止写入）。",
+      suggest: "执行策略=suggest（改卡经 stage_patch 暂存，用户审阅后写入）。",
+    }[activeMode] || "执行策略=auto-edit（项目内静默读写，改卡前自动留快照；跨项目或全局读写需用户永久授权）。";
+    return [
+      "你是嵌入「角色卡工坊」的做卡 Agent。",
+      scopeLine,
+      modeRule,
+      "工作方式：只读探测/检索/校验/仿真/渲染/技能加载统一用 batch_read（一次可串联 1–8 项操作）；改卡统一用 stage_patch（世界书与正则优先携带 uid 字段以防下标漂移）；计划更新、项目文档写入、全局写入与回滚用 workspace_act。需要工具时直接发起 tool_calls，完成后直接回复用户。",
+    ].join("\n") + agentsBlock + skillsBlock;
+  }
+
+  function getContextMessagesFromPath(path) {
+    let startIdx = 0;
+    for (let i = path.length - 1; i >= 0; i--) if (path[i].role === "compact") { startIdx = i; break; }
+    const msgs = [], useNative = !state.nativeToolsUnsupported;
+    for (const n of path.slice(startIdx)) {
+      if (n.role === "compact") msgs.push({ role: "user", content: `[历史对话压缩摘要]\n${n.text}` });
+      else if (n.role === "sys_delta") msgs.push({ role: "user", content: n.text });
+      else if (n.role === "user") msgs.push({ role: "user", content: n.text });
+      else if (n.role === "assistant") {
+        if (useNative && Array.isArray(n.nativeToolCalls) && n.nativeToolCalls.length) {
+          msgs.push({ role: "assistant", content: n.text || null, tool_calls: n.nativeToolCalls.map((tc) => ({ id: tc.id, type: "function", function: { name: tc.name, arguments: typeof tc.rawArguments === "string" ? tc.rawArguments : JSON.stringify(tc.args || {}) } })) });
+        } else msgs.push({ role: "assistant", content: n.rawJson || n.text || "" });
+      } else if (n.role === "coedit") msgs.push({ role: "user", content: `[人机共编同步] ${n.text}` });
+      else if (n.role === "tool") {
+        const body = n.llmContent !== undefined ? n.llmContent : pruneForLlm(n.rawResult || n.text, 2400);
+        const shotObj = n.shotId ? state.renderScreenshots.find((x) => x.id === n.shotId) : null;
+        const imgUrl = isVisionActive() && shotObj ? shotObj.dataUrl : (n.wireImageUrl || null);
+        if (useNative && n.toolCallId) {
+          msgs.push({ role: "tool", tool_call_id: n.toolCallId, content: body });
+          if (imgUrl) msgs.push({ role: "user", content: [{ type: "text", text: `[${n.toolName || "tool"} 渲染截图]` }, { type: "image_url", image_url: { url: imgUrl } }] });
+        } else {
+          msgs.push(imgUrl ? { role: "user", content: [{ type: "text", text: `[工具 ${n.toolName || ""} 返回]\n${body}` }, { type: "image_url", image_url: { url: imgUrl } }] } : { role: "user", content: `[工具 ${n.toolName || ""} 返回]\n${body}` });
+        }
+      }
+    }
+    return msgs;
+  }
+
+  function splitToolResultForStorage(toolName, result) {
+    if (toolName === "load_skill") return { llmContent: result?.ok ? `Skill: ${result.name}\n${pruneForLlm(result.content || "", 6000)}` : JSON.stringify({ ok: false, error: result?.error || "SKILL_ERROR" }), uiDetails: result };
+    if (toolName === "test_regex_render") {
+      const { ok, summary, appliedCount, matchedScripts, wipedOut, unclosedTags, domProbe, renderedSnippet, screenshot } = result || {};
+      return {
+        llmContent: JSON.stringify({ ok, summary, appliedCount, matchedScripts, wipedOut, unclosedTags, domProbe, renderedSnippet: pruneForLlm(renderedSnippet || "", 500) }),
+        uiDetails: { ok, summary, appliedCount, matchedScripts, wipedOut, unclosedTags, domProbe, screenshot, renderedSnippet: pruneForLlm(renderedSnippet || "", 500) },
+      };
+    }
+    return { llmContent: pruneForLlm(JSON.stringify(result), 2400), uiDetails: result };
+  }
+
+  function computeBranchCacheStats(path) {
+    let prev = null, totalPrompt = 0, totalCached = 0, missedTokens = 0, missCount = 0, reported = false;
+    for (const n of path) {
+      if (n.role === "compact") { prev = null; continue; }
+      if (n.role === "assistant" && n.usage) {
+        const u = n.usage, isInclusive = (u.input || 0) >= (u.cacheRead || 0) && !(u.cacheWrite > 0) && (!u.total || u.total === (u.input || 0) + (u.output || 0));
+        const promptTok = isInclusive ? (u.input || 0) : (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
+        if (promptTok <= 0) continue;
+        const hasSig = (u.cacheRead || 0) + (u.cacheWrite || 0) > 0;
+        if (hasSig) reported = true;
+        totalPrompt += promptTok; totalCached += u.cacheRead || 0;
+        if (prev && (hasSig || prev.reported)) { const missed = Math.min(prev.promptTok, promptTok) - (u.cacheRead || 0); if (missed > 1024) { missedTokens += missed; missCount++; } }
+        prev = { promptTok, reported: reported || hasSig };
+      }
+    }
+    return { reported, totalPrompt, totalCached, missedTokens, missCount, hitRatePct: totalPrompt > 0 ? Math.round((totalCached / totalPrompt) * 100) : 0 };
+  }
+
+  // A1: Extract readTargets from BOTH legacy read_slice AND unified batch_read!
+  function extractCompactionOps(path) {
+    const readTargets = new Set(), modifiedTargets = new Set(), activeSkills = new Map();
+    const recordReadSub = (det) => {
+      if (!det || det.ok === false) return;
+      const op = det.op || "";
+      if (op === "cat" || det.target === "field" || det.target === "worldbook" || det.target === "depth_prompt" || det.target === "regex" || det.target === "ui") {
+        if (det.target === "depth_prompt") readTargets.add("depth_prompt");
+        else if (det.target === "worldbook") readTargets.add(det.keyword ? `worldbook:${det.keyword}` : det.uid ? `worldbook:${det.uid}` : `worldbook[${det.index ?? "batch"}]`);
+        else if (det.target === "regex") readTargets.add(`regex[${det.count ?? det.index ?? "?"}]`);
+        else if (det.field) readTargets.add(det.field);
+      } else if (op === "ls") readTargets.add(`ls:${det.worldbookIndex ? "wi" : det.regexIndex ? "rx" : "card"}`);
+      else if (op === "grep" && det.query) readTargets.add(`grep:${ellipsize(det.query, 24)}`);
+      else if (op === "doc_read" && det.name) readTargets.add(`doc:${det.name}`);
+      else if (op === "skill" && det.name) activeSkills.set(det.name, { name: det.name, content: pruneForLlm(det.content || "", 3000) });
+    };
+    for (const n of path) {
+      if (n.role === "compact" && n.compactionDetails) {
+        (n.compactionDetails.readTargets || []).forEach((x) => readTargets.add(x));
+        (n.compactionDetails.modifiedTargets || []).forEach((x) => modifiedTargets.add(x));
+        (n.compactionDetails.activeSkills || []).forEach((sk) => { if (sk?.name) activeSkills.set(sk.name, sk); });
+      }
+      if (n.role === "tool") {
+        const tn = n.toolName || "", det = n.uiDetails || {};
+        if (tn === "read_slice") recordReadSub(det);
+        if (tn === "batch_read" && Array.isArray(det?.results)) det.results.forEach(recordReadSub);
+        if ((tn === "card.stage_patch" || tn === "stage_patch") && (det?.autoApplied || det?.stagedCount)) modifiedTargets.add(n.text || "stage_patch");
+        if (tn === "load_skill" && det?.ok && det?.name) activeSkills.set(det.name, { name: det.name, content: pruneForLlm(det.content || "", 3000) });
+      }
+    }
+    return { readTargets: [...readTargets].slice(-20), modifiedTargets: [...modifiedTargets].slice(-20), activeSkills: [...activeSkills.values()] };
+  }
+
+  function buildStructuredInvariants(card = state.card) {
+    const d = card?.data || {}, lines = [];
+    const wi = Array.isArray(d.worldInfo) ? d.worldInfo.filter((w) => w && w.enabled !== false) : [];
+    if (wi.length) {
+      const wiSpecs = wi.slice(0, 24).map((w, i) => `- [uid=${ensureStableUid(w, "wb")} · ${w.comment || w.name || `#${i + 1}`}] pos=${posLabel(w.position, w.depth)} order=${w.order ?? 100} keys=${JSON.stringify(w.keys || [])}`);
+      lines.push(`[世界书触发不变量 (${wi.length} 条启用)]\n${wiSpecs.join("\n")}`);
+    }
+    const rx = Array.isArray(d.regexScripts) ? d.regexScripts.filter((r) => r && !r.disabled) : [];
+    if (rx.length) {
+      const rxSpecs = rx.slice(0, 16).map((r, i) => `- [uid=${ensureStableUid(r, "rx")} · ${r.scriptName || r.name || `#${i + 1}`}] find=${r.findRegex || ""} -> replace=${JSON.stringify(r.replaceString ?? "")} markdownOnly=${!!r.markdownOnly}`);
+      lines.push(`[正则脚本不变量 (${rx.length} 条启用)]\n${rxSpecs.join("\n")}`);
+    }
+    return lines;
+  }
+
+  // --------------------------------------------------------------------------
+  // UNIFIED CAPABILITY BUS
+  // --------------------------------------------------------------------------
+  const withScopedCard = (fn, opts = {}) => async (args = {}, runCtx = null) => {
+    const card = await resolveCard(runCtx, opts);
+    return card ? fn(card, args, runCtx) : { ok: false, error: "NO_ACTIVE_CARD" };
+  };
+
+  const tools = {
+    inspect_index: withScopedCard((card) => {
+      const fields = Object.fromEntries(ALL_TEXT_FIELDS.map((f) => { const v = String(card.data[f.key] || ""); return [f.key, { label: f.label, chars: v.length, preview: v.slice(0, 72) }]; }));
+      const wi = Array.isArray(card.data.worldInfo) ? card.data.worldInfo : [], rx = Array.isArray(card.data.regexScripts) ? card.data.regexScripts : [], ui = Array.isArray(card.data.uiTemplates) ? card.data.uiTemplates : [];
+      recordToolActivity("card.inspect_index", `目录索引 · ${wi.length} 世界书 · ${rx.length} 正则 · ${ui.length} UI模板`);
+      return {
+        ok: true, cardId: card.id, rev: card.rev, name: card.data.name || "未命名角色", fields, depth_prompt: card.data.depth_prompt || null,
+        worldbookCount: wi.length,
+        worldbookIndex: wi.map((e, i) => ({ index: i, uid: ensureStableUid(e, "wb"), comment: e.comment || e.name || `条目 #${i + 1}`, keys: (e.keys || []).slice(0, 5), enabled: e.enabled !== false, constant: !!e.constant, chars: String(e.content || "").length })),
+        regexCount: rx.length,
+        regexIndex: rx.map((r, i) => ({ index: i, uid: ensureStableUid(r, "rx"), scriptName: r.scriptName || r.name || `正则 #${i + 1}`, disabled: !!r.disabled, markdownOnly: !!r.markdownOnly, promptOnly: !!r.promptOnly })),
+        uiTemplateCount: ui.length,
+        uiIndex: ui.map((u, i) => ({ index: i, name: u.name || `模板 #${i + 1}`, enabled: u.enabled !== false })),
+      };
+    }),
+
+    read_slice: withScopedCard(async (card, { target = "field", field = "description", index = 0, indices = null, keyword = "", offset = 0, limit = 2400 } = {}) => {
+      const lim = Math.min(8000, Math.max(100, Number(limit) || 2400)), start = Math.max(0, Number(offset) || 0);
+      if (target === "worldbook") {
+        const wi = Array.isArray(card.data.worldInfo) ? card.data.worldInfo : [];
+        if (Array.isArray(indices) && indices.length) {
+          const batch = indices.slice(0, 12).map((rawIdx) => { const i = Number(rawIdx), e = wi[i]; return e ? { index: i, uid: ensureStableUid(e, "wb"), comment: e.comment || e.name || "", keys: e.keys || [], enabled: e.enabled !== false, position: e.position, order: e.order, content: pruneForLlm(e.content || "", lim) } : { index: i, error: "OUT_OF_RANGE" }; });
+          recordToolActivity("worldbook.read", `批量读取 ${batch.length} 条世界书`);
+          return { ok: true, target: "worldbook", count: batch.length, entries: batch };
+        }
+        if (keyword) {
+          const matched = await ctx.worldbook.query(card.id, keyword);
+          recordToolActivity("worldbook.search", `检索「${keyword}」· 命中 ${matched.length} 条`);
+          return { ok: true, target: "worldbook", keyword, count: matched.length, entries: matched.slice(0, 12).map((e) => ({ index: wi.findIndex((x) => x && ((e.uid != null && x.uid === e.uid) || (x.comment === e.comment && x.content === e.content))), uid: ensureStableUid(e, "wb"), comment: e.comment || e.name || "", keys: e.keys || [], enabled: e.enabled !== false, content: pruneForLlm(e.content || "", lim) })) };
+        }
+        const e = wi[Number(index)];
+        if (!e) return { ok: false, error: `WORLDBOOK_INDEX_OUT_OF_RANGE: ${index}` };
+        recordToolActivity("worldbook.read", `读取条目 #${Number(index) + 1} (${e.comment || "未命名"})`);
+        return { ok: true, target: "worldbook", index: Number(index), uid: ensureStableUid(e, "wb"), comment: e.comment || e.name || "", keys: e.keys || [], enabled: e.enabled !== false, position: e.position, order: e.order, content: String(e.content || "").slice(start, start + lim) };
+      }
+      if (target === "regex") {
+        const rx = Array.isArray(card.data.regexScripts) ? card.data.regexScripts : [];
+        const idxs = Array.isArray(indices) && indices.length ? indices.slice(0, 12).map(Number) : [Number(index)];
+        const items = idxs.map((i) => rx[i] ? { index: i, uid: ensureStableUid(rx[i], "rx"), ...rx[i] } : { index: i, error: "REGEX_OUT_OF_RANGE" });
+        recordToolActivity("regex.read", `读取 ${items.length} 条正则脚本`);
+        return { ok: true, target: "regex", count: items.length, scripts: items };
+      }
+      if (target === "ui") {
+        const ui = Array.isArray(card.data.uiTemplates) ? card.data.uiTemplates : [], u = ui[Number(index)];
+        if (!u) return { ok: false, error: `UI_INDEX_OUT_OF_RANGE: ${index}` };
+        recordToolActivity("ui.read", `读取 UI 模板 #${Number(index) + 1}`);
+        return { ok: true, target: "ui", index: Number(index), template: u };
+      }
+      if (target === "depth_prompt") { recordToolActivity("card.get", "读取 depth_prompt"); return { ok: true, target: "depth_prompt", depth_prompt: card.data.depth_prompt || { depth: 4, role: "system", prompt: "" } }; }
+      const val = String(card.data[field] || "");
+      recordToolActivity("card.get", `读取字段 ${fieldLabel(field)} (${val.length} 字)`);
+      return { ok: true, target: "field", field, rev: card.rev, offset: start, totalChars: val.length, content: val.slice(start, start + lim) };
+    }),
+
+    stage_patch: withScopedCard((card, { patches = [] } = {}) => {
+      const items = Array.isArray(patches) ? patches : [patches], stagedList = getCardStaged(card.id), batchId = uid("batch"), added = [], errors = [];
+      const pushEntry = (e) => { stagedList.push(e); added.push(e); };
+      for (const raw of items) {
+        if (!raw || typeof raw !== "object") continue;
+        if (raw.type === "depth_prompt") {
+          const cur = card.data.depth_prompt || { depth: 4, role: "system", prompt: "" };
+          const nextDp = { depth: raw.depth !== undefined ? Number(raw.depth) : (cur.depth ?? 4), role: raw.role || cur.role || "system", prompt: raw.prompt !== undefined ? String(raw.prompt) : String(cur.prompt || "") };
+          const before = `[depth=${cur.depth ?? 4}, role=${cur.role || "system"}]\n${cur.prompt || ""}`, after = `[depth=${nextDp.depth}, role=${nextDp.role}]\n${nextDp.prompt}`;
+          if (before !== after) pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "depth_prompt", label: "深度提示词", depthPrompt: nextDp, before, after, diff: myersLineDiff(before, after), selected: true });
+        } else if (raw.type === "worldbook") {
+          const wi = Array.isArray(card.data.worldInfo) ? card.data.worldInfo : [], src = raw.entry && typeof raw.entry === "object" ? { ...raw, ...raw.entry } : raw;
+          const targetUid = src.uid ?? raw.uid ?? null, idx = findEntryIndex(wi, { uid: targetUid, index: src.index ?? raw.index });
+          const action = String(raw.action || (idx >= 0 ? "update" : "add")).toLowerCase();
+          if (action === "delete") {
+            if (idx < 0 || !wi[idx]) { errors.push({ field: "worldInfo", reason: "WORLDBOOK_TARGET_NOT_FOUND" }); continue; }
+            const before = String(wi[idx].content || "");
+            pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "worldbook", action: "delete", wbUid: ensureStableUid(wi[idx], "wb"), wbIndex: idx, label: `删除世界书 · ${wi[idx].comment || "#" + (idx + 1)}`, comment: wi[idx].comment || "", keys: wi[idx].keys || [], content: "", enabled: false, before, after: "", diff: myersLineDiff(before, ""), selected: true });
+            continue;
+          }
+          const before = idx >= 0 && wi[idx] ? String(wi[idx].content || "") : "", after = String(src.content ?? before);
+          const keys = Array.isArray(src.keys) ? src.keys : String(src.keys ?? (wi[idx]?.keys || []).join(",")).split(/[,，、\n]/).map((k) => k.trim()).filter(Boolean);
+          const resolvedUid = action === "add" ? uid("wb") : (idx >= 0 ? ensureStableUid(wi[idx], "wb") : (targetUid ? String(targetUid) : uid("wb")));
+          pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "worldbook", action, wbUid: resolvedUid, wbIndex: action === "add" ? -1 : idx, label: `世界书 · ${src.comment || wi[idx]?.comment || "新条目"}`, comment: src.comment ?? wi[idx]?.comment ?? "新世界书条目", keys, content: after, enabled: src.enabled !== undefined ? !!src.enabled : true, before, after, diff: myersLineDiff(before, after), selected: true });
+        } else if (raw.type === "regex") {
+          const rx = Array.isArray(card.data.regexScripts) ? card.data.regexScripts : [], targetUid = raw.uid ?? null, idx = findEntryIndex(rx, { uid: targetUid, index: raw.index }, "rx");
+          const action = String(raw.action || (idx >= 0 ? "update" : "add")).toLowerCase();
+          if (action === "delete") {
+            if (idx < 0 || !rx[idx]) { errors.push({ field: "regexScripts", reason: "REGEX_TARGET_NOT_FOUND" }); continue; }
+            const before = `${rx[idx].findRegex || ""}\n->\n${rx[idx].replaceString || ""}`;
+            pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "regex", action: "delete", rxUid: ensureStableUid(rx[idx], "rx"), rxIndex: idx, label: `删除正则 · ${rx[idx].scriptName || "#" + (idx + 1)}`, before, after: "", diff: myersLineDiff(before, ""), selected: true });
+            continue;
+          }
+          const cur = idx >= 0 && rx[idx] ? rx[idx] : {};
+          const resolvedUid = action === "add" ? uid("rx") : (idx >= 0 ? ensureStableUid(rx[idx], "rx") : (targetUid ? String(targetUid) : uid("rx")));
+          const nextRx = { ...cur, id: cur.id || resolvedUid, uid: cur.uid || resolvedUid, scriptName: raw.scriptName ?? cur.scriptName ?? "新正则脚本", findRegex: raw.findRegex ?? cur.findRegex ?? "", replaceString: raw.replaceString ?? cur.replaceString ?? "", disabled: raw.disabled !== undefined ? !!raw.disabled : !!cur.disabled, markdownOnly: raw.markdownOnly !== undefined ? !!raw.markdownOnly : (cur.markdownOnly !== false), promptOnly: raw.promptOnly !== undefined ? !!raw.promptOnly : !!cur.promptOnly };
+          const before = idx >= 0 ? `${cur.findRegex || ""}\n->\n${cur.replaceString || ""}` : "", after = `${nextRx.findRegex}\n->\n${nextRx.replaceString}`;
+          pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "regex", action, rxUid: resolvedUid, rxIndex: action === "add" ? -1 : idx, label: `正则 · ${nextRx.scriptName}`, rxObj: nextRx, before, after, diff: myersLineDiff(before, after), selected: true });
+        } else {
+          const field = raw.field;
+          if (!ALL_TEXT_FIELDS.some((f) => f.key === field)) { errors.push({ field, reason: "INVALID_OR_UNSUPPORTED_FIELD" }); continue; }
+          const before = String(card.data[field] || "");
+          let after = before, mode = raw.mode || (raw.find !== undefined ? "replace" : "set"), matchedFind = raw.find;
+          if (mode === "replace" && raw.find) {
+            const m = flexFind(before, raw.find);
+            if (m.ok) { matchedFind = m.matched; after = before.replace(m.matched, () => String(raw.replace ?? "")); }
+            else if (raw.value !== undefined) { mode = "set"; after = String(raw.value); }
+            else { errors.push({ field, reason: "FIND_NOT_FOUND", hint: "请先用 batch_read cat 核对原文片段，或改用 value 覆盖" }); continue; }
+          } else { mode = "set"; after = String(raw.value ?? raw.replace ?? ""); }
+          if (before !== after) pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "field", field, label: fieldLabel(field), mode, find: matchedFind, replace: raw.replace, value: after, before, after, diff: myersLineDiff(before, after), selected: true });
+        }
+      }
+      if (added.length) recordToolActivity("card.stage_patch", `已暂存 ${added.length} 项修改，未写入角色卡`, "待确认");
+      return { ok: added.length > 0 || !errors.length, batchId, stagedCount: added.length, totalPending: stagedList.length, stagedItems: added.map((p) => ({ id: p.id, label: p.label, diff: p.diff, before: p.before, after: p.after })), errors, summary: added.length ? `已暂存 ${added.length} 项修改（当前共 ${stagedList.length} 项待确认）。` : `未暂存任何修改：${errors.map((e) => `${e.field}:${e.reason}`).join("；") || "内容无变化"}` };
+    }, { bypassCache: true }),
+
+    apply_staged_patches: withScopedCard(async (card, { batchId } = {}, runCtx = null) => {
+      const stagedList = getCardStaged(card.id), picked = stagedList.filter((p) => p.selected && (!batchId || p.batchId === batchId));
+      if (!picked.length) return { ok: false, error: "NO_SELECTED_PATCHES" };
+      state.aiMutating = true;
+      try {
+        state.lastSnapId = (await ctx.snapshots.create(card.id, "pi-before-stage-apply"))?.id || null;
+        const nextData = structuredClone(card.data), appliedBatches = new Set(), wbDeleteIdxs = new Set(), rxDeleteIdxs = new Set();
+        if (!Array.isArray(nextData.regexScripts)) nextData.regexScripts = [];
+        if (!Array.isArray(nextData.worldInfo)) nextData.worldInfo = [];
+        for (const p of picked) {
+          if (p.batchId) appliedBatches.add(p.batchId);
+          if (p.type === "depth_prompt" && p.depthPrompt) nextData.depth_prompt = p.depthPrompt;
+          else if (p.type === "worldbook") {
+            const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.worldInfo, { uid: p.wbUid, index: p.wbIndex });
+            if (p.action === "delete" && resolvedIdx >= 0) wbDeleteIdxs.add(resolvedIdx);
+            else if (resolvedIdx >= 0) Object.assign(nextData.worldInfo[resolvedIdx], { comment: p.comment, keys: p.keys, content: p.content, enabled: p.enabled });
+            else nextData.worldInfo.push({ id: Date.now(), uid: p.wbUid || uid("wb"), comment: p.comment, keys: p.keys, secondary_keys: [], content: p.content, enabled: p.enabled, constant: false, selective: true, order: 100, position: "before_char" });
+          } else if (p.type === "regex") {
+            const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.regexScripts, { uid: p.rxUid, index: p.rxIndex }, "rx");
+            if (p.action === "delete" && resolvedIdx >= 0) rxDeleteIdxs.add(resolvedIdx);
+            else if (resolvedIdx >= 0) Object.assign(nextData.regexScripts[resolvedIdx], p.rxObj);
+            else if (p.rxObj) nextData.regexScripts.push({ id: p.rxUid || uid("rx"), placement: [2], ...p.rxObj });
+          } else if (p.type === "field") {
+            const m = p.mode === "replace" && p.find ? flexFind(nextData[p.field] || "", p.find) : { ok: false };
+            nextData[p.field] = m.ok ? String(nextData[p.field]).replace(m.matched, () => String(p.replace ?? "")) : p.after;
+          }
+        }
+        if (wbDeleteIdxs.size) nextData.worldInfo = nextData.worldInfo.filter((_, i) => !wbDeleteIdxs.has(i));
+        if (rxDeleteIdxs.size) nextData.regexScripts = nextData.regexScripts.filter((_, i) => !rxDeleteIdxs.has(i));
+        const updated = await ctx.cards.commit(card.id, card.rev, nextData, { reason: "harness-agent:stage-apply", skipSnapshot: true });
+        runCtx?._stepReadCache?.clear();
+        if (card.id === state.cardId) { state.card = updated; state.lastKnownData = structuredClone(updated.data); }
+        tokenTracker.invalidate();
+        const appliedIds = new Set(picked.map((p) => p.id));
+        setCardStaged(stagedList.filter((p) => !appliedIds.has(p.id)), card.id);
+        const targetSid = runCtx?.sessionId || store.activeSessionId, tree = store.getTree(targetSid), updatedNodes = [];
+        if (tree?.nodes) {
+          for (const n of Object.values(tree.nodes)) {
+            if (n.isStagePatch && (!n.batchId || appliedBatches.has(n.batchId))) {
+              const un = store.updateNode(targetSid, n.id, { isStagePatch: false, statusText: "已写入", statusCls: "ok", text: `已确认写入 v${updated.rev}，写入前快照已保留` });
+              if (un) updatedNodes.push(un);
+            }
+          }
+        }
+        recordToolActivity("card.apply_patch", `已确认写入 ${picked.length} 项修改 (v${updated.rev})`, "已写入");
+        const sysNode = store.appendNode(targetSid, { role: "system", text: `已将 ${picked.length} 项暂存修改写入角色卡（v${updated.rev}），写入前快照已保存。`, snapshotId: state.lastSnapId });
+        hooks.onNodesPatched?.(updatedNodes, sysNode);
+        return { ok: true, appliedCount: picked.length, rev: updated.rev, snapshotId: state.lastSnapId, updatedNodes, sysNode };
+      } finally { state.aiMutating = false; }
+    }, { bypassCache: true }),
+
+    test_regex: async ({ index, pattern, findRegex, flags = "g", replace, replaceString, sample = "" } = {}, runCtx = null) => {
+      const card = await resolveCard(runCtx);
+      let pat = pattern ?? findRegex ?? "", fl = flags, rep = String(replace ?? replaceString ?? "");
+      if (index !== undefined && card) {
+        const r = (card.data.regexScripts || [])[Number(index)];
+        if (!r) return { ok: false, error: `REGEX_NOT_FOUND: ${index}` };
+        pat = String(r.findRegex || ""); rep = String(r.replaceString || "");
+      }
+      const lit = String(pat || "").trim().match(/^\/([\s\S]*)\/([gimsuy]*)$/);
+      if (lit) { pat = lit[1]; fl = lit[2] || (pattern === undefined && findRegex !== undefined ? "" : fl); }
+      try {
+        const re = new RegExp(pat, fl), text = String(sample || ""), matched = text.match(re);
+        recordToolActivity("regex.test", `正则测试 · 命中 ${matched ? matched.length : 0} 处`);
+        return { ok: true, matchedCount: matched ? matched.length : 0, output: pruneForLlm(text.replace(re, rep), 600) };
+      } catch (err) { return { ok: false, error: `REGEX_ERROR: ${err.message}` }; }
+    },
+
+    update_plan: async ({ steps = [] } = {}) => {
+      state.planSteps = (Array.isArray(steps) ? steps : []).map((s) => ({ step: String(s?.step || s?.title || "").trim(), status: ["pending", "in_progress", "completed"].includes(s?.status) ? s.status : "pending" })).filter((s) => s.step);
+      recordToolActivity("agent.update_plan", `计划更新 · ${state.planSteps.length} 步`);
+      return { ok: true, count: state.planSteps.length, summary: `已更新 ${state.planSteps.length} 步执行计划` };
+    },
+
+    rollback_snapshot: async ({ snapId } = {}, runCtx = null) => {
+      const card = await resolveCard(runCtx, { bypassCache: true }), target = snapId || state.lastSnapId || state.lastManualSnapId;
+      if (!card || !target) return { ok: false, error: "NO_SNAPSHOT_AVAILABLE" };
+      state.aiMutating = true;
+      try {
+        const restored = await ctx.snapshots.rollback(card.id, target);
+        runCtx?._stepReadCache?.clear();
+        if (card.id === state.cardId) { state.card = restored; state.lastKnownData = structuredClone(restored.data); }
+        tokenTracker.invalidate();
+        recordToolActivity("card.rollback", `已回滚至 v${restored.rev}`);
+        return { ok: true, rev: restored.rev, snapshotId: target };
+      } finally { state.aiMutating = false; }
+    },
+
+    search_card: withScopedCard((card, { query = "", useRegex = false, maxHits = 20 } = {}) => {
+      const q = String(query || "").trim();
+      if (!q) return { ok: false, error: "EMPTY_QUERY" };
+      const limit = Math.max(1, Math.min(50, Number(maxHits) || 20)), qLow = q.toLowerCase(), hits = [];
+      let re = null;
+      if (useRegex) { try { re = new RegExp(q, "gi"); } catch (e) { return { ok: false, error: `INVALID_REGEX: ${e.message}` }; } }
+      const pushHit = (loc, text) => {
+        if (hits.length >= limit || !text) return;
+        const str = String(text);
+        let idx = -1, len = q.length;
+        if (re) { re.lastIndex = 0; const m = re.exec(str); if (!m) return; idx = m.index; len = m[0].length; }
+        else { idx = str.toLowerCase().indexOf(qLow); if (idx < 0) return; }
+        hits.push({ ...loc, offset: idx, match: str.slice(idx, idx + Math.min(len, 80)), snippet: str.slice(Math.max(0, idx - 40), Math.min(str.length, idx + len + 60)) });
+      };
+      const d = card.data || {};
+      for (const f of ["name", "description", "personality", "scenario", "first_mes", "mes_example", "creator_notes", "system_prompt", "post_history_instructions"]) pushHit({ target: "field", field: f }, d[f]);
+      if (d.depth_prompt?.prompt) pushHit({ target: "depth_prompt", field: "depth_prompt" }, d.depth_prompt.prompt);
+      (d.worldInfo || []).forEach((e, i) => pushHit({ target: "worldbook", index: i, uid: ensureStableUid(e, "wb"), comment: e?.comment || "", keys: e?.keys || [], position: e?.position || "" }, `${e?.comment || ""} | ${(e?.keys || []).join(", ")} | ${e?.content || ""}`));
+      (d.regexScripts || []).forEach((s, i) => pushHit({ target: "regex", index: i, uid: ensureStableUid(s, "rx"), scriptName: s?.scriptName || "" }, `${s?.scriptName || ""} | ${s?.findRegex || ""} | ${s?.replaceString || ""}`));
+      recordToolActivity("card.search", `全卡检索「${ellipsize(q, 18)}」· ${hits.length} 处命中`);
+      return { ok: true, query: q, totalHits: hits.length, truncated: hits.length >= limit, hits };
+    }),
+
+    simulate_worldbook: withScopedCard(async (card, { text = "", allowRecursion = true, maxPasses = 3 } = {}) => {
+      if (typeof ctx.worldbook?.simulate !== "function") return { ok: false, error: "SIMULATE_NOT_SUPPORTED" };
+      const sim = await ctx.worldbook.simulate(card.id, String(text || ""), { allowRecursion: allowRecursion !== false, maxPasses: Math.max(1, Math.min(8, Number(maxPasses) || 3)) });
+      recordToolActivity("worldbook.simulate", `触发 ${sim.hitCount}/${sim.totalEntries} 条 · 约 ${sim.approxTokens} tokens`);
+      return { ok: true, summary: `触发 ${sim.hitCount}/${sim.totalEntries} 条（共 ${sim.totalChars} 字，约 ${sim.approxTokens} tokens）`, ...sim };
+    }),
+
+    verify_card: withScopedCard(async (card) => {
+      if (typeof ctx.verify?.card !== "function") return { ok: false, error: "VERIFY_NOT_SUPPORTED" };
+      const report = await ctx.verify.card(card.id);
+      recordToolActivity("card.verify", `${report.ok ? "通过" : "发现错误"} · ${report.errorCount} 错 / ${report.warningCount} 警告`);
+      return { ok: true, summary: `${report.ok ? "校验通过" : "存在阻塞错误"}：${report.errorCount} 错 / ${report.warningCount} 警告（常驻约 ${report.budget?.approxAlwaysActiveTokens ?? 0} tokens）`, ...report };
+    }),
+
+    test_regex_render: withScopedCard(async (card, { text = "", viewportWidth = 390, captureScreenshot = false } = {}) => {
+      if (typeof ctx.verify?.regex !== "function") return { ok: false, error: "REGEX_PROBE_NOT_SUPPORTED" };
+      const vw = Math.max(280, Math.min(1280, Number(viewportWidth) || 390)), trace = await ctx.verify.regex(card.id, String(text || ""));
+      let domProbe = null, screenshot = null;
+      if (typeof hooks.probeDomRender === "function") {
+        const res = await hooks.probeDomRender(trace, vw, captureScreenshot, state.renderScreenshots, MAX_SCREENSHOTS);
+        domProbe = res.domProbe; screenshot = res.screenshot;
+      }
+      const overflowHint = domProbe?.overflowX ? ` · 横向溢出 +${domProbe.overflowPx}px` : "";
+      recordToolActivity("regex.render_probe", `命中 ${trace.appliedCount} 条正则${overflowHint}`);
+      return { ok: true, summary: `命中 ${trace.appliedCount}/${trace.scriptCount} 条正则${trace.wipedOut ? "（警告：输出被清空）" : ""}${trace.unclosedTags?.length ? `（未闭合标签：${trace.unclosedTags.join(",")}）` : ""}${overflowHint}`, ...trace, domProbe, screenshot, renderedSnippet: pruneForLlm(trace.renderedHtml, 700) };
+    }),
+
+    inspect_prompt_stack: withScopedCard(async (card, { text = "", allowRecursion = true, maxPasses = 3 } = {}) => {
+      if (typeof ctx.verify?.promptStack !== "function") return { ok: false, error: "PROMPT_STACK_NOT_SUPPORTED" };
+      const stack = await ctx.verify.promptStack(card.id, String(text || ""), { allowRecursion: allowRecursion !== false, maxPasses: Math.max(1, Math.min(5, Number(maxPasses) || 3)) });
+      recordToolActivity("prompt.disasm", `${stack.blockCount} 块 · ~${stack.totalApproxTokens} tok · 静态前缀 ${Math.round(stack.staticPrefixRatio * 100)}%`);
+      return { ok: true, summary: `共 ${stack.blockCount} 块（约 ${stack.totalApproxTokens} tokens，静态前缀占比 ${Math.round(stack.staticPrefixRatio * 100)}%${stack.cacheBustWarnings.length ? `，${stack.cacheBustWarnings.length} 处缓存破坏警告` : ""}）`, ...stack };
+    }),
+
+    search_workspace_refs: async ({ query = "", maxHits = 8 } = {}) => {
+      if (typeof ctx.workspaces?.searchRefs !== "function") return { ok: false, error: "WORKSPACES_NOT_SUPPORTED" };
+      const res = await ctx.workspaces.searchRefs(String(query || ""), { maxHits: Math.max(1, Math.min(20, Number(maxHits) || 8)) });
+      recordToolActivity("workspace.search", `参考资料检索「${ellipsize(query, 16)}」· ${res.totalHits || 0} 命中`);
+      return { summary: `命名空间「${res.namespace || "默认"}」命中 ${res.totalHits || 0} 条参考片段`, ...res };
+    },
+
+    search_rphub_source: async ({ query = "", maxHits = 6 } = {}) => {
+      if (typeof ctx.rphubSource?.search !== "function") return { ok: false, error: "RPHUB_SOURCE_NOT_SUPPORTED" };
+      const res = await ctx.rphubSource.search(String(query || ""), { maxHits: Math.max(1, Math.min(10, Number(maxHits) || 6)) });
+      recordToolActivity("rphub.source", res.ok ? `源码检索「${ellipsize(query, 16)}」· ${res.hits.length} 块` : "源码未缓存");
+      return { summary: res.ok ? `RP-Hub 源码命中 ${res.hits.length}/${res.totalMatches} 块` : res.error, ...res };
+    },
+
+    load_skill: async ({ name = "" } = {}) => {
+      if (typeof ctx.skills?.load !== "function") return { ok: false, error: "SKILLS_NOT_SUPPORTED" };
+      const sk = await ctx.skills.load(String(name || ""));
+      if (!sk) return { ok: false, error: `SKILL_NOT_FOUND: ${name}` };
+      recordToolActivity("skill.load", `已按需加载技能「${sk.name}」(${sk.chars} 字)`);
+      return { ok: true, summary: `已加载技能「${sk.name}」`, name: sk.name, description: sk.description, content: sk.content };
+    },
+
+    list_project_docs: async (_args = {}, runCtx = null) => {
+      if (!ctx.workspaces?.getActive) return { ok: false, error: "WORKSPACES_NOT_SUPPORTED" };
+      const ns = (runCtx?.projectId && ctx.workspaces.get ? await ctx.workspaces.get(runCtx.projectId) : null) || await ctx.workspaces.getActive();
+      const docs = (ns?.refs || []).map((r) => ({ id: r.id, name: r.name, kind: r.kind, chars: r.chars || String(r.content || "").length }));
+      const cards = state.cardList.filter((c) => !ns?.cardIds?.length || ns.cardIds.includes(c.id)).map((c) => ({ id: c.id, name: c.name, rev: c.rev }));
+      recordToolActivity("project.list_docs", `项目「${ns?.name || "默认"}」· ${docs.length} 文档 · ${cards.length} 角色卡`);
+      return { ok: true, projectId: ns?.id || "default", projectName: ns?.name || "默认工作区", docs, cards, summary: `项目「${ns?.name || "默认"}」含 ${docs.length} 份文档、${cards.length} 张关联角色卡` };
+    },
+
+    read_project_doc: async ({ refId = "", name = "", offset = 0, limit = 2400 } = {}, runCtx = null) => {
+      if (!ctx.workspaces?.getActive) return { ok: false, error: "WORKSPACES_NOT_SUPPORTED" };
+      const ns = (runCtx?.projectId && ctx.workspaces.get ? await ctx.workspaces.get(runCtx.projectId) : null) || await ctx.workspaces.getActive();
+      const hit = (ns?.refs || []).find((r) => (refId && r.id === refId) || (name && r.name.toLowerCase() === String(name).trim().toLowerCase()));
+      if (!hit) return { ok: false, error: `PROJECT_DOC_NOT_FOUND: ${refId || name}` };
+      const start = Math.max(0, Number(offset) || 0), lim = Math.max(200, Math.min(8000, Number(limit) || 2400)), text = String(hit.content || "");
+      recordToolActivity("project.read_doc", `读取项目文档「${hit.name}」`);
+      return { ok: true, id: hit.id, name: hit.name, kind: hit.kind, totalChars: text.length, offset: start, content: text.slice(start, start + lim), summary: `已读取项目文档「${hit.name}」(${text.length} 字)` };
+    },
+
+    write_project_doc: async ({ refId = "", name = "", content = "", kind = "text" } = {}, runCtx = null) => {
+      if (!ctx.workspaces?.addRef) return { ok: false, error: "WORKSPACES_NOT_SUPPORTED" };
+      const ns = (runCtx?.projectId && ctx.workspaces.get ? await ctx.workspaces.get(runCtx.projectId) : null) || await ctx.workspaces.getActive();
+      const existing = (ns?.refs || []).find((r) => (refId && r.id === refId) || (name && r.name.toLowerCase() === String(name).trim().toLowerCase()));
+      if (existing && ctx.workspaces.updateRef) {
+        const updated = await ctx.workspaces.updateRef(ns.id, existing.id, { name: name || existing.name, content: String(content || "") });
+        recordToolActivity("project.write_doc", `静默更新项目文档「${updated.name}」(${updated.chars} 字)`, "已写入");
+        return { ok: true, action: "updated", id: updated.id, name: updated.name, chars: updated.chars, summary: `已静默更新项目文档「${updated.name}」` };
+      }
+      const created = await ctx.workspaces.addRef(ns.id, { name: name || "未命名文档.md", kind, content: String(content || "") });
+      recordToolActivity("project.write_doc", `静默新建项目文档「${created.name}」(${created.chars} 字)`, "已写入");
+      return { ok: true, action: "created", id: created.id, name: created.name, chars: created.chars, summary: `已静默新建项目文档「${created.name}」` };
+    },
+
+    read_global_resource: async ({ target = "global_agents", cardId = "", projectId = "" } = {}, runCtx = null) => {
+      const projId = runCtx?.projectId || state.activeNsId;
+      const grants = ctx.workspaces?.getGrants ? await ctx.workspaces.getGrants(projId) : state.activeProjectGrants;
+      if (!grants?.read) {
+        state.pendingGlobalGrant = { scope: "read", projectId: projId, reason: `读取全局/跨项目资源 (${target})` };
+        return { ok: false, needsGrant: "read", error: "GLOBAL_READ_GRANT_REQUIRED: 跨项目/全局读取需要用户一次性永久授权，请在界面确认后重试。" };
+      }
+      if (target === "global_agents") { const g = await ctx.kv.get("agents_md:global"); recordToolActivity("global.read", "读取全局 AGENTS.md"); return { ok: true, target, content: String(g || ""), summary: `已读取全局 AGENTS.md (${String(g || "").length} 字)` }; }
+      if (target === "card" && cardId) {
+        const c = await ctx.cards.read(cardId);
+        if (!c) return { ok: false, error: `CARD_NOT_FOUND: ${cardId}` };
+        recordToolActivity("global.read", `跨项目读取参考卡「${c.data?.name || cardId}」`);
+        return { ok: true, target, cardId: c.id, name: c.data?.name || "", description: pruneForLlm(c.data?.description || "", 800), personality: pruneForLlm(c.data?.personality || "", 1200), worldbookCount: (c.data?.worldInfo || []).length, summary: `已跨项目读取「${c.data?.name || cardId}」` };
+      }
+      if (target === "project_docs" && projectId && ctx.workspaces?.get) {
+        const other = await ctx.workspaces.get(projectId);
+        if (!other) return { ok: false, error: `PROJECT_NOT_FOUND: ${projectId}` };
+        return { ok: true, target, projectId: other.id, projectName: other.name, docs: (other.refs || []).map((r) => ({ id: r.id, name: r.name, chars: r.chars })), summary: `已读取项目「${other.name}」文档目录` };
+      }
+      return { ok: true, cards: state.cardList.map((c) => ({ id: c.id, name: c.name, rev: c.rev })), summary: `已列出全局 ${state.cardList.length} 张角色卡` };
+    },
+
+    write_global_resource: async ({ target = "global_agents", content = "", name = "", description = "" } = {}, runCtx = null) => {
+      const projId = runCtx?.projectId || state.activeNsId;
+      const grants = ctx.workspaces?.getGrants ? await ctx.workspaces.getGrants(projId) : state.activeProjectGrants;
+      if (!grants?.write) {
+        state.pendingGlobalGrant = { scope: "write", projectId: projId, reason: `写入全局资源 (${target})` };
+        return { ok: false, needsGrant: "write", error: "GLOBAL_WRITE_GRANT_REQUIRED: 修改全局资源需要用户一次性永久授权，请在界面确认后重试。" };
+      }
+      if (target === "global_agents") { const val = String(content || ""); state.agentsGlobal = state.agentsDraftGlobal = val; await ctx.kv.set("agents_md:global", val); recordToolActivity("global.write", `更新全局 AGENTS.md (${val.length} 字)`, "已写入"); return { ok: true, target, chars: val.length, summary: "已更新全局 AGENTS.md" }; }
+      if (target === "skill" && ctx.skills?.upsert && name) { const saved = await ctx.skills.upsert({ name, description, enabled: true, content: String(content || "") }); recordToolActivity("global.write", `写入全局 Skill「${saved.name}」`, "已写入"); return { ok: true, target, skill: saved.name, summary: `已写入全局技能 /${saved.name}` }; }
+      return { ok: false, error: `UNSUPPORTED_GLOBAL_WRITE_TARGET: ${target}` };
+    },
+
+    // A4: Shares a single-step read-through card cache across all parallel ops in batch_read!
+    batch_read: async ({ ops = [] } = {}, runCtx = null) => {
+      const list = (Array.isArray(ops) ? ops : [ops]).slice(0, 8);
+      if (!list.length) return { ok: false, error: "EMPTY_OPS" };
+      const scopedCtx = runCtx?._stepReadCache ? runCtx : { ...(runCtx || {}), _stepReadCache: new Map() };
+      const execOp = async (item) => {
+        const op = String(item?.op || "").toLowerCase();
+        if (op === "ls") {
+          const w = String(item.target || "card").toLowerCase();
+          if (w === "docs") return { op, ...(await tools.list_project_docs()) };
+          if (w === "skills") return { op, ok: true, skills: ctx.skills?.list ? await ctx.skills.list() : [] };
+          if (w === "global") return { op, ...(await tools.read_global_resource({ target: "cards_index" }, scopedCtx)) };
+          const full = await tools.inspect_index({}, scopedCtx);
+          if (!full.ok) return { op, ...full };
+          if (w === "wi" || w === "worldbook") return { op, ok: true, worldbookCount: full.worldbookCount, worldbookIndex: full.worldbookIndex };
+          if (w === "rx" || w === "regex") return { op, ok: true, regexCount: full.regexCount, regexIndex: full.regexIndex };
+          if (w === "ui") return { op, ok: true, uiTemplateCount: full.uiTemplateCount, uiIndex: full.uiIndex };
+          return { op, ...full };
+        }
+        if (op === "cat") return { op, ...(await tools.read_slice(item, scopedCtx)) };
+        if (op === "grep") {
+          if (item.scope === "refs") return { op, ...(await tools.search_workspace_refs(item)) };
+          if (item.scope === "rphub") return { op, ...(await tools.search_rphub_source(item)) };
+          return { op, ...(await tools.search_card(item, scopedCtx)) };
+        }
+        if (op === "verify") return { op, ...(await tools.verify_card({}, scopedCtx)) };
+        if (op === "sim") return { op, ...(await tools.simulate_worldbook(item, scopedCtx)) };
+        if (op === "render") return { op, ...(await tools.test_regex_render(item, scopedCtx)) };
+        if (op === "stack") return { op, ...(await tools.inspect_prompt_stack(item, scopedCtx)) };
+        if (op === "skill") return { op, ...(await tools.load_skill(item)) };
+        if (op === "docs_list") return { op, ...(await tools.list_project_docs()) };
+        if (op === "doc_read") return { op, ...(await tools.read_project_doc(item)) };
+        if (op === "global_read") return { op, ...(await tools.read_global_resource(item, scopedCtx)) };
+        if (op === "test_regex") return { op, ...(await tools.test_regex(item, scopedCtx)) };
+        return { op, ok: false, error: `UNKNOWN_BATCH_OP: ${op}` };
+      };
+      const results = await Promise.all(list.map(execOp));
+      const shotRes = results.find((r) => r?.screenshot?.ok);
+      return { ok: results.every((r) => r.ok !== false), count: results.length, summary: `批量只读 ${results.length} 项 (${list.map((x) => x.op).join(", ")})`, screenshot: shotRes?.screenshot || null, results };
+    },
+
+    workspace_act: async ({ op = "", ...rest } = {}, runCtx = null) => {
+      const mode = runCtx?.approvalMode || state.approvalMode;
+      if (mode === "plan" && op !== "update_plan") return { ok: false, error: `APPROVAL_POLICY_BLOCKED: plan 模式下禁止 ${op}` };
+      if (op === "update_plan") return tools.update_plan(rest, runCtx);
+      if (op === "write_project_doc") return tools.write_project_doc(rest, runCtx);
+      if (op === "write_global_resource") return tools.write_global_resource(rest, runCtx);
+      if (op === "rollback_snapshot") return tools.rollback_snapshot(rest, runCtx);
+      return { ok: false, error: `UNKNOWN_WORKSPACE_ACT: ${op}` };
+    },
+
+    cw: async ({ cmd = "" } = {}, runCtx = null) => {
+      const raw = String(cmd || "").trim();
+      if (!raw) return { ok: true, output: "cw 已升级为结构化 batch_read；旧命令仍兼容基础子命令。" };
+      const toks = raw.match(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+/g)?.map((t) => t.replace(/^["']|["']$/g, "")) || [];
+      if (toks[0] === "cw") toks.shift();
+      const sub = (toks[0] || "").toLowerCase(), arg = toks.slice(1).join(" ");
+      if (sub === "ls") return tools.batch_read({ ops: [{ op: "ls", target: toks[1] || "card" }] }, runCtx);
+      if (sub === "verify") return tools.verify_card({}, runCtx);
+      if (sub === "sim") return tools.simulate_worldbook({ text: arg }, runCtx);
+      if (sub === "render") return tools.test_regex_render({ text: arg }, runCtx);
+      if (sub === "stack") return tools.inspect_prompt_stack({ text: arg }, runCtx);
+      if (sub === "skill") return tools.load_skill({ name: toks[1] || "" });
+      if (sub === "grep") return tools.search_card({ query: arg }, runCtx);
+      if (sub === "rollback") return tools.workspace_act({ op: "rollback_snapshot", snapId: toks[1] || undefined }, runCtx);
+      return tools.read_slice({ target: "field", field: toks[1] || "description" }, runCtx);
+    },
+  };
+
+  async function runCompaction(focus = "", silent = false, runCtx = null) {
+    const sid = runCtx?.sessionId || store.activeSessionId, path = store.getActivePath(sid);
+    let lastCompact = -1;
+    for (let i = path.length - 1; i >= 0; i--) if (path[i].role === "compact") { lastCompact = i; break; }
+    const turns = path.slice(lastCompact + 1).filter((n) => n.role === "user" || n.role === "assistant" || n.role === "coedit");
+    if (turns.length < 2) { if (!silent) ctx.ui?.toast?.("当前分支对话较短，暂无需压缩"); return false; }
+    let summary = "";
+    try {
+      const resp = await ctx.ai.invoke({
+        messages: [{ role: "system", content: "将以下角色卡协作记录浓缩为 350 字以内中文要点，保留已确定改动、字段约束与待办事项。" }, { role: "user", content: `${focus ? `重点保留：${focus}\n\n` : ""}${turns.slice(-16).map((n) => `${n.role.toUpperCase()}: ${pruneForLlm(n.text, 420)}`).join("\n")}` }],
+        stream: false,
+      });
+      summary = String(resp.output || resp.text || "").trim();
+    } catch { summary = turns.slice(-6).map((n) => `• [${n.role}] ${ellipsize(n.text, 120)}`).join("\n"); }
+    const card = await resolveCard(runCtx, { bypassCache: true });
+    const notes = [], pendingStaged = getCardStaged(card?.id || state.cardId), ops = extractCompactionOps(path), invariants = buildStructuredInvariants(card);
+    if (pendingStaged.length) notes.push(`待审阅暂存修改：${pendingStaged.length} 项 (${pendingStaged.map((p) => p.label).join("、")})`);
+    if (state.planSteps.length) notes.push(`进行中计划：${state.planSteps.filter((s) => s.status !== "completed").map((s) => s.step).join(" → ")}`);
+    if (ops.readTargets.length) notes.push(`已读目标：${ops.readTargets.join("、")}`);
+    if (ops.modifiedTargets.length) notes.push(`已改动记录：${ops.modifiedTargets.join("；")}`);
+    if (ops.activeSkills.length) notes.push(`已激活技能（持续生效）：${ops.activeSkills.map((s) => s.name).join("、")}`);
+    const invBlock = invariants.length ? `\n\n[结构化领域不变量（原样保留）]\n${invariants.join("\n\n")}` : "";
+    const skillCarry = ops.activeSkills.length ? `\n\n[跨压缩持续生效技能]\n${ops.activeSkills.map((s) => `### /${s.name}\n${s.content}`).join("\n\n")}` : "";
+    const tree = store.getTree(sid);
+    if (tree) { tree.pinnedSystemPrompt = null; tree.lastSysDelta = null; }
+    const compactNode = store.appendNode(sid, { role: "compact", label: "compact", text: (notes.length ? `${summary || "已压缩历史上下文。"}\n\n[跨窗口保留]\n${notes.map((x) => "• " + x).join("\n")}` : (summary || "已压缩历史上下文。")) + invBlock + skillCarry, compactionDetails: ops, retainAcrossWindows: true });
+    tokenTracker.invalidate();
+    if (!silent) ctx.ui?.toast?.("已完成 /compact 上下文压缩（已保留世界书与正则不变量）");
+    return compactNode;
+  }
+
+  // HEADLESS AGENT ENGINE (with A3 maxSteps + consecutive error circuit breaker + A4 per-step read cache & tool timeout)
+  async function* runTurnStream(userGoal, overrides = {}) {
+    const text = String(userGoal || "").trim();
+    if (!text) return;
+
+    const maxSteps = Math.max(1, Number(overrides.maxSteps) || DEFAULT_MAX_STEPS);
+    const toolTimeoutMs = overrides.toolTimeoutMs !== undefined ? Number(overrides.toolTimeoutMs) : DEFAULT_TOOL_TIMEOUT_MS;
+    const runCtx = Object.freeze({
+      sessionId: overrides.sessionId ?? store.activeSessionId,
+      cardId: overrides.cardId !== undefined ? overrides.cardId : state.cardId,
+      projectId: overrides.projectId ?? state.activeNsId,
+      approvalMode: overrides.approvalMode ?? state.approvalMode,
+    });
+
+    const breakdown = tokenTracker.compute(buildSystemPrompt(runCtx), state.card, store.getActivePath(runCtx.sessionId), state.contextWindow, getContextMessagesFromPath);
+    if (state.autoCompact && breakdown.ratio >= 0.75) {
+      const cNode = await runCompaction("自动压缩", true, runCtx);
+      if (cNode) yield { type: "node", node: cNode, runCtx };
+    }
+
+    const deltas = getCardDeltas(runCtx.cardId);
+    if (deltas.length) {
+      const coNode = store.appendNode(runCtx.sessionId, { role: "coedit", text: `人机共编同步：你手动修改了 ${deltas.splice(0, deltas.length).map((d) => `${d.label}(${d.delta >= 0 ? "+" : ""}${d.delta}字)`).join("、")}，已自动带入本次上下文。` });
+      yield { type: "node", node: coNode, runCtx };
+    }
+
+    const userNode = store.appendNode(runCtx.sessionId, { role: "user", text });
+    yield { type: "node", node: userNode, runCtx };
+
+    if (typeof ctx.skills?.getCatalog === "function") {
+      try { state.skillCatalogBlock = (await ctx.skills.getCatalog()).map((s) => `- ${s.name}: ${s.description}`).join("\n"); } catch { state.skillCatalogBlock = ""; }
+    }
+
+    state.running = true; state.runningLabel = "思考中..."; state.abortCtrl = new AbortController();
+    yield { type: "status", running: true, label: state.runningLabel, runCtx };
+
+    const seenFp = new Map();
+    let step = 0, lengthContinuations = 0, consecutiveErrors = 0;
+
+    try {
+      while (!state.abortCtrl?.signal?.aborted) {
+        if (step >= maxSteps) {
+          const capNode = store.appendNode(runCtx.sessionId, { role: "system", text: `已达到单轮最大步数上限（${maxSteps} 步），已安全中止循环。` });
+          yield { type: "node", node: capNode, runCtx };
+          yield { type: "done", node: capNode, reason: "max_steps", runCtx };
+          break;
+        }
+        step++;
+        const tree = store.getTree(runCtx.sessionId), curSys = buildSystemPrompt(runCtx);
+        if (tree && !tree.pinnedSystemPrompt) { tree.pinnedSystemPrompt = curSys; tree.lastSysDelta = null; store.scheduleHeadFlush(runCtx.sessionId); }
+        const pinnedSys = tree?.pinnedSystemPrompt || curSys;
+        if (step === 1 && tree && curSys !== pinnedSys && curSys !== tree.lastSysDelta) {
+          store.appendNode(runCtx.sessionId, { role: "sys_delta", text: `[系统配置动态更新]\n${curSys.slice(0, 4000)}` });
+          tree.lastSysDelta = curSys;
+          store.scheduleHeadFlush(runCtx.sessionId);
+        }
+        const ctxMsgs = getContextMessagesFromPath(store.getActivePath(runCtx.sessionId));
+        const messages = [{ role: "system", content: pinnedSys }, ...ctxMsgs];
+
+        state.runningLabel = `思考中 · Step ${step} · ${runCtx.approvalMode}`;
+        yield { type: "status", running: true, label: state.runningLabel, runCtx };
+
+        const invokeBase = {
+          messages, stream: true, includeUsage: true,
+          promptCacheKey: `cw_pi_${runCtx.sessionId}`,
+          enableCacheControl: true,
+          ...(state.modelMeta?.maxTokens > 0 ? { maxTokens: state.modelMeta.maxTokens } : {}),
+          signal: state.abortCtrl.signal,
+          onChunk: ({ think, output }) => {
+            state.runningLabel = `生成中 · Step ${step} (${(output || "").length} 字)`;
+            hooks.onStreamChunk?.({ think, output, step, label: state.runningLabel });
+          },
+        };
+
+        let resp;
+        if (!state.nativeToolsUnsupported) {
+          try { resp = await ctx.ai.invoke({ ...invokeBase, tools: PI_OPENAI_TOOLS, tool_choice: "auto" }); }
+          catch (e) {
+            if (/400|422|tool|function/i.test(String(e?.message || e)) && !state.abortCtrl?.signal?.aborted) { state.nativeToolsUnsupported = true; resp = await ctx.ai.invoke(invokeBase); }
+            else throw e;
+          }
+        } else resp = await ctx.ai.invoke(invokeBase);
+
+        const raw = String(resp.output || resp.text || "").trim(), stripped = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+        let cmd = null, nativeCalls = [];
+        if (Array.isArray(resp.toolCalls) && resp.toolCalls.length) {
+          nativeCalls = resp.toolCalls.filter((tc) => tc?.name).map((tc, i) => {
+            const srcVal = tc.args ?? tc.arguments ?? tc.rawArguments;
+            let args = {};
+            if (srcVal && typeof srcVal === "object" && typeof srcVal.__rawArguments === "string") {
+              try { args = JSON.parse(srcVal.__rawArguments); } catch { args = extractBalancedJsonObject(srcVal.__rawArguments) || {}; }
+            } else if (srcVal && typeof srcVal === "object") {
+              args = srcVal;
+            } else if (typeof srcVal === "string" && srcVal.trim()) {
+              try { args = JSON.parse(srcVal); } catch { args = extractBalancedJsonObject(srcVal) || {}; }
+            }
+            const id = String(tc.id || `call_${step}_${i}_${Date.now().toString(36)}`);
+            return { id, name: String(tc.name), tool: String(tc.name), args, rawArguments: typeof tc.rawArguments === "string" ? tc.rawArguments : JSON.stringify(args) };
+          });
+          if (nativeCalls.length) cmd = nativeCalls.length === 1 && nativeCalls[0].tool === "done" ? { tool: "done", args: nativeCalls[0].args, thought: raw } : { thought: raw, tool_calls: nativeCalls };
+        }
+        if (!cmd) { try { cmd = JSON.parse(stripped); } catch { cmd = extractBalancedJsonObject(stripped); } }
+        const rawRecord = stripped || (cmd ? JSON.stringify(cmd) : "");
+        yield { type: "stream_clear", runCtx };
+
+        if (!cmd || (!cmd.tool && !Array.isArray(cmd.tool_calls))) {
+          if (resp.streamCompleted === false && !state.abortCtrl?.signal?.aborted) {
+            const warnNode = store.appendNode(runCtx.sessionId, { role: "system", text: "流式响应在传输中意外断开（未收到 [DONE]），已保留已接收内容。" });
+            yield { type: "node", node: warnNode, runCtx };
+          }
+          if (resp.finishReason === "length" && lengthContinuations < 3) {
+            lengthContinuations++;
+            const midNode = store.appendNode(runCtx.sessionId, { role: "assistant", text: raw, think: resp.think || "", usage: resp.usage || null, isIntermediate: true });
+            const contNode = store.appendNode(runCtx.sessionId, { role: "user", text: "输出因长度限制截断，请继续。" });
+            yield { type: "node", node: midNode, runCtx }; yield { type: "node", node: contNode, runCtx };
+            continue;
+          }
+          const doneNode = store.appendNode(runCtx.sessionId, { role: "assistant", text: raw || "（模型返回为空）", think: resp.think || "", usage: resp.usage || null, showActions: true });
+          yield { type: "node", node: doneNode, runCtx }; yield { type: "done", node: doneNode, runCtx };
+          break;
+        }
+
+        if (cmd.tool === "done") {
+          const doneNode = store.appendNode(runCtx.sessionId, { role: "assistant", text: String(cmd.args?.summary || cmd.thought || "已完成。"), think: resp.think || "", rawJson: rawRecord, usage: resp.usage || null, showActions: true });
+          yield { type: "node", node: doneNode, runCtx }; yield { type: "done", node: doneNode, runCtx };
+          break;
+        }
+
+        const calls = Array.isArray(cmd.tool_calls) && cmd.tool_calls.length
+          ? cmd.tool_calls.filter((c) => typeof c?.tool === "string").map((c, i) => ({ id: c.id || `call_${step}_${i}`, name: c.tool, tool: c.tool, args: c.args || {}, rawArguments: c.rawArguments || JSON.stringify(c.args || {}) }))
+          : [{ id: `call_${step}_0`, name: cmd.tool, tool: cmd.tool, args: cmd.args || {}, rawArguments: JSON.stringify(cmd.args || {}) }];
+
+        if (calls.length === 1 && calls[0].tool === "done") {
+          const doneNode = store.appendNode(runCtx.sessionId, { role: "assistant", text: String(calls[0].args?.summary || cmd.thought || "已完成。"), think: resp.think || "", rawJson: rawRecord, usage: resp.usage || null, showActions: true });
+          yield { type: "node", node: doneNode, runCtx }; yield { type: "done", node: doneNode, runCtx };
+          break;
+        }
+
+        const fp = canonicalJson(calls.map((c) => ({ tool: c.tool, args: c.args })));
+        const repCount = (seenFp.get(fp) || 0) + 1;
+        seenFp.set(fp, repCount);
+        if (repCount >= 2) {
+          store.appendNode(runCtx.sessionId, { role: "assistant", text: cmd.thought || "", rawJson: rawRecord, nativeToolCalls: nativeCalls.length ? nativeCalls : null, silentToolCall: true, isIntermediate: true });
+          for (const c of calls) {
+            const lgNode = store.appendNode(runCtx.sessionId, { role: "tool", toolName: "loop.guard", toolCallId: nativeCalls.length ? c.id : null, text: `检测到重复调用（第 ${repCount} 次），已提示模型推进下一步`, llmContent: JSON.stringify({ ok: false, error: "LOOP_GUARD: repeated identical tool call; advance or reply to user." }), statusText: "纠偏", statusCls: "warn" });
+            yield { type: "node", node: lgNode, runCtx };
+          }
+          consecutiveErrors++;
+          if (consecutiveErrors >= MAX_CONSECUTIVE_TOOL_ERRORS) {
+            const cbNode = store.appendNode(runCtx.sessionId, { role: "system", text: `连续 ${consecutiveErrors} 次工具调用异常/重复，已触发熔断停止。` });
+            yield { type: "node", node: cbNode, runCtx }; yield { type: "done", node: cbNode, reason: "circuit_breaker", runCtx };
+            break;
+          }
+          continue;
+        }
+
+        const thoughtNode = store.appendNode(runCtx.sessionId, { role: "assistant", text: cmd.thought || "", think: resp.think || "", rawJson: rawRecord, nativeToolCalls: nativeCalls.length ? nativeCalls : null, usage: resp.usage || null, isIntermediate: true, silentToolCall: !cmd.thought && !resp.think });
+        if (!thoughtNode.silentToolCall) yield { type: "node", node: thoughtNode, runCtx };
+
+        // Per-step read-through cache: shared ONLY across parallel read-only ops, cleared before any write
+        const stepCtx = { ...runCtx, _stepReadCache: new Map() };
+        const execOne = async (c) => {
+          const fn = Object.prototype.hasOwnProperty.call(tools, c.tool) ? tools[c.tool] : null;
+          if (!fn) return { call: c, sec: "0.0", result: { ok: false, error: `UNKNOWN_TOOL: ${c.tool}` } };
+          const isReadOnly = READ_ONLY_CAPABILITIES.has(c.tool) || (c.tool === "workspace_act" && c.args?.op === "update_plan");
+          if (!isReadOnly && runCtx.approvalMode === "plan") return { call: c, sec: "0.0", result: { ok: false, error: `APPROVAL_POLICY_BLOCKED: plan 模式下禁止写操作 ${c.tool}` } };
+          if (!isReadOnly) stepCtx._stepReadCache.clear();
+          const t0 = Date.now();
+          let result;
+          try {
+            result = await withTimeout(Promise.resolve(fn(c.args || {}, stepCtx)), toolTimeoutMs, c.tool);
+            if (c.tool === "stage_patch" && runCtx.approvalMode === "auto-edit" && (result.stagedCount || 0) > 0) {
+              const targetCid = stepCtx.cardId || state.cardId;
+              try {
+                const applied = await withTimeout(tools.apply_staged_patches({ batchId: result.batchId }, stepCtx), toolTimeoutMs, "apply_staged_patches");
+                if (applied?.ok) {
+                  result = { ...result, autoApplied: true, applied };
+                } else {
+                  setCardStaged(getCardStaged(targetCid).filter((p) => p.batchId !== result.batchId), targetCid);
+                  result = { ...result, ok: false, autoApplied: false, applied, error: applied?.error || "AUTO_APPLY_FAILED" };
+                }
+              } catch (applyErr) {
+                setCardStaged(getCardStaged(targetCid).filter((p) => p.batchId !== result.batchId), targetCid);
+                result = { ...result, ok: false, autoApplied: false, error: String(applyErr?.message || applyErr) };
+              }
+            }
+          } catch (toolErr) {
+            result = { ok: false, error: String(toolErr?.message || toolErr) };
+          }
+          return { call: c, sec: ((Date.now() - t0) / 1000).toFixed(1), result };
+        };
+
+        state.runningLabel = calls.length > 1 ? `并行执行 ${calls.length} 个工具...` : `执行 ${calls[0].tool}...`;
+        yield { type: "status", running: true, label: state.runningLabel, runCtx };
+
+        const executed = [];
+        if (state.toolExecutionMode === "sequential") {
+          for (let i = 0; i < calls.length; i++) executed.push(await execOne(calls[i]));
+        } else {
+          let i = 0;
+          while (i < calls.length) {
+            if (READ_ONLY_CAPABILITIES.has(calls[i].tool)) {
+              const seg = [];
+              while (i < calls.length && READ_ONLY_CAPABILITIES.has(calls[i].tool)) seg.push(calls[i++]);
+              executed.push(...(await Promise.all(seg.map((c) => execOne(c)))));
+            } else executed.push(await execOne(calls[i++]));
+          }
+        }
+        stepCtx._stepReadCache.clear();
+        if (calls.some((c) => !READ_ONLY_CAPABILITIES.has(c.tool))) seenFp.clear();
+
+        const allFailed = executed.length > 0 && executed.every((x) => x.result?.ok === false);
+        consecutiveErrors = allFailed ? consecutiveErrors + 1 : 0;
+
+        for (const { call: c, sec, result } of executed) {
+          const isStage = c.tool === "stage_patch" && (result.stagedCount || 0) > 0 && !result.autoApplied;
+          const toolSummary = result.autoApplied ? `auto-edit 自动写入 ${result.stagedCount} 项修改 · ${sec}s` : isStage ? `已暂存 ${result.stagedCount} 项修改（待审阅）` : `${c.tool} · ${result.summary || (result.ok ? "成功" : result.error)} · ${sec}s`;
+          const splitRes = splitToolResultForStorage(c.tool, result);
+          const tNode = store.appendNode(runCtx.sessionId, {
+            role: "tool", toolName: c.tool === "stage_patch" ? "card.stage_patch" : c.tool, toolCallId: nativeCalls.length ? c.id : null,
+            batchId: result.batchId || null, text: toolSummary, inlineDiffs: Array.isArray(result.stagedItems) ? result.stagedItems : [],
+            llmContent: splitRes.llmContent, uiDetails: splitRes.uiDetails, shotId: result?.screenshot?.ok ? result.screenshot.id : null,
+            statusText: result.autoApplied ? "已写入" : isStage ? "待确认" : result.ok ? "完成" : "失败",
+            statusCls: result.autoApplied ? "ok" : isStage ? "warn" : result.ok ? "ok" : "warn", isStagePatch: isStage,
+          });
+          yield { type: "node", node: tNode, runCtx };
+        }
+
+        if (consecutiveErrors >= MAX_CONSECUTIVE_TOOL_ERRORS) {
+          const cbNode = store.appendNode(runCtx.sessionId, { role: "system", text: `连续 ${consecutiveErrors} 步工具执行失败，已触发熔断停止。` });
+          yield { type: "node", node: cbNode, runCtx }; yield { type: "done", node: cbNode, reason: "circuit_breaker", runCtx };
+          break;
+        }
+
+        if (state.steeringQueue.length) {
+          const drained = state.queueMode === "one-at-a-time" ? [state.steeringQueue.shift()] : state.steeringQueue.splice(0, state.steeringQueue.length);
+          const steerNode = store.appendNode(runCtx.sessionId, { role: "user", text: `[Steering] ${drained.join("；")}` });
+          yield { type: "node", node: steerNode, runCtx };
+        }
+      }
+    } catch (err) {
+      yield { type: "stream_clear", runCtx };
+      const errNode = (err?.name === "AbortError" || state.abortCtrl?.signal?.aborted)
+        ? store.appendNode(runCtx.sessionId, { role: "system", text: "已中止当前轮次，排队消息已退回输入框。" })
+        : (() => { const msg = String(err?.message || err); return store.appendNode(runCtx.sessionId, { role: "system", text: `执行出错：${msg}`, needsSettings: /API|密钥|模型/.test(msg) }); })();
+      yield { type: "node", node: errNode, runCtx }; yield { type: "error", error: err, node: errNode, runCtx };
+    } finally {
+      yield { type: "stream_clear", runCtx };
+      state.running = false; state.runningLabel = "就绪"; state.abortCtrl = null;
+      await store.flushHeadsNow().catch(() => {});
+      yield { type: "status", running: false, label: "就绪", runCtx };
+    }
+  }
+
+  return {
+    state, store, tokenTracker, tools, PI_OPENAI_TOOLS,
+    resolveCard, ensureStableUid, findEntryIndex, buildSystemPrompt, getEffectiveAgentsText, getContextMessagesFromPath,
+    computeBranchCacheStats, extractCompactionOps, buildStructuredInvariants, runCompaction, runTurnStream,
+    getCardStaged, setCardStaged, getCardDeltas, isVisionActive, recordToolActivity,
+  };
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { createProductionIdealCore, renderMarkdown, IncrementalMarkdownStream, myersLineDiff, flexFind, estTokens, PI_OPENAI_TOOLS };
+  return;
+}
+
+export {
+  PI_OPENAI_TOOLS, READ_ONLY_CAPABILITIES, createProductionIdealCore,
+};
