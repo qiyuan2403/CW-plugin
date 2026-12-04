@@ -220,3 +220,47 @@ test("Refactor-B2-4: PluginHost rolls back active flag on failed install & expos
     globalThis.CWPluginHost = prevHost;
   }
 });
+
+test("Refactor-B3-1: pi-harness deleteSession purges KV records & project docs honor runCtx.projectId", async () => {
+  const src = fs.readFileSync(path.join(root, "CW-plugin/pi-harness-plugin.js"), "utf8");
+  const kernel = createKernel({ storage: createMemoryStorageHAL() });
+  const projA = await kernel.workspaces.create("项目A");
+  const projB = await kernel.workspaces.create("项目B");
+  const host = createPluginHost(kernel);
+  const prevWin = globalThis.window, prevDoc = globalThis.document;
+  const noopEl = () => ({ id: "", className: "", textContent: "", style: {}, dataset: {}, classList: { toggle: () => {}, add: () => {}, remove: () => {} }, setAttribute: () => {}, appendChild: () => {}, remove: () => {}, addEventListener: () => {}, removeEventListener: () => {}, querySelector: () => null, querySelectorAll: () => [] });
+  globalThis.window = { CWPluginHost: host, innerWidth: 1200, addEventListener: () => {}, removeEventListener: () => {} };
+  globalThis.document = { head: noopEl(), body: noopEl(), createElement: noopEl, querySelector: () => null, getElementById: () => null, addEventListener: () => {}, removeEventListener: () => {} };
+  try {
+    new Function(src)();
+    const pi = await host.activate("pi-harness");
+    await new Promise((r) => setTimeout(r, 25));
+
+    // Write project doc scoped to projA even while projB is active
+    await kernel.workspaces.setActive(projB.id);
+    const wRes = await pi.tools.write_project_doc({ name: "设定A.md", content: "仅属于项目A" }, { projectId: projA.id });
+    assert.equal(wRes.ok, true);
+    const listA = await pi.tools.list_project_docs({}, { projectId: projA.id });
+    const listB = await pi.tools.list_project_docs({}, { projectId: projB.id });
+    assert.equal(listA.docs.length, 1);
+    assert.equal(listB.docs.length, 0);
+
+    // Delete session must remove head & node records from KV
+    const sess = await pi.createSession({ title: "待删会话" });
+    assert.ok(await kernel.kv.get("plugin:pi-harness", `pi_head_v4:${sess.id}`));
+    await pi.deleteSession(sess.id);
+    assert.equal(await kernel.kv.get("plugin:pi-harness", `pi_head_v4:${sess.id}`), undefined);
+    assert.equal(await kernel.kv.get("plugin:pi-harness", `pi_node_v4:${sess.id}:n_root`), undefined);
+  } finally {
+    host.deactivate("pi-harness");
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+  }
+});
+
+test("Refactor-B3-2: model-catalog manual maxTokens=0 overrides builtin family default", async () => {
+  const { resolveModelMeta } = await import("../src/runtime/model-catalog.js");
+  const meta = resolveModelMeta("gpt-4o", { "gpt-4o": { contextWindow: 128000, maxTokens: 0, vision: true, reasoning: false, source: "manual" } });
+  assert.equal(meta.maxTokens, 0);
+  assert.equal(meta.source, "manual");
+});

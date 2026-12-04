@@ -128,8 +128,10 @@ export function mountFinalParitySuite({ kernel, ui }) {
     renderTags(updated);
   });
 
-  kernel.events.on("card:committed", () => { const cur = ui.getActiveCard(); if (cur) renderTags(cur); });
-  setTimeout(() => renderTags(ui.getActiveCard()), 150);
+  const syncTags = () => { const cur = ui.getActiveCard(); if (cur) renderTags(cur); };
+  kernel.events.on("card:committed", syncTags);
+  kernel.events.on("card:selected", () => setTimeout(syncTags, 20));
+  setTimeout(syncTags, 150);
 
   const spSettings = document.getElementById("sp-settings");
   if (spSettings && !document.getElementById("legacy-migrate-card")) {

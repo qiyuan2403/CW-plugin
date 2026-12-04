@@ -160,6 +160,7 @@ export function mergeModelMeta(modelId, ...layers) {
     if (!layer || typeof layer !== "object") continue;
     if (numPos(layer.contextWindow)) base.contextWindow = numPos(layer.contextWindow);
     if (numPos(layer.maxTokens)) base.maxTokens = numPos(layer.maxTokens);
+    else if (layer.source === "manual" && layer.maxTokens === 0) base.maxTokens = 0;
     if (typeof layer.vision === "boolean") base.vision = layer.vision;
     if (typeof layer.reasoning === "boolean") base.reasoning = layer.reasoning;
     if (layer.source) base.source = String(layer.source);
@@ -172,7 +173,6 @@ export function resolveModelMeta(modelId, modelMetaMap = {}) {
   if (!id) return { id: "", contextWindow: 128000, maxTokens: 0, vision: false, reasoning: false, source: "default" };
   const saved = modelMetaMap && typeof modelMetaMap === "object" ? modelMetaMap[id] : null;
   const ruled = inferModelMetaFromRules(id);
-  if (saved && saved.source === "manual") return mergeModelMeta(id, ruled, saved);
   return mergeModelMeta(id, ruled, saved);
 }
 

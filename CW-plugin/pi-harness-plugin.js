@@ -302,6 +302,7 @@
   function createSessionStore(kv) {
     const trees = new Map();
     const dirtyHeads = new Set();
+    const loadingTrees = new Map();
     let sessions = [];
     let activeSessionId = null;
     let kvQueue = Promise.resolve();
@@ -348,32 +349,37 @@
 
     async function loadTree(sid, cardName = "") {
       if (trees.has(sid)) return trees.get(sid);
-      const head = await kv.get(`pi_head_v4:${sid}`);
-      if (head?.rootId && Array.isArray(head.nodeIds)) {
-        const fetched = await Promise.all(head.nodeIds.map((nid) => kv.get(`pi_node_v4:${sid}:${nid}`)));
-        const nodes = {};
-        for (const n of fetched) if (n?.id) nodes[n.id] = n;
-        if (nodes[head.rootId]) {
-          const tree = { rootId: head.rootId, activeId: nodes[head.activeId] ? head.activeId : head.rootId, nodes, pinnedSystemPrompt: head.pinnedSystemPrompt || null, lastSysDelta: head.lastSysDelta || null };
+      if (loadingTrees.has(sid)) return loadingTrees.get(sid);
+      const pending = (async () => {
+        const head = await kv.get(`pi_head_v4:${sid}`);
+        if (head?.rootId && Array.isArray(head.nodeIds)) {
+          const fetched = await Promise.all(head.nodeIds.map((nid) => kv.get(`pi_node_v4:${sid}:${nid}`)));
+          const nodes = {};
+          for (const n of fetched) if (n?.id) nodes[n.id] = n;
+          if (nodes[head.rootId]) {
+            const tree = { rootId: head.rootId, activeId: nodes[head.activeId] ? head.activeId : head.rootId, nodes, pinnedSystemPrompt: head.pinnedSystemPrompt || null, lastSysDelta: head.lastSysDelta || null };
+            trees.set(sid, tree);
+            return tree;
+          }
+        }
+        const v3 = await kv.get(`pi_session_v3:${sid}`);
+        if (v3?.rootId && v3.nodes?.[v3.activeId]) {
+          const tree = { rootId: v3.rootId, activeId: v3.activeId, nodes: v3.nodes, pinnedSystemPrompt: v3.pinnedSystemPrompt || null, lastSysDelta: v3.lastSysDelta || null };
           trees.set(sid, tree);
+          enqueue(async () => {
+            for (const n of Object.values(tree.nodes)) await kv.set(`pi_node_v4:${sid}:${n.id}`, sanitizeNodeForStorage(n));
+            await kv.set(`pi_head_v4:${sid}`, { v: 4, rootId: tree.rootId, activeId: tree.activeId, nodeIds: Object.keys(tree.nodes), pinnedSystemPrompt: tree.pinnedSystemPrompt || null, lastSysDelta: tree.lastSysDelta || null, updatedAt: Date.now() });
+          }).catch(() => {});
           return tree;
         }
-      }
-      const v3 = await kv.get(`pi_session_v3:${sid}`);
-      if (v3?.rootId && v3.nodes?.[v3.activeId]) {
-        const tree = { rootId: v3.rootId, activeId: v3.activeId, nodes: v3.nodes, pinnedSystemPrompt: v3.pinnedSystemPrompt || null, lastSysDelta: v3.lastSysDelta || null };
-        trees.set(sid, tree);
-        enqueue(async () => {
-          for (const n of Object.values(tree.nodes)) await kv.set(`pi_node_v4:${sid}:${n.id}`, sanitizeNodeForStorage(n));
-          await kv.set(`pi_head_v4:${sid}`, { v: 4, rootId: tree.rootId, activeId: tree.activeId, nodeIds: Object.keys(tree.nodes), pinnedSystemPrompt: tree.pinnedSystemPrompt || null, lastSysDelta: tree.lastSysDelta || null, updatedAt: Date.now() });
-        }).catch(() => {});
-        return tree;
-      }
-      const fresh = createEmptyTree(cardName);
-      trees.set(sid, fresh);
-      writeNodeO1(sid, fresh.nodes.n_root).catch(() => {});
-      scheduleHeadFlush(sid);
-      return fresh;
+        const fresh = createEmptyTree(cardName);
+        trees.set(sid, fresh);
+        writeNodeO1(sid, fresh.nodes.n_root).catch(() => {});
+        scheduleHeadFlush(sid);
+        return fresh;
+      })().finally(() => { loadingTrees.delete(sid); });
+      loadingTrees.set(sid, pending);
+      return pending;
     }
 
     function getTree(sid = activeSessionId) { return sid ? trees.get(sid) || null : null; }
@@ -447,7 +453,27 @@
       for (const id of toRemove) delete tree.nodes[id];
       if (toRemove.has(tree.activeId)) tree.activeId = fallback;
       scheduleHeadFlush(targetSid);
+      if (typeof kv.delete === "function") {
+        enqueue(async () => {
+          for (const id of toRemove) { try { await kv.delete(`pi_node_v4:${targetSid}:${id}`); } catch {} }
+        }).catch(() => {});
+      }
       return toRemove.size;
+    }
+
+    async function purgeSessionStorage(sid) {
+      if (!sid) return;
+      const t = trees.get(sid);
+      dirtyHeads.delete(sid);
+      trees.delete(sid);
+      if (typeof kv.delete !== "function") return;
+      return enqueue(async () => {
+        const head = await kv.get(`pi_head_v4:${sid}`).catch(() => null);
+        const ids = new Set([...(t ? Object.keys(t.nodes || {}) : []), ...(Array.isArray(head?.nodeIds) ? head.nodeIds : [])]);
+        for (const nid of ids) { try { await kv.delete(`pi_node_v4:${sid}:${nid}`); } catch {} }
+        try { await kv.delete(`pi_head_v4:${sid}`); } catch {}
+        try { await kv.delete(`pi_session_v3:${sid}`); } catch {}
+      });
     }
 
     async function exportSessionJson(sid = activeSessionId) {
@@ -506,9 +532,9 @@
       set activeSessionId(v) { activeSessionId = v; },
       getActiveSessionMeta: () => sessions.find((x) => x.id === activeSessionId) || null,
       createEmptyTree, loadTree, getTree, setTree: (sid, tree) => { trees.set(sid, tree); scheduleHeadFlush(sid); },
-      appendNode, updateNode, getActivePath, getTreeChildrenMap, getBranchCount, deleteSubtree,
+      appendNode, updateNode, getActivePath, getTreeChildrenMap, getBranchCount, deleteSubtree, purgeSessionStorage,
       exportSessionJson, importSessionJson, scheduleHeadFlush, flushHeadsNow, migrateLegacyTreesIfNeeded,
-      dispose: () => { if (headFlushTimer) clearTimeout(headFlushTimer); },
+      dispose: () => { if (headFlushTimer) { clearTimeout(headFlushTimer); headFlushTimer = null; } if (dirtyHeads.size) flushHeadsNow().catch(() => {}); },
     };
   }
 
@@ -680,7 +706,7 @@
   ];
 
   const READ_ONLY_CAPABILITIES = new Set([
-    "batch_read", "cw", "inspect_index", "read_slice", "search_card", "simulate_worldbook",
+    "batch_read", "inspect_index", "read_slice", "search_card", "simulate_worldbook",
     "verify_card", "test_regex_render", "inspect_prompt_stack", "search_workspace_refs",
     "search_rphub_source", "load_skill", "test_regex", "list_project_docs", "read_project_doc",
     "read_global_resource", "ls", "cat", "grep", "verify", "sim", "render", "stack", "skill",
@@ -1186,18 +1212,18 @@
         return { ok: true, summary: `已加载技能「${sk.name}」`, name: sk.name, description: sk.description, content: sk.content };
       },
 
-      list_project_docs: async () => {
+      list_project_docs: async (_args = {}, runCtx = null) => {
         if (!ctx.workspaces?.getActive) return { ok: false, error: "WORKSPACES_NOT_SUPPORTED" };
-        const ns = await ctx.workspaces.getActive();
+        const ns = (runCtx?.projectId && ctx.workspaces.get ? await ctx.workspaces.get(runCtx.projectId) : null) || await ctx.workspaces.getActive();
         const docs = (ns?.refs || []).map((r) => ({ id: r.id, name: r.name, kind: r.kind, chars: r.chars || String(r.content || "").length }));
         const cards = state.cardList.filter((c) => !ns?.cardIds?.length || ns.cardIds.includes(c.id)).map((c) => ({ id: c.id, name: c.name, rev: c.rev }));
         recordToolActivity("project.list_docs", `项目「${ns?.name || "默认"}」· ${docs.length} 文档 · ${cards.length} 角色卡`);
         return { ok: true, projectId: ns?.id || "default", projectName: ns?.name || "默认工作区", docs, cards, summary: `项目「${ns?.name || "默认"}」含 ${docs.length} 份文档、${cards.length} 张关联角色卡` };
       },
 
-      read_project_doc: async ({ refId = "", name = "", offset = 0, limit = 2400 } = {}) => {
+      read_project_doc: async ({ refId = "", name = "", offset = 0, limit = 2400 } = {}, runCtx = null) => {
         if (!ctx.workspaces?.getActive) return { ok: false, error: "WORKSPACES_NOT_SUPPORTED" };
-        const ns = await ctx.workspaces.getActive();
+        const ns = (runCtx?.projectId && ctx.workspaces.get ? await ctx.workspaces.get(runCtx.projectId) : null) || await ctx.workspaces.getActive();
         const hit = (ns?.refs || []).find((r) => (refId && r.id === refId) || (name && r.name.toLowerCase() === String(name).trim().toLowerCase()));
         if (!hit) return { ok: false, error: `PROJECT_DOC_NOT_FOUND: ${refId || name}` };
         const start = Math.max(0, Number(offset) || 0), lim = Math.max(200, Math.min(8000, Number(limit) || 2400)), text = String(hit.content || "");
@@ -1205,9 +1231,9 @@
         return { ok: true, id: hit.id, name: hit.name, kind: hit.kind, totalChars: text.length, offset: start, content: text.slice(start, start + lim), summary: `已读取项目文档「${hit.name}」(${text.length} 字)` };
       },
 
-      write_project_doc: async ({ refId = "", name = "", content = "", kind = "text" } = {}) => {
+      write_project_doc: async ({ refId = "", name = "", content = "", kind = "text" } = {}, runCtx = null) => {
         if (!ctx.workspaces?.addRef) return { ok: false, error: "WORKSPACES_NOT_SUPPORTED" };
-        const ns = await ctx.workspaces.getActive();
+        const ns = (runCtx?.projectId && ctx.workspaces.get ? await ctx.workspaces.get(runCtx.projectId) : null) || await ctx.workspaces.getActive();
         const existing = (ns?.refs || []).find((r) => (refId && r.id === refId) || (name && r.name.toLowerCase() === String(name).trim().toLowerCase()));
         if (existing && ctx.workspaces.updateRef) {
           const updated = await ctx.workspaces.updateRef(ns.id, existing.id, { name: name || existing.name, content: String(content || "") });
@@ -1442,8 +1468,13 @@
             nativeCalls = resp.toolCalls.filter((tc) => tc?.name).map((tc, i) => {
               const srcVal = tc.args ?? tc.arguments ?? tc.rawArguments;
               let args = {};
-              if (srcVal && typeof srcVal === "object") args = srcVal;
-              else if (typeof srcVal === "string" && srcVal.trim()) { try { args = JSON.parse(srcVal); } catch { args = extractBalancedJsonObject(srcVal) || {}; } }
+              if (srcVal && typeof srcVal === "object" && typeof srcVal.__rawArguments === "string") {
+                try { args = JSON.parse(srcVal.__rawArguments); } catch { args = extractBalancedJsonObject(srcVal.__rawArguments) || {}; }
+              } else if (srcVal && typeof srcVal === "object") {
+                args = srcVal;
+              } else if (typeof srcVal === "string" && srcVal.trim()) {
+                try { args = JSON.parse(srcVal); } catch { args = extractBalancedJsonObject(srcVal) || {}; }
+              }
               const id = String(tc.id || `call_${step}_${i}_${Date.now().toString(36)}`);
               return { id, name: String(tc.name), tool: String(tc.name), args, rawArguments: typeof tc.rawArguments === "string" ? tc.rawArguments : JSON.stringify(args) };
             });
@@ -1774,7 +1805,7 @@
         const cardAgents = await ctx.kv.get(`agents_md:card:${meta.cardId}`);
         state.agentsCard = state.agentsDraftCard = typeof cardAgents === "string" ? cardAgents : "";
       }
-      await ctx.kv.set(SESS_ACT_KEY, sessionId);
+      await store.flushHeadsNow();
       return true;
     }
 
@@ -1789,6 +1820,7 @@
       const idx = store.sessions.findIndex((x) => x.id === sessionId);
       if (idx < 0) return false;
       store.sessions.splice(idx, 1);
+      await store.purgeSessionStorage(sessionId);
       if (store.activeSessionId === sessionId) { if (store.sessions.length) await loadSession(store.sessions[0].id); else await createSession({ activate: true }); }
       await store.flushHeadsNow(); return true;
     }
@@ -2162,10 +2194,9 @@
         : list.map((p) => `<div class="pi2-card"><label style="display:flex;align-items:center;gap:8px;font-weight:650;font-size:12.5px;"><input type="checkbox" data-pi-patch-check="${esc(p.id)}" ${p.selected ? "checked" : ""} /><span>${esc(p.label)}</span></label><div class="pi2-diff">${(p.diff?.length ? p.diff : [{ type: "del", text: p.before }, { type: "add", text: p.after }]).map((d) => `<div style="padding:1px 8px;${d.type === "del" ? "background:rgba(239,68,68,0.12);color:#b91c1c;" : "background:rgba(16,185,129,0.12);color:#047857;"}">${d.type === "del" ? "- " : "+ "}${esc(d.text)}</div>`).join("")}</div></div>`).join("");
     }
 
-    async function renderSessionsDrawer() {
-      if (!refs.sessionsDrawer || !refs.sessionsBody) return;
-      refs.sessionsDrawer.classList.toggle("open", !!state.piSessionsOpen);
-      if (!state.piSessionsOpen) return;
+    async function renderSessionsListOnly() {
+      const listEl = refs.sessionsBody?.querySelector("#pi2-sess-list");
+      if (!listEl) return renderSessionsDrawer();
       const nsList = ctx.workspaces?.list ? await ctx.workspaces.list().catch(() => []) : [];
       const nsNameOf = (pid) => (!pid ? "未归属" : (nsList.find((n) => n.id === pid)?.name || pid));
       const cardNameOf = (cid) => (!cid ? "无绑定卡" : (state.cardList.find((c) => c.id === cid)?.name || cid));
@@ -2177,9 +2208,18 @@
         if (q && !String(x.title || "").toLowerCase().includes(q) && !cardNameOf(x.cardId).toLowerCase().includes(q)) return false;
         return true;
       }).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+      listEl.innerHTML = filtered.length ? filtered.map((s) => { const isCur = s.id === store.activeSessionId; return `<div class="pi2-list-item" style="${isCur ? "border-color:var(--accent);" : ""}"><div class="pi2-list-main" data-pi-switch-sess="${esc(s.id)}" style="cursor:pointer;"><div class="pi2-list-name">${s.pinned ? "[顶] " : ""}${esc(s.title || "新会话")}</div><div class="pi2-list-sub">${esc(nsNameOf(s.projectId))} · ${esc(cardNameOf(s.cardId))} · ${s.messageCount || 1} 节点</div></div><div style="display:flex;gap:4px;"><button type="button" class="pi2-mini" data-pi-pin-sess="${esc(s.id)}">${s.pinned ? "取消顶" : "置顶"}</button><button type="button" class="pi2-mini" style="color:var(--err);" data-pi-del-sess="${esc(s.id)}">删</button></div></div>`; }).join("") : '<div class="pi2-list-sub" style="text-align:center;padding:16px 0;">暂无匹配会话</div>';
+    }
+
+    async function renderSessionsDrawer() {
+      if (!refs.sessionsDrawer || !refs.sessionsBody) return;
+      refs.sessionsDrawer.classList.toggle("open", !!state.piSessionsOpen);
+      if (!state.piSessionsOpen) return;
+      const nsList = ctx.workspaces?.list ? await ctx.workspaces.list().catch(() => []) : [];
       refs.sessionsBody.innerHTML = `<div class="pi2-scard"><div class="pi2-row"><select class="pi2-inp" id="pi2-drawer-ns-select">${nsList.map((ns) => `<option value="${esc(ns.id)}" ${ns.id === state.activeNsId ? "selected" : ""}>${esc(ns.name)}</option>`).join("")}</select></div><div class="pi2-row"><select class="pi2-inp" id="pi2-drawer-card-select"><option value="" ${!state.cardId ? "selected" : ""}>（不绑定角色卡）</option>${state.cardList.map((m) => `<option value="${esc(m.id)}" ${m.id === state.cardId ? "selected" : ""}>${esc(m.name || "未命名")} (v${m.rev})</option>`).join("")}</select><button type="button" class="pi2-mini" data-pi-act="card-new">+ 新卡</button></div><div class="pi2-row"><button type="button" class="pi2-seg-btn active" data-pi-cmd="/new">+ 新会话</button><button type="button" class="pi2-seg-btn" data-pi-cmd="/form">返回表单</button></div><input type="search" class="pi2-search" id="pi2-sess-search" value="${esc(state.sessionQuery)}" placeholder="搜索会话标题或角色名..." /></div>
         <div class="pi2-seg">${[["all", "全部"], ["unassigned", "未归属"], ["project", "本项目"], ["card", "当前卡"]].map(([k, l]) => `<button type="button" class="pi2-seg-btn ${state.sessionFilter === k ? "active" : ""}" data-pi-sess-filter="${k}">${l}</button>`).join("")}</div>
-        ${filtered.length ? filtered.map((s) => { const isCur = s.id === store.activeSessionId; return `<div class="pi2-list-item" style="${isCur ? "border-color:var(--accent);" : ""}"><div class="pi2-list-main" data-pi-switch-sess="${esc(s.id)}" style="cursor:pointer;"><div class="pi2-list-name">${s.pinned ? "[顶] " : ""}${esc(s.title || "新会话")}</div><div class="pi2-list-sub">${esc(nsNameOf(s.projectId))} · ${esc(cardNameOf(s.cardId))} · ${s.messageCount || 1} 节点</div></div><div style="display:flex;gap:4px;"><button type="button" class="pi2-mini" data-pi-pin-sess="${esc(s.id)}">${s.pinned ? "取消顶" : "置顶"}</button><button type="button" class="pi2-mini" style="color:var(--err);" data-pi-del-sess="${esc(s.id)}">删</button></div></div>`; }).join("") : '<div class="pi2-list-sub" style="text-align:center;padding:16px 0;">暂无匹配会话</div>'}`;
+        <div id="pi2-sess-list" style="display:flex;flex-direction:column;gap:6px;"></div>`;
+      await renderSessionsListOnly();
     }
 
     // Flat Depth-1 3-Tab Settings Bottom Sheet (Zero nested sub-pages, zero host API endpoint duplication)
@@ -2314,12 +2354,12 @@
       "wi-cancel": () => { state.editingWiUid = null; renderAll(); },
       "toggle-vision": async () => { const next = !isVisionActive(); state.visionEnabled = next; state.visionUserOverride = next; await ctx.kv.set("vision_enabled", next); await renderPiSettingsSheet(); },
       "toggle-think-live": async () => { state.showThinking = !state.showThinking; await renderPiSettingsSheet(); renderAll(); },
-      "approve-global-grant": async () => { const g = state.pendingGlobalGrant; if (!g || !ctx.workspaces?.setGrant) return; state.activeProjectGrants = await ctx.workspaces.setGrant(g.projectId || state.activeNsId, g.scope, true); state.pendingGlobalGrant = null; store.appendNode(store.activeSessionId, { role: "system", text: `已永久授权全局${g.scope === "write" ? "写入" : "读取"}权限。` }); renderAll(); },
+      "approve-global-grant": async () => { const g = state.pendingGlobalGrant; if (!g || !ctx.workspaces?.setGrant) return; const targetProj = g.projectId || state.activeNsId; const nextGrants = await ctx.workspaces.setGrant(targetProj, g.scope, true); if (targetProj === state.activeNsId) state.activeProjectGrants = nextGrants; state.pendingGlobalGrant = null; store.appendNode(store.activeSessionId, { role: "system", text: `已永久授权全局${g.scope === "write" ? "写入" : "读取"}权限。` }); renderAll(); },
       "deny-global-grant": () => { state.pendingGlobalGrant = null; renderAll(); },
       "enrich-models-pi": async () => { if (ctx.ai?.enrichModels) { await ctx.ai.enrichModels(); await syncModelFromHost(); await renderPiSettingsSheet(); renderAll(); } },
-      "card-new": async () => { const created = await ctx.cards.create({ name: "新角色" }, "pi-create"); if (state.activeNsId !== "default" && ctx.workspaces?.bindCard) await ctx.workspaces.bindCard(state.activeNsId, created.id); await ctx.ui?.selectCard?.(created.id); const cur = store.getActiveSessionMeta(); if (cur) { cur.cardId = created.id; await store.flushHeadsNow(); } await syncFromKernel(false); await renderSessionsDrawer(); },
-      "ns-create": async () => { const name = String(refs.settingsBody?.querySelector("#pi2-ns-new")?.value || "").trim(); if (ctx.workspaces && name) { await ctx.workspaces.create(name); await renderPiSettingsSheet(); } },
-      "ns-del": async () => { const sel = refs.settingsBody?.querySelector("#pi2-ns-select"); if (ctx.workspaces && sel?.value && sel.value !== "default") { await ctx.workspaces.remove(sel.value); await renderPiSettingsSheet(); } },
+      "card-new": async () => { const created = await ctx.cards.create({ name: "新角色" }, { reason: "pi-create" }); if (state.activeNsId !== "default" && ctx.workspaces?.bindCard) await ctx.workspaces.bindCard(state.activeNsId, created.id); await ctx.ui?.selectCard?.(created.id); const cur = store.getActiveSessionMeta(); if (cur) { cur.cardId = created.id; await store.flushHeadsNow(); } await syncFromKernel(false); await renderSessionsDrawer(); },
+      "ns-create": async () => { const name = String(refs.settingsBody?.querySelector("#pi2-ns-new")?.value || "").trim(); if (ctx.workspaces && name) { await ctx.workspaces.create(name); await syncFromKernel(true); await renderPiSettingsSheet(); } },
+      "ns-del": async () => { const sel = refs.settingsBody?.querySelector("#pi2-ns-select"); if (ctx.workspaces && sel?.value && sel.value !== "default") { await ctx.workspaces.remove(sel.value); await syncFromKernel(true); await renderPiSettingsSheet(); } },
       "ns-add-ref": () => refs.container?.querySelector("#pi2-f-ref")?.click(),
       "skill-toggle-composer": async () => { state.skillComposerOpen = !state.skillComposerOpen; await renderPiSettingsSheet(); },
       "skill-save": async () => { const q = (s) => String(refs.settingsBody?.querySelector(s)?.value || "").trim(); const name = q("#pi2-skill-name"), description = q("#pi2-skill-desc"), body = q("#pi2-skill-body"); if (ctx.skills && name && body) { await ctx.skills.upsert({ name, description, enabled: true, content: body }); state.skillComposerOpen = false; await renderPiSettingsSheet(); } },
@@ -2402,7 +2442,7 @@
     const onInput = (e) => {
       const id = e.target?.id, val = e.target?.value;
       if (id === "pi-input") { state.inputDraft = val; state.slashMenuIdx = 0; renderSlashMenu(); }
-      else if (id === "pi2-sess-search") { state.sessionQuery = val; renderSessionsDrawer(); }
+      else if (id === "pi2-sess-search") { state.sessionQuery = val; renderSessionsListOnly(); }
       else if (id === "pi2-pstack-sample") state.promptStackSample = val;
       else if (id === "pi2-agents-md" || id === "pi2-chat-agents-md") {
         if (state.agentsScope === "global") state.agentsDraftGlobal = val; else if (state.agentsScope === "ns") state.agentsDraftNs = val; else state.agentsDraftCard = val;
@@ -2423,6 +2463,7 @@
         else { state.cardId = null; state.card = null; }
         state.piSessionsOpen = false; renderAll();
       } else if (id === "pi2-model-select" && ctx.ai?.setModel) {
+        state.nativeToolsUnsupported = false;
         await ctx.ai.setModel(e.target.value); await syncModelFromHost(); await renderPiSettingsSheet(); renderAll();
       } else if ((id === "pi2-ns-select" || id === "pi2-drawer-ns-select") && ctx.workspaces) {
         await ctx.workspaces.setActive(e.target.value); await syncFromKernel(true); await renderSessionsDrawer(); await renderPiSettingsSheet();
@@ -2456,9 +2497,12 @@
     const onResize = () => { if (wsCtrl.isActive() && isDesktop() !== state.lastIsDesktop) { state.lastIsDesktop = isDesktop(); renderAll(); } };
     const onPageHide = () => { store.flushHeadsNow().catch(() => {}); };
 
+    let disposed = false;
     document.addEventListener("click", onClick); document.addEventListener("input", onInput); document.addEventListener("change", onChange);
     document.addEventListener("keydown", onKeyDown, true); window.addEventListener("resize", onResize); window.addEventListener("pagehide", onPageHide);
     ctx.registerDisposable(() => {
+      disposed = true;
+      if (rafStreamHandle && typeof cancelAnimationFrame === "function") { cancelAnimationFrame(rafStreamHandle); rafStreamHandle = null; }
       document.removeEventListener("click", onClick); document.removeEventListener("input", onInput); document.removeEventListener("change", onChange);
       document.removeEventListener("keydown", onKeyDown, true); window.removeEventListener("resize", onResize); window.removeEventListener("pagehide", onPageHide);
       state.abortCtrl?.abort(); clearTimeout(state.wiSearchTimer); store.dispose();
@@ -2466,6 +2510,7 @@
 
     Promise.all([ctx.kv.get("agents_md:global"), ctx.kv.get("agents_md"), ctx.kv.get("auto_compact"), ctx.kv.get("vision_enabled"), syncFromKernel(true)])
       .then(([g, leg, ac, vis]) => {
+        if (disposed) return;
         state.agentsGlobal = state.agentsDraftGlobal = typeof g === "string" ? g : (typeof leg === "string" ? leg : "");
         if (typeof ac === "boolean") state.autoCompact = ac;
         if (typeof vis === "boolean") state.visionEnabled = vis;

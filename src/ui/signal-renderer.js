@@ -4,9 +4,10 @@ import { buildCreateCardSystemPrompt, buildDiffCardSystemPrompt } from "../kerne
 import { signal, effect } from "../runtime/signal.js";
 import { fixAndParse, parseFindReplaceDiffs, diffText, compactDiffParts } from "../kernel/patch-engine.js";
 import { parseWorldInfoKeysText, normalizeWorldbookPosition } from "../kernel/compat/worldbook.js";
-import { applySafeRegex } from "../kernel/compat/regex.js";
+import { applySafeRegex, getRegexParts, normalizeRegexModifiers, isPotentiallyUnsafeRegex } from "../kernel/compat/regex.js";
 import { extractCharaDataFromPng, injectCharacterIntoPng } from "../storage/png-chara.js";
-import { searchTavilyWeb, runTavilyActiveToolLoop } from "../features/final-parity-suite.js";
+import { runTavilyActiveToolLoop } from "../features/final-parity-suite.js";
+import { renderUiTemplateString, wrapSandboxPreviewHtml } from "../features/ui-template-engine.js";
 
 const $ = (id) => document.getElementById(id);
 const setT = (id, v) => { const el = $(id); if (el) el.textContent = String(v ?? ""); };
@@ -155,11 +156,15 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
     if (errEl) { errEl.textContent = ""; errEl.style.display = "none"; }
     if (!pattern) return setT("rx-test-count", "请先输入正则表达式");
     try {
-      const flags = getRxModalFlags() || "g";
-      const matches = input.match(new RegExp(pattern, flags.includes("g") ? flags : flags + "g")) || [];
+      const parsed = getRegexParts(pattern);
+      const hasLit = /^\/[\s\S]*\/([gimsuy]*)$/.test(String(pattern).trim());
+      const flags = hasLit ? parsed.flags : (getRxModalFlags() || parsed.flags || "g");
+      const mod = normalizeRegexModifiers(parsed.pattern, flags);
+      if (isPotentiallyUnsafeRegex(mod.pattern)) throw new Error("检测到潜在高回溯风险的正则模式");
+      const matches = input.match(new RegExp(mod.pattern, mod.flags.includes("g") ? mod.flags : mod.flags + "g")) || [];
       setT("rx-test-count", `命中 ${matches.length} 处`);
       if ($("rx-test-result-wrap")) $("rx-test-result-wrap").style.display = "";
-      setT("rx-test-result", input.replace(new RegExp(pattern, flags), replacement));
+      setT("rx-test-result", applySafeRegex(input, { findRegex: pattern, flags, replaceString: replacement, disabled: false }));
     } catch (err) {
       if (errEl) { errEl.textContent = `正则语法错误：${err.message}`; errEl.style.display = ""; }
       setT("rx-test-count", "");
@@ -374,10 +379,13 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
     rowFn: (u, idx) => makeEntryRow({ disabled: u.enabled === false, attr: "editUi", idx, title: u.name || `模板 #${idx + 1}`, sub: u.description || "RP-Hub UI 模板", badge: u.enabled === false ? "停用" : "启用" }),
   });
 
+  let editingWiCardId = null, editingRxCardId = null, editingUiCardId = null;
+
   function openWiEditor(idx) {
     const card = activeCard.peek(), e = card?.data?.worldInfo?.[idx];
     if (!e) return;
     editingWiIndex.set(idx);
+    editingWiCardId = card.id;
     const keysText = Array.isArray(e.keys) ? e.keys.join(", ") : String(e.keyInput || "");
     const norm = normalizeWorldbookPosition(e.position, 1), normPos = String({ before_char: "0", after_char: "1", at_depth: "4" }[norm] ?? norm);
     setT("wi-e-idx", `#${idx + 1}`);
@@ -444,9 +452,10 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
   }
 
   function openRxEditor(idx) {
-    const r = activeCard.peek()?.data?.regexScripts?.[idx];
+    const card = activeCard.peek(), r = card?.data?.regexScripts?.[idx];
     if (!r) return;
     editingRxIndex.set(idx);
+    editingRxCardId = card.id;
     setC("rx-e-disabled", !(r.disabled || r.enabled === false));
     setV("rx-e-name", r.name || r.scriptName || ""); setV("rx-e-find", r.regex || r.findRegex || ""); setV("rx-e-replace", r.replacement ?? r.replaceString ?? "");
     const fl = String(r.flags || "g"), pl = Array.isArray(r.placement) ? r.placement.map(Number) : [2], md = !!(r.markdownOnly ?? r.markdown_only);
@@ -459,9 +468,10 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
   }
 
   function openUiEditor(idx) {
-    const u = activeCard.peek()?.data?.uiTemplates?.[idx];
+    const card = activeCard.peek(), u = card?.data?.uiTemplates?.[idx];
     if (!u) return;
     editingUiIndex.set(idx);
+    editingUiCardId = card.id;
     const varsObj = u.initialVariableState || u.variableState || {};
     setT("ui-e-idx", `#${idx + 1}`); setC("ui-e-enabled", u.enabled !== false); setV("ui-e-name", u.name || "");
     setV("ui-e-scope", u.scope === "global" ? "global" : "character"); setV("ui-e-placement", u.placement === "top" ? "top" : "bottom");
@@ -642,6 +652,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
 
   async function handleSendAi() {
     if (aiAbort) { aiAbort.abort(); aiAbort = null; return toast("已中断当前 AI 生成", "info"); }
+    await flushPendingFieldCommit();
     const cur = activeCard.peek();
     if (!cur) return;
     const isDiff = mode.peek() === "diff", inp = isDiff ? $("prompt-diff") : $("prompt-create"), q = String(inp?.value || "").trim();
@@ -740,6 +751,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
         syncInputValue($("s-mb"), cfg.model);
       }
       for (const [id, k] of [["s-key", "apiKey"], ["s-img-key", "imgKey"], ["s-tool-tavily-key", "tavilyKey"], ["s-ext-key", "extKey"]]) syncInputValue($(id), secs[k] || "");
+      setC("s-tool-web-enabled", !!cfg.webEnabled);
       renderPluginList(); openModal("modal-settings");
     },
     "close-settings": async (btn) => {
@@ -748,7 +760,8 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
       for (const [k, v] of Object.entries(nextSecs)) v ? kernel.vault.set(k, v) : kernel.vault.delete?.(k);
       await kernel.kv.set("secrets", "keys", nextSecs);
       const prev = aiConfigSignal.peek(), urlVal = $("s-url")?.value?.trim(), modelVal = $("s-mb")?.value?.trim();
-      const nextCfg = { ...prev, baseUrl: urlVal !== undefined ? urlVal : prev.baseUrl, model: modelVal || prev.model };
+      const webEnabled = $("s-tool-web-enabled") ? !!$("s-tool-web-enabled").checked : !!prev.webEnabled;
+      const nextCfg = { ...prev, baseUrl: urlVal !== undefined ? urlVal : prev.baseUrl, model: modelVal || prev.model, webEnabled };
       aiConfigSignal.set(nextCfg); await kernel.kv.set("ai", "config", nextCfg);
       const mb = btn.closest(".modal-backdrop"); mb ? mb.classList.remove("open") : closeModal();
     },
@@ -789,7 +802,16 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
       document.querySelectorAll("[data-action='ui-mode']").forEach((el) => el.classList.toggle("active", el.dataset.val === v));
       for (const [id, show] of [["ui-target-wrap", v === "diff"], ["ui-source-wrap", v === "fromHtml" || v === "html"]]) if ($(id)) { $(id).classList.toggle("hidden", !show); $(id).style.display = show ? "" : "none"; }
     },
-    "preview-ui-editor": () => { const pv = $("preview-frame") || document.querySelector("#modal-preview iframe"); if (pv) pv.srcdoc = $("ui-e-html")?.value || "<p style='padding:16px;font-family:sans-serif'>空模板预览</p>"; openModal("modal-preview"); },
+    "preview-ui-editor": () => {
+      const pv = $("preview-frame") || document.querySelector("#modal-preview iframe");
+      if (pv) {
+        let vars = { char: activeCard.peek()?.data?.name || "角色", user: "用户" };
+        try { const parsed = JSON.parse($("ui-e-vars")?.value?.trim() || "{}"); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) vars = { ...vars, ...parsed }; } catch {}
+        const rawHtml = $("ui-e-html")?.value || "<p style='padding:16px;font-family:sans-serif'>空模板预览</p>";
+        pv.srcdoc = wrapSandboxPreviewHtml(renderUiTemplateString(rawHtml, vars));
+      }
+      openModal("modal-preview");
+    },
     "del-ui-editor": makeDelEditor(editingUiIndex, "uiTemplates", "del-ui", " UI 模板", "modal-ui"),
     "del-wi-editor": makeDelEditor(editingWiIndex, "worldInfo", "del-wi", "世界书条目", "modal-wi"),
     "del-rx-editor": makeDelEditor(editingRxIndex, "regexScripts", "del-rx", "正则脚本", "modal-rx"),
@@ -800,6 +822,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
     "pick-avatar": () => $("f-avatar")?.click(),
     "backup-import": () => $("f-backup")?.click(),
     "backup-export": async () => {
+      await flushPendingFieldCommit();
       const metas = await kernel.cards.listMeta(), chars = [], charAvatars = [], avatars = {}, snapshots = {}, snapshotsByIndex = {};
       const u8ToB64 = (u8) => { let bin = ""; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode(...u8.subarray(i, Math.min(i + 0x8000, u8.length))); return btoa(bin); };
       for (let i = 0; i < metas.length; i++) {
@@ -817,8 +840,9 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
       downloadBlob(new Blob([JSON.stringify({ version: 4, exportedAt: Date.now(), characters: chars, charAvatars, avatars, snapshotsByIndex, snapshots, kv: kvDump }, null, 2)], { type: "application/json" }), "char-workshop-2-full-backup.json");
       toast(`已导出全量备份（${chars.length} 角色 + 头像/快照/模板/插件，已自动剔除密钥）`, "success");
     },
-    "export-json": async () => { const cur = activeCard.peek(); if (!cur) return; downloadBlob(new Blob([JSON.stringify((await kernel.cards.exportRphub(cur.id)).payload, null, 2)], { type: "application/json" }), `${cur.data.name || "character"}.json`); toast("已导出 RP-Hub/V3 兼容 JSON", "success"); },
+    "export-json": async () => { await flushPendingFieldCommit(); const cur = activeCard.peek(); if (!cur) return; downloadBlob(new Blob([JSON.stringify((await kernel.cards.exportRphub(cur.id)).payload, null, 2)], { type: "application/json" }), `${cur.data.name || "character"}.json`); toast("已导出 RP-Hub/V3 兼容 JSON", "success"); },
     "export-png": async () => {
+      await flushPendingFieldCommit();
       const cur = activeCard.peek();
       if (!cur?.avatarHash) return toast("请先上传一张 PNG 头像", "error");
       const rawBytes = await readBlobBytes(cur.avatarHash);
@@ -833,7 +857,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
     }, "已新建世界书条目"),
     "close-wi": async () => {
       const idx = editingWiIndex.peek();
-      if (idx >= 0) {
+      if (idx >= 0 && (!editingWiCardId || editingWiCardId === activeCard.peek()?.id)) {
         await commitActive("edit-wi", (d) => {
           const item = d.worldInfo?.[idx];
           if (!item) return false;
@@ -855,7 +879,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
     "add-rx": async () => { const u = await commitActive("add-rx", (d) => { d.regexScripts = [...(d.regexScripts || []), { name: `新正则 ${(d.regexScripts?.length || 0) + 1}`, regex: "", flags: "g", replacement: "", enabled: true }]; }); if (u) openRxEditor(u.data.regexScripts.length - 1); },
     "close-rx": async () => {
       const idx = editingRxIndex.peek();
-      if (idx >= 0) {
+      if (idx >= 0 && (!editingRxCardId || editingRxCardId === activeCard.peek()?.id)) {
         await commitActive("edit-rx", (d) => {
           const r = d.regexScripts?.[idx];
           if (!r) return false;
@@ -874,7 +898,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
     "add-ui": async () => { const u = await commitActive("add-ui", (d) => { d.uiTemplates = [...(d.uiTemplates || []), { name: `新模板 ${(d.uiTemplates?.length || 0) + 1}`, html: "", enabled: true }]; }); if (u) openUiEditor(u.data.uiTemplates.length - 1); },
     "close-ui": async () => {
       const idx = editingUiIndex.peek();
-      if (idx >= 0) {
+      if (idx >= 0 && (!editingUiCardId || editingUiCardId === activeCard.peek()?.id)) {
         await commitActive("edit-ui", (d) => {
           const u = d.uiTemplates?.[idx];
           if (!u) return false;
@@ -1081,10 +1105,8 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, per
     const dx = x - swipeStartX;
     if ((swipeMode === "open" && dx > 55) || (swipeMode === "close" && dx < -55)) { suppressSwipeClick = true; drawerOpen.set(swipeMode === "open"); setTimeout(() => { suppressSwipeClick = false; }, 120); }
   };
-  document.addEventListener("touchstart", (e) => { if (e.touches?.[0]) onSwipeStart(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
-  document.addEventListener("touchend", (e) => { if (e.changedTouches?.[0]) onSwipeEnd(e.changedTouches[0].clientX, e.changedTouches[0].clientY); }, { passive: true });
-  document.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch" || e.button === 0) onSwipeStart(e.clientX, e.clientY); }, { passive: true });
-  document.addEventListener("pointerup", (e) => onSwipeEnd(e.clientX, e.clientY), { passive: true });
+  document.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") onSwipeStart(e.clientX, e.clientY); }, { passive: true });
+  document.addEventListener("pointerup", (e) => { if (e.pointerType === "touch") onSwipeEnd(e.clientX, e.clientY); }, { passive: true });
 
   const scheduleKernelSync = () => {
     clearTimeout(syncTimer);

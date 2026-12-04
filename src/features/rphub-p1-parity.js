@@ -111,9 +111,15 @@ export function mountRphubP1Parity({ kernel, ui, aiConfigSignal }) {
   const progExpand = byId("core2-progress-expand");
   progExpand?.addEventListener("click", () => {
     const expanded = progExpand.getAttribute("aria-expanded") === "true";
-    progExpand.setAttribute("aria-expanded", String(!expanded));
-    progExpand.textContent = expanded ? "展开" : "收起";
-    if (byId("core2-progress-panel")) byId("core2-progress-panel").style.maxHeight = expanded ? "120px" : "360px";
+    const nextExpanded = !expanded;
+    progExpand.setAttribute("aria-expanded", String(nextExpanded));
+    progExpand.textContent = nextExpanded ? "收起" : "展开";
+    const panel = byId("core2-progress-panel");
+    if (panel) {
+      panel.classList.toggle("hidden", !nextExpanded);
+      panel.hidden = !nextExpanded;
+      panel.style.maxHeight = nextExpanded ? "360px" : "120px";
+    }
   });
 
   if (typeof window !== "undefined" && window.parent && window.parent !== window) {
@@ -169,7 +175,12 @@ export function mountRphubP1Parity({ kernel, ui, aiConfigSignal }) {
     const saveExt = () => kernel.kv.set("ext_api", "config", { reuse: extReuse ? extReuse.checked : true, url: extUrl?.value || "", model: extModel?.value || "" });
     if (extReuse) {
       extReuse.checked = extSaved.reuse !== false;
-      const syncVis = () => { if (extUrl) extUrl.disabled = extReuse.checked; if (extModel) extModel.disabled = extReuse.checked; };
+      const syncVis = () => {
+        if (extUrl) extUrl.disabled = extReuse.checked;
+        if (extModel) extModel.disabled = extReuse.checked;
+        const customBox = byId("s-ext-custom");
+        if (customBox) { customBox.classList.toggle("hidden", extReuse.checked); customBox.hidden = extReuse.checked; }
+      };
       syncVis();
       extReuse.addEventListener("change", () => { syncVis(); saveExt(); ui.toast(extReuse.checked ? "提取模型已复用主 API" : "已启用独立提取 API"); });
     }

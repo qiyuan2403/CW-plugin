@@ -1,4 +1,5 @@
 import { esc } from "../kernel/esc.js";
+import { simulateCardWorldbook } from "../kernel/card-verifier.js";
 
 const POS_LABELS = { "0": "角色前", "1": "角色后", "4": "按深度", system_top: "系统顶", global_note: "全局备注", user_top: "用户顶", assistant_top: "AI顶" };
 const POS_ORDER = ["system_top", "global_note", "0", "1", "4", "user_top", "assistant_top"];
@@ -127,31 +128,14 @@ export function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCo
   function runTriggerSim() {
     const entries = getEntries(), ctxText = modal.querySelector("#tr-ctx")?.value || "", allowRec = modal.querySelector("#tr-rec")?.checked !== false, out = modal.querySelector("#tr-out");
     if (!out) return;
-    const hitMap = new Map();
-    let scanText = ctxText.toLowerCase();
-    for (let pass = 0; pass < (allowRec ? 3 : 1); pass++) {
-      let added = 0;
-      const nextAdditions = [];
-      entries.forEach((e, idx) => {
-        if ((pass > 0 && e.excludeRecursion) || hitMap.has(idx) || e.enabled === false) return;
-        let matched = false;
-        if (e.constant) { hitMap.set(idx, { entry: e, idx, reason: "常驻", matchedKeys: [] }); matched = true; }
-        else {
-          const keys = (Array.isArray(e.keys) ? e.keys : []).map((k) => String(k || "").trim()).filter(Boolean);
-          const matchedKeys = keys.filter((k) => scanText.includes(k.toLowerCase()));
-          const sec = (Array.isArray(e.keysecondary) && e.keysecondary.length ? e.keysecondary : (Array.isArray(e.secondary_keys) ? e.secondary_keys : [])).map((k) => String(k || "").trim()).filter(Boolean);
-          if (matchedKeys.length && !(e.selective && sec.length && !sec.some((k) => scanText.includes(k.toLowerCase()))) && !(e.useProbability !== false && Number(e.probability ?? 100) < 100 && Math.random() * 100 > Number(e.probability))) {
-            hitMap.set(idx, { entry: e, idx, reason: pass > 0 ? `递归第${pass}层` : "关键词命中", matchedKeys });
-            matched = true;
-          }
-        }
-        if (matched) { added++; if (allowRec && !e.preventRecursion) nextAdditions.push(String(e.content || "").toLowerCase()); }
-      });
-      if (nextAdditions.length) scanText += "\n" + nextAdditions.join("\n");
-      if (!added) break;
-    }
-    const hits = [...hitMap.values()].sort((a, b) => Number(a.entry.order ?? 100) - Number(b.entry.order ?? 100));
-    const totalChars = hits.reduce((s, h) => s + String(h.entry.content || "").length, 0);
+    const sim = simulateCardWorldbook({ worldInfo: entries }, ctxText, { allowRecursion: allowRec, maxPasses: allowRec ? 3 : 1 });
+    const hits = sim.hits.map((h) => ({
+      entry: entries[h.index] || {},
+      idx: h.index,
+      reason: h.reason === "constant" ? "常驻" : h.reason === "keyword" ? "关键词命中" : `递归第${h.pass}层`,
+      matchedKeys: h.matchedKeys || [],
+    }));
+    const totalChars = sim.totalChars;
     lastSimOutput = hits.map((h) => `[${h.entry.comment || "未命名"}]\n${h.entry.content || ""}`).join("\n\n");
     out.innerHTML = !hits.length
       ? `<div style="padding:14px;border:1px solid var(--bd);border-radius:var(--r-md);color:var(--tx3);font-size:13px;">未触发任何条目（共扫描 ${entries.length} 条）。</div>`

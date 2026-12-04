@@ -42,5 +42,6 @@ export function mountUxPolish({ kernel, ui }) {
   favEl?.addEventListener("change", () => commitField("fav", !!favEl.checked, "field-fav"));
 
   kernel.events.on("card:committed", () => syncExtras(ui.getActiveCard()));
+  kernel.events.on("card:selected", () => setTimeout(() => syncExtras(ui.getActiveCard()), 20));
   setTimeout(() => syncExtras(ui.getActiveCard()), 150);
 }

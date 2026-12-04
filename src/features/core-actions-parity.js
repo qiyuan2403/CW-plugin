@@ -156,17 +156,29 @@ export function mountCoreActionsParity({ kernel, ui, aiConfigSignal }) {
     "gen-ui": async () => {
       const card = ui.getActiveCard();
       if (!card) return;
+      const userPrompt = byId("ui-prompt")?.value?.trim() || "";
+      const sourceHtml = byId("ui-source-html")?.value?.trim() || "";
+      const activeMode = document.querySelector("[data-action='ui-mode'].active")?.dataset?.val || "create";
+      const targetIdx = Number(byId("ui-target")?.value);
+      const existing = Number.isInteger(targetIdx) && targetIdx >= 0 ? card.data.uiTemplates?.[targetIdx] : null;
+      const reqParts = [
+        `为角色「${card.data.name || "角色"}」生成一个主题匹配的状态栏卡片。`,
+        `角色描述：${String(card.data.description || "").slice(0, 300)}`,
+        userPrompt ? `用户具体需求：${userPrompt}` : "",
+        activeMode === "diff" && existing ? `待修改原模板「${existing.name || ""}」：\n${String(existing.htmlTemplate || existing.html || "").slice(0, 2000)}` : "",
+        (activeMode === "fromHtml" || activeMode === "html") && sourceHtml ? `参考 HTML 结构：\n${sourceHtml.slice(0, 2000)}` : "",
+      ].filter(Boolean).join("\n\n");
       try {
         ui.toast("正在调用 AI 生成 UI 模板...");
         const resp = await kernel.ai.invoke({
           stream: false,
           messages: [
             { role: "system", content: "你是 RP-Hub 角色状态栏 UI 模板设计师。只输出一段紧凑干净的 HTML+内联CSS 代码，包含 {{char}} 与状态数值展示。" },
-            { role: "user", content: `为角色「${card.data.name || "角色"}」生成一个主题匹配的状态栏卡片。描述：${String(card.data.description || "").slice(0, 300)}` },
+            { role: "user", content: reqParts },
           ],
         });
         const html = String(resp.output || resp.text || "").trim().replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/i, "");
-        await appendToCardArray("uiTemplates", [normalizeUiTemplate({ id: `ui_${Date.now()}`, name: "AI 状态栏模板", htmlTemplate: html, description: "AI 生成", enabled: true })], "ai-gen-ui", "已生成并添加 UI 模板", card.id);
+        await appendToCardArray("uiTemplates", [normalizeUiTemplate({ id: `ui_${Date.now()}`, name: userPrompt ? userPrompt.slice(0, 18) : "AI 状态栏模板", htmlTemplate: html, description: "AI 生成", enabled: true })], "ai-gen-ui", "已生成并添加 UI 模板", card.id);
       } catch (err) { ui.toast("UI 生成失败：" + err.message, "err"); }
     },
     "ui-analyze-now": () => {
@@ -177,7 +189,12 @@ export function mountCoreActionsParity({ kernel, ui, aiConfigSignal }) {
       if (byId("ui-e-vars")) byId("ui-e-vars").value = JSON.stringify({ char: ui.getActiveCard()?.data?.name || "角色", user: "旅行者", hp: 100, mood: "平静" }, null, 2);
       ui.toast("已自动填充示例预览变量");
     },
-    "preview-mode": (el) => { const f = document.querySelector("#modal-preview iframe, #ui-pv-frame"); if (f) f.style.maxWidth = el.dataset.mode === "mobile" ? "390px" : "100%"; },
+    "preview-mode": (el) => {
+      const val = el.dataset.mode || el.dataset.val || "desktop";
+      const f = document.querySelector("#modal-preview iframe, #ui-pv-frame");
+      if (f) f.style.maxWidth = (val === "mobile" || val === "original") ? "390px" : "100%";
+      document.querySelectorAll("[data-action='preview-mode']").forEach((b) => b.classList.toggle("active", b === el));
+    },
     "add-fw": async () => {
       const name = byId("s-fw-name")?.value?.trim() || `预设集 ${frameworks.length + 1}`;
       const fw = { id: `fw_${Date.now()}`, name, items: [] };
@@ -216,8 +233,21 @@ export function mountCoreActionsParity({ kernel, ui, aiConfigSignal }) {
     },
     "pe-restore": () => { const cIn = byId("pe-content"); if (cIn) cIn.value = makeDefaultFrameworks()[0].items[0]?.content || ""; ui.toast("已恢复默认内容"); },
     "pe-target": (el) => { const it = currentFw()?.items?.[editingPresetIdx]; if (it) it.target = el.dataset.val || "gen"; },
-    "preset-sub": (el) => { if (el.dataset.target) byId(el.dataset.target)?.classList.toggle("open"); },
-    "ext-sub": (el) => { if (el.dataset.target) byId(el.dataset.target)?.classList.toggle("open"); },
+    "preset-sub": (el) => {
+      const val = el.dataset.target || el.dataset.val;
+      document.querySelectorAll("[data-action='preset-sub']").forEach((b) => b.classList.toggle("active", b === el));
+      if (val && byId(val)) byId(val).classList.toggle("open");
+      else if (val) {
+        const listEl = byId("preset-list"), fwEl = byId("s-fw-wrap") || byId("preset-fw-wrap");
+        if (listEl) listEl.classList.toggle("hidden", val === "manage");
+        if (fwEl) fwEl.classList.toggle("hidden", val !== "manage");
+      }
+    },
+    "ext-sub": (el) => {
+      const val = el.dataset.target || el.dataset.val;
+      document.querySelectorAll("[data-action='ext-sub']").forEach((b) => b.classList.toggle("active", b === el));
+      if (val && byId(val)) byId(val).classList.toggle("open");
+    },
     "add-ext-prompt": async () => { extPrompts.push({ id: `ext_${Date.now()}`, name: `提取提示词 ${extPrompts.length + 1}`, enabled: true, content: "" }); await kernel.kv.set("presets", "ext_prompts", extPrompts); renderExtPrompts(); ui.toast("已添加提取提示词"); },
     "add-profile": async () => {
       const name = prompt("输入新配置名称：", `配置 ${profiles.length + 1}`);
