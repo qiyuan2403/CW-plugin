@@ -121,7 +121,7 @@ test("DeepAudit-6: Static guards for ObjectURL coalescing, serialized Pi saveTre
   assert.ok(sr.includes("__cwPreviewUrl"), "import preview modal must track and revoke preview objectURL");
 
   const pi = fs.readFileSync("CW-plugin/pi-harness-plugin.js", "utf-8");
-  assert.ok(pi.includes("treeSaveQueue"), "pi-harness saveTree must serialize writes");
+  assert.ok(pi.includes("kvQueue") && pi.includes("const enqueue ="), "pi-harness store must serialize KV writes");
   assert.ok(!pi.includes("rawResult: JSON.stringify(result), statusText:"), "tool nodes must not triple-store rawResult alongside llmContent+uiDetails");
 
   const ca = fs.readFileSync("src/features/core-actions-parity.js", "utf-8");

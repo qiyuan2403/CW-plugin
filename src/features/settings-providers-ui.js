@@ -5,7 +5,7 @@ import { renderUiTemplateString, wrapSandboxPreviewHtml } from "./ui-template-en
 
 export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal }) {
   let providers = [], activeProviderIdx = 0;
-  const byId = (id) => document.getElementById(id);
+  const byId = (id) => (typeof document !== "undefined" ? document.getElementById(id) : null);
 
   const renderModelCapPanel = () => {
     const cfg = aiConfigSignal() || {};
@@ -70,9 +70,11 @@ export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal }
     }
   });
 
-  window.addEventListener("message", (ev) => {
-    if (ev?.data?.type === "cw-ui-trigger-slash" && ev.data.command) ui.toast(`UI 模板触发指令：${String(ev.data.command).slice(0, 60)}`, "info");
-  });
+  if (typeof window !== "undefined") {
+    window.addEventListener("message", (ev) => {
+      if (ev?.data?.type === "cw-ui-trigger-slash" && ev.data.command) ui.toast(`UI 模板触发指令：${String(ev.data.command).slice(0, 60)}`, "info");
+    });
+  }
 
   document.addEventListener("click", async (e) => {
     const act = e.target.closest("[data-action]")?.dataset.action;

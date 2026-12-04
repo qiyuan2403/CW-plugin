@@ -68,7 +68,7 @@ export async function sha256Hex(input) {
   return sha256PureJs(bytes);
 }
 
-const sortSnaps = (arr) => arr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.rev || 0) - (a.rev || 0));
+const sortSnaps = (arr) => arr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.rev || 0) - (a.rev || 0) || (b.deltaV2?.seq ?? -1) - (a.deltaV2?.seq ?? -1));
 const sortMetas = (arr) => arr.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || (b.rev || 0) - (a.rev || 0) || String(a.id).localeCompare(String(b.id)));
 
 export function createDexieStorageHAL(db) {
@@ -153,7 +153,12 @@ export function createMemoryStorageHAL() {
       let best = null;
       for (const s of snapshots.values()) {
         if (s.cardId !== cardId) continue;
-        if (!best || (s.createdAt || 0) > (best.createdAt || 0) || ((s.createdAt || 0) === (best.createdAt || 0) && (s.rev || 0) > (best.rev || 0))) best = s;
+        if (!best
+          || (s.createdAt || 0) > (best.createdAt || 0)
+          || ((s.createdAt || 0) === (best.createdAt || 0) && (s.rev || 0) > (best.rev || 0))
+          || ((s.createdAt || 0) === (best.createdAt || 0) && (s.rev || 0) === (best.rev || 0) && (s.deltaV2?.seq ?? -1) > (best.deltaV2?.seq ?? -1))) {
+          best = s;
+        }
       }
       return best ? cloneVal(best) : null;
     },

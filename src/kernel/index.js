@@ -8,7 +8,7 @@ import { simulateCardWorldbook, verifyCardDomain, simulateRegexPipeline, assembl
 import { createRphubSourceIndex } from "./rphub-source-index.js";
 import { createWorkspaceNamespaceStore, createMarkdownSkillsStore } from "./workspace-ns.js";
 import { hydrateMerkleManifest, diffMerkleManifests } from "./merkle-store.js";
-import { buildDeltaSnapshot, hydrateDeltaSnapshots, measureDeltaSnapshotBytes, diffCardStates } from "./delta-store.js";
+import { buildDeltaSnapshot, sealDeltaSnapshot, hydrateDeltaSnapshots, measureDeltaSnapshotBytes, diffCardStates } from "./delta-store.js";
 import { createIncrementalSearchIndex, tokenizeForIndex } from "./search-index.js";
 import { resolveModelMeta, mergeModelMeta, enrichModelsFromRemoteCatalogs } from "../runtime/model-catalog.js";
 import { createMemoryStorageHAL } from "../storage/dexie-schema.js";
@@ -103,16 +103,26 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     return rawSnap;
   }
 
-  async function nextDeltaSeq(cardId) {
-    const latest = storage.getLatestSnapshot ? await storage.getLatestSnapshot(cardId) : (await storage.listSnapshots(cardId))[0];
-    const base = latest?.deltaV2?.seq ?? (deltaSeqByCard.has(cardId) ? deltaSeqByCard.get(cardId) - 1 : -1);
-    const seq = base + 1;
+  async function nextDeltaSeq(cardId, prefetchedLatest = undefined) {
+    const latest = prefetchedLatest !== undefined
+      ? prefetchedLatest
+      : (storage.getLatestSnapshot ? await storage.getLatestSnapshot(cardId) : (await storage.listSnapshots(cardId))[0]);
+    let maxSeq = deltaSeqByCard.has(cardId) ? deltaSeqByCard.get(cardId) - 1 : -1;
+    if (latest?.deltaV2 && typeof latest.deltaV2.seq === "number") {
+      if (latest.deltaV2.seq > maxSeq) maxSeq = latest.deltaV2.seq;
+    } else if (latest && !deltaSeqByCard.has(cardId)) {
+      const all = await storage.listSnapshots(cardId);
+      for (const s of all) {
+        if (s?.deltaV2 && typeof s.deltaV2.seq === "number" && s.deltaV2.seq > maxSeq) maxSeq = s.deltaV2.seq;
+      }
+    }
+    const seq = maxSeq + 1;
     deltaSeqByCard.set(cardId, seq + 1);
     return seq;
   }
 
-  async function prepareDeltaSnapshot(cardId, rev, avatarHash, prevData, nextData, reason = "auto", forceCheckpoint = false, knownSeq = null) {
-    const seq = knownSeq !== null ? (deltaSeqByCard.set(cardId, knownSeq + 1), knownSeq) : await nextDeltaSeq(cardId);
+  async function prepareDeltaSnapshot(cardId, rev, avatarHash, prevData, nextData, reason = "auto", forceCheckpoint = false, knownSeq = null, prefetchedLatest = undefined) {
+    const seq = knownSeq !== null ? (deltaSeqByCard.set(cardId, knownSeq + 1), knownSeq) : await nextDeltaSeq(cardId, prefetchedLatest);
     return buildDeltaSnapshot({
       id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "",
       prevData, nextData, forceCheckpoint, seq,
@@ -141,13 +151,12 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
       err.code = "REV_CONFLICT";
       throw err;
     }
-    inHookCards.add(id);
     let hookCtx;
-    try {
-      hookCtx = await bus.runHooks("beforeCommit", { id, prev: structuredClone(curShard.data), next: structuredClone(nextData), reason });
-    } finally {
-      inHookCards.delete(id);
-    }
+    hookCtx = await bus.runHooks(
+      "beforeCommit",
+      { id, prev: structuredClone(curShard.data), next: structuredClone(nextData), reason },
+      { onBeforeInvoke: () => inHookCards.add(id), onAfterInvoke: () => inHookCards.delete(id) }
+    );
     const finalAvatarHash = avatarHash !== undefined ? avatarHash : (curMeta.avatarHash || "");
     if (finalAvatarHash === (curMeta.avatarHash || "") && deepEqualCardData(curShard.data, hookCtx.next)) {
       return wrapCardRecord(id, curMeta, curShard.data);
@@ -163,6 +172,12 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     if (wantSnapshot) {
       storedSnap = await prepareDeltaSnapshot(id, nextRev, finalAvatarHash, curShard.data, hookCtx.next, reason, false);
       snapshot = { ...storedSnap, data: structuredClone(hookCtx.next) };
+    } else {
+      // Seal latest open reverse-delta snapshot on divergence so ordinary edits / rollbacks never corrupt history
+      const latest = storage.getLatestSnapshot ? await storage.getLatestSnapshot(id) : (await storage.listSnapshots(id))[0];
+      if (latest?.deltaV2 && !latest.deltaV2.checkpoint && latest.rev === curMeta.rev) {
+        storedSnap = await sealDeltaSnapshot(latest, curShard.data);
+      }
     }
     if (typeof storage.putCardWithSnapshotAtomic === "function") {
       await storage.putCardWithSnapshotAtomic(meta, shard, storedSnap);
@@ -300,13 +315,13 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
       const cur = await readFullCardUnlocked(cardId);
       return cur ? createSnapshotFromState(cardId, cur.rev, cur.avatarHash, cur.data, reason) : null;
     }),
-    list: async (cardId) => {
+    list: (cardId) => withCardLock(cardId, async () => {
       const [curShard, raw] = await Promise.all([storage.getShard(cardId), storage.listSnapshots(cardId)]);
       const deltaMap = await hydrateDeltaSnapshots(curShard?.data || null, raw);
       return Promise.all(raw.map((item) => hydrateSnapshot(item, deltaMap)));
-    },
+    }),
     listMetaOnly: (cardId) => storage.listSnapshots(cardId),
-    async diff(cardId, snapIdA, snapIdB) {
+    diff: (cardId, snapIdA, snapIdB) => withCardLock(cardId, async () => {
       const [a, b] = await Promise.all([storage.getSnapshot(snapIdA), storage.getSnapshot(snapIdB)]);
       if (!a || !b || a.cardId !== cardId || b.cardId !== cardId) throw new Error("Snapshot not found");
       if (a.merkle && b.merkle) return diffMerkleManifests(a.merkle, b.merkle);
@@ -314,7 +329,7 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
       const deltaMap = await hydrateDeltaSnapshots(curShard?.data || null, raw);
       const [ha, hb] = await Promise.all([hydrateSnapshot(a, deltaMap), hydrateSnapshot(b, deltaMap)]);
       return diffCardStates(ha.data, hb.data);
-    },
+    }),
     async rollback(cardId, snapId) {
       const res = await withCardLock(cardId, async () => {
         const [current, rawSnap] = await Promise.all([readFullCardUnlocked(cardId), storage.getSnapshot(snapId)]);

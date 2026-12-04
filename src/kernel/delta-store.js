@@ -146,6 +146,19 @@ export async function buildDeltaSnapshot({ id, cardId, rev, reason = "auto", ava
   };
 }
 
+export async function sealDeltaSnapshot(snap, stateData) {
+  if (!snap?.deltaV2 || snap.deltaV2.checkpoint) return snap;
+  const checkpointPayload = await compressJsonPayload(stateData);
+  return {
+    ...snap,
+    deltaV2: {
+      ...snap.deltaV2,
+      kind: "checkpoint",
+      checkpoint: checkpointPayload,
+    },
+  };
+}
+
 export async function hydrateDeltaSnapshots(headData, rawSnapshotsDesc = []) {
   // rawSnapshotsDesc is sorted newest-first (as returned by storage.listSnapshots)
   const deltaItems = rawSnapshotsDesc.filter((s) => s?.deltaV2);

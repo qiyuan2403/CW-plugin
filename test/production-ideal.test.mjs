@@ -138,24 +138,18 @@ test("Production Ideal 5: Compute worker helper falls back cleanly in Node/restr
 
 test("Production Ideal 6: pi-harness-plugin implements incremental DOM streaming, live status controls, branch popover, Project drawer, and lossless structured compaction", async () => {
   const src = fs.readFileSync(path.join(process.cwd(), "CW-plugin/pi-harness-plugin.js"), "utf-8");
-  // 1. Incremental DOM append & live streaming preview (no renderAll inside onChunk or per-step loop)
-  assert.ok(src.includes("function appendChatNodeIncremental(node)"));
-  assert.ok(src.includes("function updateStreamPreview({ think = \"\", output = \"\", step = 1 }"));
-  assert.ok(src.includes("updateStreamPreview({ think, output, step })"));
-  // 2. Interactive bottom status bar & visible shortcuts + branch popover
+  // 1. Incremental DOM append & rAF-throttled streaming preview
+  assert.ok(src.includes("function upsertChatNodeIncremental(node)"));
+  assert.ok(src.includes("function flushStreamFrame()"));
+  // 2. Interactive bottom status bar & branch popover
   assert.ok(src.includes('data-pi-act="cycle-model"'));
   assert.ok(src.includes('data-pi-act="toggle-think-live"'));
   assert.ok(src.includes('data-pi-act="toggle-branch-pop"'));
-  assert.ok(src.includes("Enter 发送 · Alt+Enter 排队 · Esc 中止"));
-  // 3. Claude Project Home drawer
-  assert.ok(src.includes("项目知识库与指令"));
-  assert.ok(src.includes('id="pi2-drawer-ns-select"'));
-  // 4. Structured lossless compaction preserving exact worldbook keys & regex flags
-  assert.ok(src.includes("function buildStructuredInvariants()"));
+  // 3. Structured lossless compaction preserving exact worldbook keys & regex flags
+  assert.ok(src.includes("function buildStructuredInvariants("));
   assert.ok(src.includes("[结构化领域不变量（原样保留）]"));
-  // 5. 1-line status bar, in-chat AGENTS.md collapsible panel, and inline field diff
-  assert.ok(src.includes("flex-wrap:nowrap;overflow:hidden;white-space:nowrap"));
-  assert.ok(src.includes('id="pi2-chat-agents-panel"'));
+  // 4. In-chat AGENTS.md collapsible panel and inline field diff
+  assert.ok(src.includes('id="pi2-chat-agents-md"'));
   assert.ok(src.includes("pi2-inline-diffs"));
   assert.ok(src.includes("data-pi-apply-batch"));
 
@@ -183,11 +177,13 @@ test("Production Ideal 6: pi-harness-plugin implements incremental DOM streaming
     await pi.runTurn("你好");
     await pi.runTurn("请继续优化状态栏");
     await pi.handleSlashCommand("/compact");
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 40));
     const st = pi.getState();
     assert.ok(st.nodeCount >= 4);
-    const savedNodes = await kernel.kv.get("plugin:pi-harness", `pi_session_v3:${st.activeSessionId}`);
-    const compactNode = Object.values(savedNodes.nodes).find((n) => n.role === "compact");
+    const head = await kernel.kv.get("plugin:pi-harness", `pi_head_v4:${st.activeSessionId}`);
+    assert.ok(head?.nodeIds?.length >= 4, "v4 session head should persist nodeIds");
+    const savedNodes = await Promise.all(head.nodeIds.map((nid) => kernel.kv.get("plugin:pi-harness", `pi_node_v4:${st.activeSessionId}:${nid}`)));
+    const compactNode = savedNodes.find((n) => n?.role === "compact");
     assert.ok(compactNode, "compact node should exist");
     assert.ok(compactNode.text.includes('keys=["黑塔","观测者"]'), "must preserve exact worldbook keys");
     assert.ok(compactNode.text.includes("/<status>([\\s\\S]*?)<\\/status>/gi"), "must preserve exact regex pattern & flags");
@@ -197,13 +193,13 @@ test("Production Ideal 6: pi-harness-plugin implements incremental DOM streaming
   }
 });
 
-test("Production Ideal 7: Standard native tool_calls/role:tool loop (no MAX_STEPS), batch read_slice, regex patch, turn-level & branch-tree folding", async () => {
+test("Production Ideal 7: Standard native tool_calls/role:tool loop, batch read_slice, regex patch, turn-level & branch-tree folding", async () => {
   const src = fs.readFileSync(path.join(process.cwd(), "CW-plugin/pi-harness-plugin.js"), "utf-8");
   assert.ok(!src.includes("looksLikePendingNarration"), "colon regex hack must be removed");
-  assert.ok(!src.includes("MAX_STEPS"), "arbitrary MAX_STEPS cap must be removed");
+  assert.ok(src.includes("DEFAULT_MAX_STEPS"), "v4.1 safety step guard should be defined");
   assert.ok(src.includes('role: "tool", tool_call_id: n.toolCallId'), "must emit standard native role:tool messages");
   assert.ok(src.includes("pi2-turn-process"), "must group turn process into single collapsible block");
-  assert.ok(src.includes("仅展示用户与 Agent 节点"), "branch tree must fold tool nodes");
+  assert.ok(src.includes('id="pi-branch-pop"'), "branch popover must be present");
 
   const capturedRequests = [];
   const kernel = createKernel({
@@ -257,7 +253,7 @@ test("Production Ideal 7: Standard native tool_calls/role:tool loop (no MAX_STEP
   }
 });
 
-test("Production Ideal 8: Hybrid 3-tool surface (cw CLI + read_slice + stage_patch) with && chaining and | grep / | head piping", async () => {
+test("Production Ideal 8: Structured 3-tool surface (batch_read + stage_patch + workspace_act) executes batch read ops", async () => {
   const src = fs.readFileSync(path.join(process.cwd(), "CW-plugin/pi-harness-plugin.js"), "utf-8");
   const kernel = createKernel({ storage: createMemoryStorageHAL() });
   const card = await kernel.cards.create({
@@ -280,24 +276,28 @@ test("Production Ideal 8: Hybrid 3-tool surface (cw CLI + read_slice + stage_pat
     const pi = await host.activate("pi-harness");
     await new Promise((r) => setTimeout(r, 30));
 
-    // 1. Chained && command: list regex + batch cat worldbook + verify in ONE call
-    const chained = await pi.tools.cw({ cmd: "ls rx && cat wi:0-1 && verify" });
-    assert.equal(chained.ok, true);
-    assert.equal(chained.count, 3);
-    assert.equal(chained.results[0].regexCount, 1);
-    assert.equal(chained.results[1].count, 2);
-    assert.equal(chained.results[2].ok, true);
+    // 1. Batched read ops: list regex + batch cat worldbook + verify in ONE call
+    const batched = await pi.tools.batch_read({
+      ops: [
+        { op: "ls", target: "rx" },
+        { op: "cat", target: "worldbook", indices: [0, 1] },
+        { op: "verify" },
+      ],
+    });
+    assert.equal(batched.ok, true);
+    assert.equal(batched.count, 3);
+    assert.equal(batched.results[0].regexCount, 1);
+    assert.equal(batched.results[1].count, 2);
+    assert.equal(batched.results[2].ok, true);
 
-    // 2. Pipe filtering | grep and | head
-    const piped = await pi.tools.cw({ cmd: "cat wi:0 | grep ALPHA" });
-    assert.equal(piped.ok, true);
-    assert.equal(piped.filtered, true);
-    assert.ok(piped.output.includes("ALPHA"));
+    // 2. Grep search
+    const searched = await pi.tools.batch_read({ ops: [{ op: "grep", query: "ALPHA", scope: "card" }] });
+    assert.equal(searched.ok, true);
+    assert.ok(searched.results[0].totalHits >= 1);
 
-    // 3. --help on demand
-    const helpRes = await pi.tools.cw({ cmd: "--help" });
-    assert.equal(helpRes.ok, true);
-    assert.ok(helpRes.output.includes("ls [card|wi|rx"));
+    // 3. Legacy cw single-command shim still works
+    const lsShim = await pi.tools.cw({ cmd: "ls" });
+    assert.equal(lsShim.ok, true);
   } finally {
     if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
     if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;

@@ -22,7 +22,7 @@ test("v52: Pi Agent closes all 3 remaining plan items (inline screenshot + Visio
   // Item 3: live 3-layer AGENTS.md loading (global / ns / card) & editing
   assert.match(pi, /ctx\.kv\.get\(`agents_md:ns:\$\{state\.activeNsId\}`\)/, "syncFromKernel must load agents_md:ns:<activeNsId>");
   assert.match(pi, /data-pi-agents-scope="ns"/, "UI must expose namespace AGENTS.md scope tab");
-  assert.match(pi, /data-pi-act="agents-toggle-settings"/, "Pi Settings should include collapsible 3-layer AGENTS.md editor");
+  assert.match(pi, /data-pi-act="toggle-chat-agents"/, "Pi UI should expose collapsible 3-layer AGENTS.md editor");
   assert.match(pi, /agentsNsLen:\s*state\.agentsNs\.length/, "getState should expose agentsNsLen");
 
   // Route A cleanup verification inside pi-harness-plugin.js

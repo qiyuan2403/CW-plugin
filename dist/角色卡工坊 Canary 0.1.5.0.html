@@ -1492,10 +1492,17 @@ function createEventBus() {
     return () => { const idx = list.indexOf(entry); if (idx >= 0) list.splice(idx, 1); };
   }
 
-  async function runHooks(name, ctx) {
+  async function runHooks(name, ctx, { onBeforeInvoke, onAfterInvoke } = {}) {
     let cur = ctx;
     for (const entry of (hooks.get(name) || []).slice()) {
-      const res = await entry.fn(cur);
+      let ret;
+      onBeforeInvoke?.();
+      try {
+        ret = entry.fn(cur);
+      } finally {
+        onAfterInvoke?.();
+      }
+      const res = await ret;
       if (res !== undefined) cur = res;
     }
     return cur;
@@ -3367,7 +3374,7 @@ async function sha256Hex(input) {
   return sha256PureJs(bytes);
 }
 
-const sortSnaps = (arr) => arr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.rev || 0) - (a.rev || 0));
+const sortSnaps = (arr) => arr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.rev || 0) - (a.rev || 0) || (b.deltaV2?.seq ?? -1) - (a.deltaV2?.seq ?? -1));
 const sortMetas = (arr) => arr.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || (b.rev || 0) - (a.rev || 0) || String(a.id).localeCompare(String(b.id)));
 function createDexieStorageHAL(db) {
   return Object.freeze({
@@ -3450,7 +3457,12 @@ function createMemoryStorageHAL() {
       let best = null;
       for (const s of snapshots.values()) {
         if (s.cardId !== cardId) continue;
-        if (!best || (s.createdAt || 0) > (best.createdAt || 0) || ((s.createdAt || 0) === (best.createdAt || 0) && (s.rev || 0) > (best.rev || 0))) best = s;
+        if (!best
+          || (s.createdAt || 0) > (best.createdAt || 0)
+          || ((s.createdAt || 0) === (best.createdAt || 0) && (s.rev || 0) > (best.rev || 0))
+          || ((s.createdAt || 0) === (best.createdAt || 0) && (s.rev || 0) === (best.rev || 0) && (s.deltaV2?.seq ?? -1) > (best.deltaV2?.seq ?? -1))) {
+          best = s;
+        }
       }
       return best ? cloneVal(best) : null;
     },
@@ -3715,6 +3727,18 @@ async function buildDeltaSnapshot({ id, cardId, rev, reason = "auto", avatarHash
     },
   };
 }
+async function sealDeltaSnapshot(snap, stateData) {
+  if (!snap?.deltaV2 || snap.deltaV2.checkpoint) return snap;
+  const checkpointPayload = await compressJsonPayload(stateData);
+  return {
+    ...snap,
+    deltaV2: {
+      ...snap.deltaV2,
+      kind: "checkpoint",
+      checkpoint: checkpointPayload,
+    },
+  };
+}
 async function hydrateDeltaSnapshots(headData, rawSnapshotsDesc = []) {
   // rawSnapshotsDesc is sorted newest-first (as returned by storage.listSnapshots)
   const deltaItems = rawSnapshotsDesc.filter((s) => s?.deltaV2);
@@ -3780,7 +3804,7 @@ function diffCardStates(a = {}, b = {}) {
 
   return { same: deduped.length === 0, changedFields: deduped, wiChanged, rxChanged };
 }
-exports.DELTA_CHECKPOINT_EVERY = DELTA_CHECKPOINT_EVERY; exports.computeReverseDelta = computeReverseDelta; exports.applyReverseDelta = applyReverseDelta; exports.compressJsonPayload = compressJsonPayload; exports.decompressJsonPayload = decompressJsonPayload; exports.buildDeltaSnapshot = buildDeltaSnapshot; exports.hydrateDeltaSnapshots = hydrateDeltaSnapshots; exports.measureDeltaSnapshotBytes = measureDeltaSnapshotBytes; exports.diffCardStates = diffCardStates;
+exports.DELTA_CHECKPOINT_EVERY = DELTA_CHECKPOINT_EVERY; exports.computeReverseDelta = computeReverseDelta; exports.applyReverseDelta = applyReverseDelta; exports.compressJsonPayload = compressJsonPayload; exports.decompressJsonPayload = decompressJsonPayload; exports.buildDeltaSnapshot = buildDeltaSnapshot; exports.sealDeltaSnapshot = sealDeltaSnapshot; exports.hydrateDeltaSnapshots = hydrateDeltaSnapshots; exports.measureDeltaSnapshotBytes = measureDeltaSnapshotBytes; exports.diffCardStates = diffCardStates;
 },
 19: function(exports, __req) {
 /* src/kernel/search-index.js */
@@ -4292,7 +4316,7 @@ const { simulateCardWorldbook, verifyCardDomain, simulateRegexPipeline, assemble
 const { createRphubSourceIndex } = __req(14);
 const { createWorkspaceNamespaceStore, createMarkdownSkillsStore } = __req(15);
 const { hydrateMerkleManifest, diffMerkleManifests } = __req(16);
-const { buildDeltaSnapshot, hydrateDeltaSnapshots, measureDeltaSnapshotBytes, diffCardStates } = __req(18);
+const { buildDeltaSnapshot, sealDeltaSnapshot, hydrateDeltaSnapshots, measureDeltaSnapshotBytes, diffCardStates } = __req(18);
 const { createIncrementalSearchIndex, tokenizeForIndex } = __req(19);
 const { resolveModelMeta, mergeModelMeta, enrichModelsFromRemoteCatalogs } = __req(20);
 const { createMemoryStorageHAL } = __req(17);
@@ -4386,16 +4410,26 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     return rawSnap;
   }
 
-  async function nextDeltaSeq(cardId) {
-    const latest = storage.getLatestSnapshot ? await storage.getLatestSnapshot(cardId) : (await storage.listSnapshots(cardId))[0];
-    const base = latest?.deltaV2?.seq ?? (deltaSeqByCard.has(cardId) ? deltaSeqByCard.get(cardId) - 1 : -1);
-    const seq = base + 1;
+  async function nextDeltaSeq(cardId, prefetchedLatest = undefined) {
+    const latest = prefetchedLatest !== undefined
+      ? prefetchedLatest
+      : (storage.getLatestSnapshot ? await storage.getLatestSnapshot(cardId) : (await storage.listSnapshots(cardId))[0]);
+    let maxSeq = deltaSeqByCard.has(cardId) ? deltaSeqByCard.get(cardId) - 1 : -1;
+    if (latest?.deltaV2 && typeof latest.deltaV2.seq === "number") {
+      if (latest.deltaV2.seq > maxSeq) maxSeq = latest.deltaV2.seq;
+    } else if (latest && !deltaSeqByCard.has(cardId)) {
+      const all = await storage.listSnapshots(cardId);
+      for (const s of all) {
+        if (s?.deltaV2 && typeof s.deltaV2.seq === "number" && s.deltaV2.seq > maxSeq) maxSeq = s.deltaV2.seq;
+      }
+    }
+    const seq = maxSeq + 1;
     deltaSeqByCard.set(cardId, seq + 1);
     return seq;
   }
 
-  async function prepareDeltaSnapshot(cardId, rev, avatarHash, prevData, nextData, reason = "auto", forceCheckpoint = false, knownSeq = null) {
-    const seq = knownSeq !== null ? (deltaSeqByCard.set(cardId, knownSeq + 1), knownSeq) : await nextDeltaSeq(cardId);
+  async function prepareDeltaSnapshot(cardId, rev, avatarHash, prevData, nextData, reason = "auto", forceCheckpoint = false, knownSeq = null, prefetchedLatest = undefined) {
+    const seq = knownSeq !== null ? (deltaSeqByCard.set(cardId, knownSeq + 1), knownSeq) : await nextDeltaSeq(cardId, prefetchedLatest);
     return buildDeltaSnapshot({
       id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "",
       prevData, nextData, forceCheckpoint, seq,
@@ -4424,13 +4458,12 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
       err.code = "REV_CONFLICT";
       throw err;
     }
-    inHookCards.add(id);
     let hookCtx;
-    try {
-      hookCtx = await bus.runHooks("beforeCommit", { id, prev: structuredClone(curShard.data), next: structuredClone(nextData), reason });
-    } finally {
-      inHookCards.delete(id);
-    }
+    hookCtx = await bus.runHooks(
+      "beforeCommit",
+      { id, prev: structuredClone(curShard.data), next: structuredClone(nextData), reason },
+      { onBeforeInvoke: () => inHookCards.add(id), onAfterInvoke: () => inHookCards.delete(id) }
+    );
     const finalAvatarHash = avatarHash !== undefined ? avatarHash : (curMeta.avatarHash || "");
     if (finalAvatarHash === (curMeta.avatarHash || "") && deepEqualCardData(curShard.data, hookCtx.next)) {
       return wrapCardRecord(id, curMeta, curShard.data);
@@ -4446,6 +4479,12 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     if (wantSnapshot) {
       storedSnap = await prepareDeltaSnapshot(id, nextRev, finalAvatarHash, curShard.data, hookCtx.next, reason, false);
       snapshot = { ...storedSnap, data: structuredClone(hookCtx.next) };
+    } else {
+      // Seal latest open reverse-delta snapshot on divergence so ordinary edits / rollbacks never corrupt history
+      const latest = storage.getLatestSnapshot ? await storage.getLatestSnapshot(id) : (await storage.listSnapshots(id))[0];
+      if (latest?.deltaV2 && !latest.deltaV2.checkpoint && latest.rev === curMeta.rev) {
+        storedSnap = await sealDeltaSnapshot(latest, curShard.data);
+      }
     }
     if (typeof storage.putCardWithSnapshotAtomic === "function") {
       await storage.putCardWithSnapshotAtomic(meta, shard, storedSnap);
@@ -4583,13 +4622,13 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
       const cur = await readFullCardUnlocked(cardId);
       return cur ? createSnapshotFromState(cardId, cur.rev, cur.avatarHash, cur.data, reason) : null;
     }),
-    list: async (cardId) => {
+    list: (cardId) => withCardLock(cardId, async () => {
       const [curShard, raw] = await Promise.all([storage.getShard(cardId), storage.listSnapshots(cardId)]);
       const deltaMap = await hydrateDeltaSnapshots(curShard?.data || null, raw);
       return Promise.all(raw.map((item) => hydrateSnapshot(item, deltaMap)));
-    },
+    }),
     listMetaOnly: (cardId) => storage.listSnapshots(cardId),
-    async diff(cardId, snapIdA, snapIdB) {
+    diff: (cardId, snapIdA, snapIdB) => withCardLock(cardId, async () => {
       const [a, b] = await Promise.all([storage.getSnapshot(snapIdA), storage.getSnapshot(snapIdB)]);
       if (!a || !b || a.cardId !== cardId || b.cardId !== cardId) throw new Error("Snapshot not found");
       if (a.merkle && b.merkle) return diffMerkleManifests(a.merkle, b.merkle);
@@ -4597,7 +4636,7 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
       const deltaMap = await hydrateDeltaSnapshots(curShard?.data || null, raw);
       const [ha, hb] = await Promise.all([hydrateSnapshot(a, deltaMap), hydrateSnapshot(b, deltaMap)]);
       return diffCardStates(ha.data, hb.data);
-    },
+    }),
     async rollback(cardId, snapId) {
       const res = await withCardLock(cardId, async () => {
         const [current, rawSnap] = await Promise.all([readFullCardUnlocked(cardId), storage.getSnapshot(snapId)]);
@@ -4732,16 +4771,18 @@ function openDb(dbName = CW_DB_NAME, onReset = null) {
     const req = indexedDB.open(dbName, 2);
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
+      const tx = e.target.transaction;
       const ensure = (name, keyPath, idx) => {
-        if (!db.objectStoreNames.contains(name)) {
-          const s = db.createObjectStore(name, { keyPath });
-          if (idx) s.createIndex(idx, idx);
-        }
+        const s = db.objectStoreNames.contains(name)
+          ? tx.objectStore(name)
+          : db.createObjectStore(name, { keyPath });
+        if (idx && !s.indexNames.contains(idx)) s.createIndex(idx, idx);
       };
       ensure("meta", "id", "updatedAt"); ensure("shards", "id"); ensure("blobs", "hash");
       ensure("snapshots", "id", "cardId"); ensure("quarantine", "id", "cardId"); ensure("kv", "k");
       ensure("chunks", "hash");
     };
+    req.onblocked = () => { if (typeof onReset === "function") onReset(); reject(new Error("IDB_UPGRADE_BLOCKED: 请关闭同源其他标签页后重试")); };
     req.onsuccess = () => {
       const db = req.result, reset = () => { if (typeof onReset === "function") onReset(); };
       db.onversionchange = () => { reset(); try { db.close(); } catch {} };
@@ -4753,6 +4794,12 @@ function openDb(dbName = CW_DB_NAME, onReset = null) {
 }
 
 const reqP = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
+
+const sortIdbSnaps = (list) => list.sort((a, b) =>
+  (b.createdAt || 0) - (a.createdAt || 0)
+  || (b.rev || 0) - (a.rev || 0)
+  || (b.deltaV2?.seq ?? -1) - (a.deltaV2?.seq ?? -1)
+);
 function createBrowserIdbHAL(dbName = CW_DB_NAME) {
   let dbPromise = null;
   const db = () => (dbPromise ||= openDb(dbName, () => { dbPromise = null; }));
@@ -4765,10 +4812,20 @@ function createBrowserIdbHAL(dbName = CW_DB_NAME) {
       const tx = conn.transaction(names, mode);
       let out, settled = false;
       const fail = (err) => { if (!settled) { settled = true; reject(err); } };
-      Promise.resolve().then(() => fn(tx)).then((v) => { out = v; }).catch((err) => { try { tx.abort(); } catch {} fail(err); });
       tx.oncomplete = () => { if (!settled) { settled = true; resolve(out); } };
       tx.onerror = () => fail(tx.error);
       tx.onabort = () => fail(tx.error || new Error("IDB transaction aborted"));
+      try {
+        const res = fn(tx);
+        if (res && typeof res.then === "function") {
+          res.then((v) => { out = v; }).catch((err) => { try { tx.abort(); } catch {} fail(err); });
+        } else {
+          out = res;
+        }
+      } catch (err) {
+        try { tx.abort(); } catch {}
+        fail(err);
+      }
     });
   }
 
@@ -4778,10 +4835,15 @@ function createBrowserIdbHAL(dbName = CW_DB_NAME) {
     getShard: (id) => getOne("shards", id),
     putCardAtomic: (meta, shard) => withStores(["meta", "shards"], "readwrite", (tx) => { tx.objectStore("meta").put(meta); tx.objectStore("shards").put(shard); }),
     putCardWithSnapshotAtomic: (meta, shard, snap) => withStores(snap ? ["meta", "shards", "snapshots"] : ["meta", "shards"], "readwrite", (tx) => { tx.objectStore("meta").put(meta); tx.objectStore("shards").put(shard); if (snap) tx.objectStore("snapshots").put(snap); }),
-    deleteCardAtomic: (id) => withStores(["meta", "shards", "snapshots", "quarantine"], "readwrite", async (tx) => {
-      tx.objectStore("meta").delete(id); tx.objectStore("shards").delete(id);
-      for (const s of await reqP(tx.objectStore("snapshots").index("cardId").getAll(id))) tx.objectStore("snapshots").delete(s.id);
-      for (const q of await reqP(tx.objectStore("quarantine").index("cardId").getAll(id))) tx.objectStore("quarantine").delete(q.id);
+    deleteCardAtomic: (id) => withStores(["meta", "shards", "snapshots", "quarantine"], "readwrite", (tx) => {
+      tx.objectStore("meta").delete(id);
+      tx.objectStore("shards").delete(id);
+      const snapStore = tx.objectStore("snapshots");
+      const snapReq = snapStore.index("cardId").getAllKeys(id);
+      snapReq.onsuccess = () => { for (const key of snapReq.result || []) snapStore.delete(key); };
+      const qStore = tx.objectStore("quarantine");
+      const qReq = qStore.index("cardId").getAllKeys(id);
+      qReq.onsuccess = () => { for (const key of qReq.result || []) qStore.delete(key); };
     }),
     async putBlob(bytesOrBlob, mime = "application/octet-stream") {
       const bytes = bytesOrBlob instanceof Uint8Array ? bytesOrBlob : new Uint8Array(await bytesOrBlob.arrayBuffer());
@@ -4800,7 +4862,11 @@ function createBrowserIdbHAL(dbName = CW_DB_NAME) {
     },
     getChunk: async (hash) => (await getOne("chunks", hash))?.raw,
     putSnapshot: async (snap) => { await withStores(["snapshots"], "readwrite", (tx) => tx.objectStore("snapshots").put(snap)); return snap; },
-    listSnapshots: async (cardId) => (await reqP((await roStore("snapshots")).index("cardId").getAll(cardId))).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.rev || 0) - (a.rev || 0)),
+    listSnapshots: async (cardId) => sortIdbSnaps(await reqP((await roStore("snapshots")).index("cardId").getAll(cardId))),
+    getLatestSnapshot: async (cardId) => {
+      const list = sortIdbSnaps(await reqP((await roStore("snapshots")).index("cardId").getAll(cardId)));
+      return list[0] || null;
+    },
     getSnapshot: (id) => getOne("snapshots", id),
     putQuarantine: async (item) => { await withStores(["quarantine"], "readwrite", (tx) => tx.objectStore("quarantine").put(item)); return item; },
     listQuarantine: async (cardId) => { const s = await roStore("quarantine"); return cardId ? reqP(s.index("cardId").getAll(cardId)) : reqP(s.getAll()); },
@@ -8808,7 +8874,7 @@ const { resolveModelMeta } = __req(20);
 const { renderUiTemplateString, wrapSandboxPreviewHtml } = __req(41);
 function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal }) {
   let providers = [], activeProviderIdx = 0;
-  const byId = (id) => document.getElementById(id);
+  const byId = (id) => (typeof document !== "undefined" ? document.getElementById(id) : null);
 
   const renderModelCapPanel = () => {
     const cfg = aiConfigSignal() || {};
@@ -8873,9 +8939,11 @@ function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal }) {
     }
   });
 
-  window.addEventListener("message", (ev) => {
-    if (ev?.data?.type === "cw-ui-trigger-slash" && ev.data.command) ui.toast(`UI 模板触发指令：${String(ev.data.command).slice(0, 60)}`, "info");
-  });
+  if (typeof window !== "undefined") {
+    window.addEventListener("message", (ev) => {
+      if (ev?.data?.type === "cw-ui-trigger-slash" && ev.data.command) ui.toast(`UI 模板触发指令：${String(ev.data.command).slice(0, 60)}`, "info");
+    });
+  }
 
   document.addEventListener("click", async (e) => {
     const act = e.target.closest("[data-action]")?.dataset.action;

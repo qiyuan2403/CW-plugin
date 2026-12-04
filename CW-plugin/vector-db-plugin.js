@@ -72,6 +72,15 @@
       bmAvgDl = N ? totalLen / N : 1;
     }
 
+    function extractExistingFloatVec(index) {
+      if (!dims || index < 0 || !hasVec[index]) return null;
+      const base = index * dims;
+      if (base + dims > int8Mat.length) return null;
+      const out = new Array(dims);
+      for (let j = 0; j < dims; j++) out[j] = int8Mat[base + j] / 127;
+      return out;
+    }
+
     function rebuildMatrixFromFloatVecs(floatVecs) {
       const N = docs.length;
       const firstVec = floatVecs.find((v) => Array.isArray(v) && v.length > 0);
@@ -283,10 +292,16 @@
     async function indexCurrentCard() {
       await loadStatePromise;
       const metas = await ctx.cards.listMeta();
-      const cid = document.querySelector("#char-list-m .sidebar-item.active, #char-list-d .sidebar-item.active")?.dataset?.cardId || metas[0]?.id;
+      const cid = ctx.ui?.getActiveCard?.()?.id || document.querySelector("#char-list-m .sidebar-item.active, #char-list-d .sidebar-item.active")?.dataset?.cardId || metas[0]?.id;
       const card = cid ? await ctx.cards.read(cid) : null;
       if (!card) return 0;
-      const preserved = docs.filter((d) => String(d.id || "").startsWith("imp_"));
+      const preserved = [], preservedVecs = [];
+      for (let i = 0; i < docs.length; i++) {
+        if (String(docs[i].id || "").startsWith("imp_")) {
+          preserved.push(docs[i]);
+          preservedVecs.push(extractExistingFloatVec(i));
+        }
+      }
       const next = [], seen = new Set(preserved.map((d) => d.text));
       const pushChunk = (id, title, txt) => {
         if (!seen.has(txt)) { seen.add(txt); next.push({ id, title, text: txt, tokens: tokenize(txt) }); }
@@ -299,7 +314,7 @@
           pushChunk(`${cid}:wi:${i}:${ci}`, `世界书 · ${e.comment || "#" + (i + 1)}`, ch);
         }
       }
-      const allVecs = new Array(preserved.length + next.length).fill(null);
+      const allVecs = [...preservedVecs, ...new Array(next.length).fill(null)];
       if (cfg.url && cfg.key && cfg.model && next.length) {
         try {
           const vecs = await fetchEmbedding(next.map((d) => d.text.slice(0, 1200)));
@@ -352,16 +367,18 @@
     const onChange = async (e) => {
       await loadStatePromise;
       if (e.target.id === "vdb-file" && e.target.files?.[0]) {
+        const prevCount = docs.length;
+        const prevVecs = Array.from({ length: prevCount }, (_, i) => extractExistingFloatVec(i));
         const f = e.target.files[0], added = [];
         splitChunks(await f.text(), cfg.chunkSize).forEach((c, i) => {
           const rec = { id: `imp_${Date.now()}_${i}`, title: `${f.name} #${i + 1}`, text: c, tokens: tokenize(c) };
           docs.push(rec); added.push(rec);
         });
-        const allVecs = new Array(docs.length).fill(null);
+        const allVecs = [...prevVecs, ...new Array(added.length).fill(null)];
         if (cfg.url && cfg.key && cfg.model && added.length) {
           try {
             const vecs = await fetchEmbedding(added.map((d) => d.text.slice(0, 1200)));
-            if (vecs) vecs.forEach((v, i) => { allVecs[docs.length - added.length + i] = v || null; });
+            if (vecs) vecs.forEach((v, i) => { allVecs[prevCount + i] = v || null; });
           } catch {}
         }
         rebuildMatrixFromFloatVecs(allVecs);

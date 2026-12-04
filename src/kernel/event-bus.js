@@ -21,10 +21,17 @@ export function createEventBus() {
     return () => { const idx = list.indexOf(entry); if (idx >= 0) list.splice(idx, 1); };
   }
 
-  async function runHooks(name, ctx) {
+  async function runHooks(name, ctx, { onBeforeInvoke, onAfterInvoke } = {}) {
     let cur = ctx;
     for (const entry of (hooks.get(name) || []).slice()) {
-      const res = await entry.fn(cur);
+      let ret;
+      onBeforeInvoke?.();
+      try {
+        ret = entry.fn(cur);
+      } finally {
+        onAfterInvoke?.();
+      }
+      const res = await ret;
       if (res !== undefined) cur = res;
     }
     return cur;

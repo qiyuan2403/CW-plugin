@@ -314,7 +314,7 @@
     };
 
     const createEmptyTree = (cardName = "") => ({
-      rootId: "n_root", activeId: "n_root", pinnedSystemPrompt: null,
+      rootId: "n_root", activeId: "n_root", pinnedSystemPrompt: null, lastSysDelta: null,
       nodes: {
         n_root: {
           id: "n_root", parentId: null, role: "system", label: "main", createdAt: Date.now(),
@@ -334,7 +334,7 @@
         for (const sid of sids) {
           const t = trees.get(sid);
           if (!t) continue;
-          await kv.set(`pi_head_v4:${sid}`, { v: 4, rootId: t.rootId, activeId: t.activeId, nodeIds: Object.keys(t.nodes), pinnedSystemPrompt: t.pinnedSystemPrompt || null, updatedAt: Date.now() });
+          await kv.set(`pi_head_v4:${sid}`, { v: 4, rootId: t.rootId, activeId: t.activeId, nodeIds: Object.keys(t.nodes), pinnedSystemPrompt: t.pinnedSystemPrompt || null, lastSysDelta: t.lastSysDelta || null, updatedAt: Date.now() });
         }
         await kv.set(SESS_IDX_KEY, idxSnap);
         if (actSnap) await kv.set(SESS_ACT_KEY, actSnap);
@@ -354,18 +354,18 @@
         const nodes = {};
         for (const n of fetched) if (n?.id) nodes[n.id] = n;
         if (nodes[head.rootId]) {
-          const tree = { rootId: head.rootId, activeId: nodes[head.activeId] ? head.activeId : head.rootId, nodes, pinnedSystemPrompt: head.pinnedSystemPrompt || null };
+          const tree = { rootId: head.rootId, activeId: nodes[head.activeId] ? head.activeId : head.rootId, nodes, pinnedSystemPrompt: head.pinnedSystemPrompt || null, lastSysDelta: head.lastSysDelta || null };
           trees.set(sid, tree);
           return tree;
         }
       }
       const v3 = await kv.get(`pi_session_v3:${sid}`);
       if (v3?.rootId && v3.nodes?.[v3.activeId]) {
-        const tree = { rootId: v3.rootId, activeId: v3.activeId, nodes: v3.nodes, pinnedSystemPrompt: v3.pinnedSystemPrompt || null };
+        const tree = { rootId: v3.rootId, activeId: v3.activeId, nodes: v3.nodes, pinnedSystemPrompt: v3.pinnedSystemPrompt || null, lastSysDelta: v3.lastSysDelta || null };
         trees.set(sid, tree);
         enqueue(async () => {
           for (const n of Object.values(tree.nodes)) await kv.set(`pi_node_v4:${sid}:${n.id}`, sanitizeNodeForStorage(n));
-          await kv.set(`pi_head_v4:${sid}`, { v: 4, rootId: tree.rootId, activeId: tree.activeId, nodeIds: Object.keys(tree.nodes), pinnedSystemPrompt: tree.pinnedSystemPrompt || null, updatedAt: Date.now() });
+          await kv.set(`pi_head_v4:${sid}`, { v: 4, rootId: tree.rootId, activeId: tree.activeId, nodeIds: Object.keys(tree.nodes), pinnedSystemPrompt: tree.pinnedSystemPrompt || null, lastSysDelta: tree.lastSysDelta || null, updatedAt: Date.now() });
         }).catch(() => {});
         return tree;
       }
@@ -756,10 +756,10 @@
       return `${prefix}_${Math.abs(String(entry.comment || entry.scriptName || "").split("").reduce((a, c) => ((a << 5) - a + c.charCodeAt(0)) | 0, 0)).toString(36)}`;
     }
 
-    function findEntryIndex(list, { uid: targetUid, index }) {
+    function findEntryIndex(list, { uid: targetUid, index }, prefix = "wb") {
       if (targetUid !== undefined && targetUid !== null && String(targetUid).trim() !== "") {
         const needle = String(targetUid);
-        const hit = list.findIndex((e) => e && (String(e.uid ?? "") === needle || String(e.id ?? "") === needle || ensureStableUid(e) === needle));
+        const hit = list.findIndex((e) => e && (String(e.uid ?? "") === needle || String(e.id ?? "") === needle || ensureStableUid(e, prefix) === needle));
         if (hit >= 0) return hit;
       }
       if (index !== undefined && index !== null && Number.isInteger(Number(index)) && Number(index) >= 0 && Number(index) < list.length) return Number(index);
@@ -801,6 +801,7 @@
       const msgs = [], useNative = !state.nativeToolsUnsupported;
       for (const n of path.slice(startIdx)) {
         if (n.role === "compact") msgs.push({ role: "user", content: `[历史对话压缩摘要]\n${n.text}` });
+        else if (n.role === "sys_delta") msgs.push({ role: "user", content: n.text });
         else if (n.role === "user") msgs.push({ role: "user", content: n.text });
         else if (n.role === "assistant") {
           if (useNative && Array.isArray(n.nativeToolCalls) && n.nativeToolCalls.length) {
@@ -987,7 +988,7 @@
             const resolvedUid = action === "add" ? uid("wb") : (idx >= 0 ? ensureStableUid(wi[idx], "wb") : (targetUid ? String(targetUid) : uid("wb")));
             pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "worldbook", action, wbUid: resolvedUid, wbIndex: action === "add" ? -1 : idx, label: `世界书 · ${src.comment || wi[idx]?.comment || "新条目"}`, comment: src.comment ?? wi[idx]?.comment ?? "新世界书条目", keys, content: after, enabled: src.enabled !== undefined ? !!src.enabled : true, before, after, diff: myersLineDiff(before, after), selected: true });
           } else if (raw.type === "regex") {
-            const rx = Array.isArray(card.data.regexScripts) ? card.data.regexScripts : [], targetUid = raw.uid ?? null, idx = findEntryIndex(rx, { uid: targetUid, index: raw.index });
+            const rx = Array.isArray(card.data.regexScripts) ? card.data.regexScripts : [], targetUid = raw.uid ?? null, idx = findEntryIndex(rx, { uid: targetUid, index: raw.index }, "rx");
             const action = String(raw.action || (idx >= 0 ? "update" : "add")).toLowerCase();
             if (action === "delete") {
               if (idx < 0 || !rx[idx]) { errors.push({ field: "regexScripts", reason: "REGEX_TARGET_NOT_FOUND" }); continue; }
@@ -1036,7 +1037,7 @@
               else if (resolvedIdx >= 0) Object.assign(nextData.worldInfo[resolvedIdx], { comment: p.comment, keys: p.keys, content: p.content, enabled: p.enabled });
               else nextData.worldInfo.push({ id: Date.now(), uid: p.wbUid || uid("wb"), comment: p.comment, keys: p.keys, secondary_keys: [], content: p.content, enabled: p.enabled, constant: false, selective: true, order: 100, position: "before_char" });
             } else if (p.type === "regex") {
-              const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.regexScripts, { uid: p.rxUid, index: p.rxIndex });
+              const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.regexScripts, { uid: p.rxUid, index: p.rxIndex }, "rx");
               if (p.action === "delete" && resolvedIdx >= 0) rxDeleteIdxs.add(resolvedIdx);
               else if (resolvedIdx >= 0) Object.assign(nextData.regexScripts[resolvedIdx], p.rxObj);
               else if (p.rxObj) nextData.regexScripts.push({ id: p.rxUid || uid("rx"), placement: [2], ...p.rxObj });
@@ -1345,7 +1346,7 @@
       const invBlock = invariants.length ? `\n\n[结构化领域不变量（原样保留）]\n${invariants.join("\n\n")}` : "";
       const skillCarry = ops.activeSkills.length ? `\n\n[跨压缩持续生效技能]\n${ops.activeSkills.map((s) => `### /${s.name}\n${s.content}`).join("\n\n")}` : "";
       const tree = store.getTree(sid);
-      if (tree) tree.pinnedSystemPrompt = null;
+      if (tree) { tree.pinnedSystemPrompt = null; tree.lastSysDelta = null; }
       const compactNode = store.appendNode(sid, { role: "compact", label: "compact", text: (notes.length ? `${summary || "已压缩历史上下文。"}\n\n[跨窗口保留]\n${notes.map((x) => "• " + x).join("\n")}` : (summary || "已压缩历史上下文。")) + invBlock + skillCarry, compactionDetails: ops, retainAcrossWindows: true });
       tokenTracker.invalidate();
       if (!silent) ctx.ui?.toast?.("已完成 /compact 上下文压缩（已保留世界书与正则不变量）");
@@ -1401,17 +1402,23 @@
           }
           step++;
           const tree = store.getTree(runCtx.sessionId), curSys = buildSystemPrompt(runCtx);
-          if (tree && !tree.pinnedSystemPrompt) { tree.pinnedSystemPrompt = curSys; store.scheduleHeadFlush(runCtx.sessionId); }
+          if (tree && !tree.pinnedSystemPrompt) { tree.pinnedSystemPrompt = curSys; tree.lastSysDelta = null; store.scheduleHeadFlush(runCtx.sessionId); }
           const pinnedSys = tree?.pinnedSystemPrompt || curSys;
+          if (step === 1 && tree && curSys !== pinnedSys && curSys !== tree.lastSysDelta) {
+            store.appendNode(runCtx.sessionId, { role: "sys_delta", text: `[系统配置动态更新]\n${curSys.slice(0, 4000)}` });
+            tree.lastSysDelta = curSys;
+            store.scheduleHeadFlush(runCtx.sessionId);
+          }
           const ctxMsgs = getContextMessagesFromPath(store.getActivePath(runCtx.sessionId));
           const messages = [{ role: "system", content: pinnedSys }, ...ctxMsgs];
-          if (curSys !== pinnedSys) messages.push({ role: "user", content: `[系统配置动态更新]\n${curSys.slice(0, 4000)}` });
 
           state.runningLabel = `思考中 · Step ${step} · ${runCtx.approvalMode}`;
           yield { type: "status", running: true, label: state.runningLabel, runCtx };
 
           const invokeBase = {
             messages, stream: true, includeUsage: true,
+            promptCacheKey: `cw_pi_${runCtx.sessionId}`,
+            enableCacheControl: true,
             ...(state.modelMeta?.maxTokens > 0 ? { maxTokens: state.modelMeta.maxTokens } : {}),
             signal: state.abortCtrl.signal,
             onChunk: ({ think, output }) => {
@@ -1513,7 +1520,19 @@
             try {
               result = await withTimeout(Promise.resolve(fn(c.args || {}, stepCtx)), toolTimeoutMs, c.tool);
               if (c.tool === "stage_patch" && runCtx.approvalMode === "auto-edit" && (result.stagedCount || 0) > 0) {
-                result = { ...result, autoApplied: true, applied: await withTimeout(tools.apply_staged_patches({ batchId: result.batchId }, stepCtx), toolTimeoutMs, "apply_staged_patches") };
+                const targetCid = stepCtx.cardId || state.cardId;
+                try {
+                  const applied = await withTimeout(tools.apply_staged_patches({ batchId: result.batchId }, stepCtx), toolTimeoutMs, "apply_staged_patches");
+                  if (applied?.ok) {
+                    result = { ...result, autoApplied: true, applied };
+                  } else {
+                    setCardStaged(getCardStaged(targetCid).filter((p) => p.batchId !== result.batchId), targetCid);
+                    result = { ...result, ok: false, autoApplied: false, applied, error: applied?.error || "AUTO_APPLY_FAILED" };
+                  }
+                } catch (applyErr) {
+                  setCardStaged(getCardStaged(targetCid).filter((p) => p.batchId !== result.batchId), targetCid);
+                  result = { ...result, ok: false, autoApplied: false, error: String(applyErr?.message || applyErr) };
+                }
               }
             } catch (toolErr) {
               result = { ok: false, error: String(toolErr?.message || toolErr) };
@@ -1793,6 +1812,13 @@
     async function handleSlashCommand(rawInput) {
       const [cmdRaw, ...rest] = String(rawInput || "").trim().split(/\s+/), cmd = (cmdRaw || "").toLowerCase(), arg = rest.join(" ").trim();
       const handlers = {
+        "/help": () => {
+          store.appendNode(store.activeSessionId, {
+            role: "system",
+            text: "可用斜杠命令：\n/new [标题] 开启独立会话 · /fork [标签] 分叉分支 · /tree [节点ID] 切换分支\n/mode [auto-edit|suggest|plan] 策略 · /model [模型ID] 切换模型\n/compact [说明] 压缩上下文 · /plan [clear] 查看计划 · /review 审阅暂存\n/undo 撤销上次人工编辑 · /rollback [快照ID] 回滚 · /card 角色卡 · /context 上下文 · /form 返回表单",
+          });
+          renderAll();
+        },
         "/form": () => { wsCtrl.deactivate(); ctx.ui?.toast?.("已切回传统表单工坊"); },
         "/tree": async () => {
           const tree = store.getTree();
