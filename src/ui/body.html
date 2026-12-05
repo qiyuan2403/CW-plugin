@@ -30,7 +30,11 @@
       </div>
     </div>
     <div class="header-right">
+      <button aria-label="导入游玩" class="mode-pill hidden" id="btn-rphub-play" type="button" data-action="rphub-play" title="一键发送到 RP-Hub 主站开始游玩">导入游玩</button>
       <button aria-label="切换模式" class="mode-pill" id="mode-toggle" type="button" data-action="toggle-mode"><span id="mode-text">创作</span></button>
+      <button aria-label="全文搜索" class="btn btn-g btn-icon" id="fs-open-btn" type="button" data-action="open-search" title="全文搜索">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      </button>
       <button aria-label="打开设置" class="btn btn-g btn-icon" id="settings-btn" type="button" data-action="open-settings">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V14M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
       </button>
@@ -58,6 +62,11 @@
         <button aria-label="导出备份" class="btn btn-g btn-sm flex-1" data-action="backup-export" type="button">导出备份</button>
         <button aria-label="导入备份" class="btn btn-g btn-sm flex-1" data-action="backup-import" type="button">导入备份</button>
       </div>
+      <div class="flex gap-6">
+        <button aria-label="版本历史" class="btn btn-o btn-sm flex-1" id="vh-open-char-list-m" data-action="open-version-history" type="button">版本历史</button>
+        <button aria-label="Prompt 调试器" class="btn btn-o btn-sm flex-1" id="pd-btn-char-list-m" data-action="open-prompt-lab" type="button">Prompt</button>
+        <button aria-label="合并或拆分" class="btn btn-o btn-sm flex-1" id="cm-open-char-list-m" data-action="open-merge-split" type="button">合并/拆分</button>
+      </div>
       <button aria-label="清空所有数据" class="btn btn-err btn-sm w-full" data-action="clear-all" type="button">清空所有数据</button>
     </div>
   </div>
@@ -82,6 +91,11 @@
           <button aria-label="导出备份" class="btn btn-g btn-sm flex-1" data-action="backup-export" type="button">导出备份</button>
           <button aria-label="导入备份" class="btn btn-g btn-sm flex-1" data-action="backup-import" type="button">导入备份</button>
         </div>
+        <div class="flex gap-6">
+          <button aria-label="版本历史" class="btn btn-o btn-sm flex-1" id="vh-open-char-list-d" data-action="open-version-history" type="button">版本历史</button>
+          <button aria-label="Prompt 调试器" class="btn btn-o btn-sm flex-1" id="pd-btn-char-list-d" data-action="open-prompt-lab" type="button">Prompt</button>
+          <button aria-label="合并或拆分" class="btn btn-o btn-sm flex-1" id="cm-open-char-list-d" data-action="open-merge-split" type="button">合并/拆分</button>
+        </div>
         <button aria-label="清空所有数据" class="btn btn-err btn-sm w-full" data-action="clear-all" type="button">清空所有数据</button>
       </div>
     </aside>
@@ -99,6 +113,10 @@
       <div class="content-scroll" id="content-scroll">
         <div class="content-inner">
           <div class="tab-pane active" id="pane-basic">
+            <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+              <button type="button" id="ah-btn" class="btn btn-o btn-sm" data-action="open-avatar-gallery">头像画廊</button>
+              <button type="button" id="sd-open-btn" class="btn btn-o btn-sm" data-action="open-seed-manager">Seed 管理器</button>
+            </div>
             <div class="two-col">
               <div>
                 <div class="card">
@@ -152,6 +170,10 @@
           </div>
         </div>
         <div class="tab-pane" id="pane-details">
+          <div id="fe-open-bar" style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+            <button type="button" id="fe-open-btn" class="btn btn-o btn-sm" data-action="open-field-enhance">专注编辑 / AI精修</button>
+            <button type="button" id="pv-open-btn" class="btn btn-o btn-sm" data-action="open-dialog-preview">对话变量预览</button>
+          </div>
           <div class="card">
             <div class="card-body flex flex-col" style="gap:20px">
               <div class="form-row"><label class="lbl" data-field="scenario">场景 SCENARIO</label><textarea aria-label="当前的背景故事或环境设置..." class="textarea" id="c-scenario" placeholder="当前的背景故事或环境设置..." style="height:160px" data-bind="scenario"></textarea></div>
@@ -203,9 +225,10 @@
                 <div class="flex items-c justify-b" style="margin-bottom:8px">
                   <div class="flex items-c gap-8"><span style="font-size:16px;font-weight:800" data-field="worldInfo">世界书条目</span></div>
                 </div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">
+                  <button aria-label="世界书工坊" class="btn btn-o btn-sm" id="ws-open-btn" data-action="open-worldsmith" type="button">工坊</button>
                   <div role="menu" class="dropdown" id="wi-filter-dd">
-                    <button aria-label="切换下拉菜单" class="btn btn-o btn-sm" type="button" data-action="toggle-dd" data-dd="wi-filter-dd">
+                    <button aria-label="切换下拉菜单" class="btn btn-o btn-sm w-full" type="button" data-action="toggle-dd" data-dd="wi-filter-dd">
                       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
                       过滤
                       <span class="badge badge-sm hidden" id="wi-filter-count">0</span>
@@ -218,6 +241,7 @@
                       <div class="form-grid-2" style="gap:6px" id="wi-filter-checks"></div>
                     </div>
                   </div>
+                  <button aria-label="AI拆分世界书" class="btn btn-o btn-sm" id="ws2-open" data-action="open-wi-splitter" type="button">AI拆分</button>
                   <button aria-label="导入" class="btn btn-o btn-sm" data-action="import-wi" type="button"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>导入</button>
                   <button aria-label="导出" class="btn btn-o btn-sm" data-action="export-wi" type="button">导出</button>
                   <button aria-label="添加" class="btn btn-p btn-sm" data-action="add-wi" type="button"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>添加</button>
@@ -245,7 +269,8 @@
         <div class="tab-pane" id="pane-regex">
           <div style="margin-bottom:14px;padding:0 2px">
             <div class="flex items-c gap-8" style="margin-bottom:8px"><span style="font-size:16px;font-weight:800" data-field="regexScripts">正则脚本</span></div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+            <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">
+              <button aria-label="AI生成正则" class="btn btn-o btn-sm w-full" id="rg-open" data-action="open-rx-generator" type="button">AI正则</button>
               <div role="menu" class="dropdown" id="rx-filter-dd" style="grid-column:span 1">
                 <button aria-label="切换下拉菜单" class="btn btn-o btn-sm w-full" type="button" data-action="toggle-dd" data-dd="rx-filter-dd">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
@@ -330,6 +355,18 @@
       </div>
     </div>
     <div class="bottom-bar">
+      <div id="diff-target-bar" class="hidden" style="display:none;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 12px 2px;font-size:11px;">
+        <span style="color:var(--tx3);font-weight:600;margin-right:2px;">定向Diff范围:</span>
+        <button type="button" class="btn btn-g btn-xs" data-diff-target="description" style="height:22px;padding:0 8px;font-size:11px;">角色描述</button>
+        <button type="button" class="btn btn-g btn-xs" data-diff-target="personality" style="height:22px;padding:0 8px;font-size:11px;">性格</button>
+        <button type="button" class="btn btn-g btn-xs" data-diff-target="scenario" style="height:22px;padding:0 8px;font-size:11px;">场景</button>
+        <button type="button" class="btn btn-g btn-xs" data-diff-target="first_mes" style="height:22px;padding:0 8px;font-size:11px;">开场白</button>
+        <button type="button" class="btn btn-g btn-xs" data-diff-target="mes_example" style="height:22px;padding:0 8px;font-size:11px;">对话示例</button>
+        <button type="button" class="btn btn-g btn-xs" data-diff-target="creator_notes" style="height:22px;padding:0 8px;font-size:11px;">作者备注</button>
+        <button type="button" class="btn btn-g btn-xs" data-diff-target="system_prompt" style="height:22px;padding:0 8px;font-size:11px;">系统提示</button>
+        <button type="button" class="btn btn-g btn-xs" data-diff-target="post_history_instructions" style="height:22px;padding:0 8px;font-size:11px;">后置指令</button>
+        <button type="button" class="btn btn-g btn-xs" id="diff-target-clear" data-action="diff-target-clear" style="height:22px;padding:0 8px;font-size:11px;color:var(--tx3);">全部字段</button>
+      </div>
       <div class="bottom-inner">
         <div class="hidden" id="progress-wrap" style="width:100%;margin-bottom:10px">
           <div class="flex items-c justify-b" style="margin-bottom:6px">
@@ -383,6 +420,7 @@
         <div class="s-tab" data-stab="preset">预设编辑</div>
         <div class="s-tab" data-stab="image">生图配置</div>
         <div class="s-tab" data-stab="settings">设置</div>
+        <div class="s-tab" data-stab="plugins">插件</div>
       </div>
     </div>
     <div class="modal-body" style="flex:1;overflow-y:auto;scrollbar-width:none">
@@ -522,6 +560,7 @@
           <div class="flex items-c justify-b gap-8" style="margin-bottom:8px">
             <div class="flex gap-6 flex-wrap flex-1" id="s-prof-btns"></div>
             <div class="flex gap-4 shrink-0"><button aria-label="+" class="btn btn-p btn-xs" data-action="add-profile" type="button">+</button><button aria-label="x" class="btn btn-err btn-xs" data-action="del-profile" type="button" id="s-del-prof">x</button></div></div>
+          <select aria-label="RP-Hub 画风选择" id="rphub-style-select" class="select select-xs" style="width:auto;min-width:160px;margin-bottom:8px;"></select>
           <div class="form-row">
             <label class="lbl">NAI 模型</label>
             <select aria-label="S Nai Model" class="select select-sm" id="s-nai-model">
@@ -616,7 +655,36 @@
               </div>
             </div>
           </details>
+          <div id="legacy-migrate-card" class="card-flat" style="margin-top:10px;padding:12px;display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:13px;font-weight:700;">旧版 1.x 数据只读迁移</div>
+            <div style="font-size:12px;color:var(--tx2);">检测同源旧版 CharacterWorkshopDB 中的角色卡与快照并安全导入 Canary（绝不修改或删除旧库）。</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <button class="btn btn-p btn-sm" id="btn-legacy-migrate" data-action="run-legacy-migrate" type="button">检测并迁移旧版数据</button>
+              <span id="legacy-migrate-stat" style="font-size:12px;color:var(--tx3);"></span>
+            </div>
+          </div>
         </div>
+      </div>
+      <div class="s-pane" id="sp-plugins">
+        <div class="form-group">
+          <label class="form-label">网络插件源（GitHub / 自定义 registry.json）</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input class="input mono" id="plugin-registry-url" style="flex:1;min-width:220px;" value="https://raw.githubusercontent.com/qiyuan2403/CW-plugin/main/CW-plugin/registry.json" placeholder="https://raw.githubusercontent.com/<user>/<repo>/main/CW-plugin/registry.json" />
+            <button class="btn btn-p btn-sm" type="button" data-action="fetch-plugin-registry">拉取清单</button>
+          </div>
+          <div id="plugin-registry-list" style="margin-top:8px;"></div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">本地安装外部 JS 插件</label>
+          <textarea class="textarea mono" id="plugin-code-input" style="min-height:110px" placeholder="粘贴命令式插件代码，例如：&#10;window.CWPluginHost.register('my-plugin', (ctx) => { ... })"></textarea>
+          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
+            <button class="btn btn-p btn-sm" type="button" data-action="install-plugin-code">安装并启用</button>
+            <button class="btn btn-o btn-sm" type="button" data-action="import-plugin-file">从 .js 文件导入</button>
+            <label class="flex items-c gap-6" style="font-size:12px;color:var(--tx2);cursor:pointer;"><input type="checkbox" id="plugin-sandbox-mode" checked /> 沙箱隔离执行（推荐第三方插件）</label>
+            <input id="f-plugin-js" type="file" accept=".js,.mjs,text/javascript" style="display:none" />
+          </div>
+        </div>
+        <div id="plugin-runtime-list" style="margin-top:12px;"></div>
       </div>
     </div>
     <div class="modal-foot"><button aria-label="完成" class="btn btn-p" data-action="close-settings" type="button" style="padding:0 24px">完成</button></div>

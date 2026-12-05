@@ -1,5 +1,6 @@
 import { esc } from "../kernel/esc.js";
 import { simulateCardWorldbook } from "../kernel/card-verifier.js";
+import { normalizeWorldbookEntry } from "../kernel/compat/worldbook.js";
 
 const POS_LABELS = { "0": "角色前", "1": "角色后", "4": "按深度", system_top: "系统顶", global_note: "全局备注", user_top: "用户顶", assistant_top: "AI顶" };
 const POS_ORDER = ["system_top", "global_note", "0", "1", "4", "user_top", "assistant_top"];
@@ -299,13 +300,44 @@ export function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCo
   return { async open(tab = "batch") { ensureModal(); await loadKvState(); activeTab = tab; modal.classList.add("open"); renderCurrentTab(); } };
 }
 
-export function mountWorldbookTools({ kernel, ui }) {
+export function mountWorldbookTools({ kernel, ui, store }) {
   const feat = createWorldbookToolsFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, onCommitted: (c) => ui.setActiveCard(c) });
-  const filterBtn = document.getElementById("wi-filter-dd");
-  if (filterBtn && !document.getElementById("ws-open-btn")) {
-    const btn = document.createElement("button"); btn.type = "button"; btn.id = "ws-open-btn"; btn.className = "btn btn-o btn-sm"; btn.textContent = "工坊";
-    btn.addEventListener("click", () => feat.open("batch"));
-    filterBtn.parentNode.insertBefore(btn, filterBtn);
-  }
+  store?.registerActions({
+    "open-worldsmith": () => feat.open("batch"),
+    "import-wi": () => document.getElementById("f-wi-import")?.click(),
+    "export-wi-editor": () => {
+      const g = (id) => document.getElementById(id);
+      const entry = {
+        enabled: g("wi-e-enabled")?.checked !== false, comment: g("wi-e-comment")?.value || "未命名条目",
+        keys: (g("wi-e-keys")?.value || "").split(/[,，]/).map((s) => s.trim()).filter(Boolean),
+        content: g("wi-e-content")?.value || "", constant: !!g("wi-e-const")?.checked,
+        selective: g("wi-e-sel")?.checked !== false, use_regex: !!g("wi-e-regex")?.checked,
+        position: Number(g("wi-e-pos")?.value || 1), insertion_order: Number(g("wi-e-order")?.value || 100),
+        probability: Number(g("wi-e-prob")?.value ?? 100), use_probability: g("wi-e-use-probability")?.checked !== false,
+        depth: Number(g("wi-e-depth")?.value || 4), scan_depth: Number(g("wi-e-scan-depth")?.value || 2),
+        group: g("wi-e-group")?.value || "", context_percent: Number(g("wi-e-ctxpct")?.value ?? 100),
+        budget_cap: Number(g("wi-e-budget")?.value || 0), overflow_alert: !!g("wi-e-overflow")?.checked,
+      };
+      downloadWbToolJson(`${entry.comment}.json`, entry);
+      ui.toast("已导出完整世界书条目 JSON", "success");
+    },
+  });
+  const wiFileIn = typeof document !== "undefined" ? document.getElementById("f-wi-import") : null;
+  wiFileIn?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !store) return;
+    try {
+      const raw = JSON.parse(await file.text());
+      const arr = (Array.isArray(raw) ? raw : Object.values(raw.entries || {})).map(normalizeWorldbookEntry);
+      const cur = ui.getActiveCard();
+      if (cur && arr.length) {
+        await store.mutateActiveCard(
+          [{ type: "worldbook", action: "set_all", entries: [...(cur.data.worldInfo || []), ...arr] }],
+          { reason: "import-wi", toastMsg: `已导入 ${arr.length} 条世界书` }
+        );
+      }
+    } catch (err) { ui.toast("导入失败：" + err.message, "err"); }
+    e.target.value = "";
+  });
   return feat;
 }

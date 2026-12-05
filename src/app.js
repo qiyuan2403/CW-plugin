@@ -4,6 +4,7 @@ import { createMemoryStorageHAL } from "./storage/dexie-schema.js";
 import { createPluginHost } from "./runtime/plugin-host.js";
 import { createOpenAiDriver } from "./runtime/ai-driver.js";
 import { signal } from "./runtime/signal.js";
+import { createWorkshopStore } from "./ui/workshop-store.js";
 import { mountSignalRenderer } from "./ui/signal-renderer.js";
 import { mountVersionHistory } from "./features/version-history.js";
 import { mountFulltextSearch } from "./features/fulltext-search.js";
@@ -14,11 +15,7 @@ import { mountFieldEnhancePreview } from "./features/field-enhance-preview.js";
 import { mountWorldbookRegexAi } from "./features/worldbook-regex-ai.js";
 import { mountAvatarSeedGallery } from "./features/avatar-seed-gallery.js";
 import { mountSettingsProvidersAndUiBridge } from "./features/settings-providers-ui.js";
-import { mountCoreActionsParity } from "./features/core-actions-parity.js";
 import { mountNaiImageDriver } from "./features/nai-image-driver.js";
-import { mountFinalParitySuite } from "./features/final-parity-suite.js";
-import { mountUxPolish } from "./features/ux-polish.js";
-import { mountRphubP1Parity } from "./features/rphub-p1-parity.js";
 
 async function resolveBrowserStorage() {
   try {
@@ -63,7 +60,8 @@ export async function restorePersistedPlugins({ plugins, onError } = {}) {
 if (typeof document !== "undefined") {
   resolveBrowserStorage().then(async ({ storage, persistent }) => {
     const { kernel, plugins, aiConfigSignal } = await bootWorkshop({ storage });
-    const ui = await mountSignalRenderer({ kernel, plugins, aiConfigSignal, persistent });
+    const store = createWorkshopStore({ kernel, aiConfigSignal });
+    const ui = await mountSignalRenderer({ kernel, plugins, aiConfigSignal, store });
     let lastErrMsg = "", lastErrAt = 0;
     const reportErr = (prefix, err) => {
       const msg = String(err?.message || err || "未知错误").slice(0, 140), now = Date.now();
@@ -77,15 +75,26 @@ if (typeof document !== "undefined") {
     plugins.attachUI?.(ui);
     const safeMount = (fn, args) => {
       try { return fn(args); } catch (err) {
-        if (typeof console !== "undefined" && console.error) console.error(`[boot] mount failed (${fn?.name || "feature"}):`, err);
+        if (typeof console !== "undefined" && console.error) console.error(`[boot] mount failed (${fn?.name || "domain"}):`, err);
         reportErr("模块初始化失败", err);
         return null;
       }
     };
-    for (const fn of [mountVersionHistory, mountFulltextSearch, mountCharacterMergeSplit, mountWorldbookTools, mountPromptLab, mountFieldEnhancePreview, mountWorldbookRegexAi, mountFinalParitySuite, mountUxPolish]) safeMount(fn, { kernel, ui });
-    const naiCache = safeMount(mountAvatarSeedGallery, { kernel, ui });
-    safeMount(mountNaiImageDriver, { kernel, ui, naiCache });
-    for (const fn of [mountSettingsProvidersAndUiBridge, mountCoreActionsParity, mountRphubP1Parity]) safeMount(fn, { kernel, ui, aiConfigSignal });
+    // 7 Self-Contained Host Domains (zero *-parity / ux-polish patch modules, zero cross-module DOM injection)
+    for (const fn of [
+      mountVersionHistory,
+      mountFulltextSearch,
+      mountCharacterMergeSplit,
+      mountFieldEnhancePreview,
+      mountWorldbookTools,
+      mountWorldbookRegexAi,
+      mountPromptLab,
+      mountSettingsProvidersAndUiBridge,
+    ]) {
+      safeMount(fn, { kernel, ui, aiConfigSignal, store });
+    }
+    const naiCache = safeMount(mountAvatarSeedGallery, { kernel, ui, store });
+    safeMount(mountNaiImageDriver, { kernel, ui, naiCache, store });
 
     await restorePersistedPlugins({ kernel, plugins, onError: (f) => ui.toast(`插件 ${f.id} 恢复失败: ${f.error.slice(0, 80)}`, "error") });
     ui.refreshPluginList?.();

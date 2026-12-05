@@ -30,7 +30,62 @@ export function resolveMacros(input, card, userName = "旅行者") {
   return resolved.replaceAll("\uE000", "{{").replaceAll("\uE001", "}}");
 }
 
-export function mountPromptLab({ kernel, ui }) {
+export async function searchTavilyWeb({ kernel, query }) {
+  const webOn = !!document.getElementById("s-tool-web-enabled")?.checked;
+  const domKey = document.getElementById("s-tool-tavily-key")?.value?.trim();
+  const apiKey = domKey || ((await kernel.kv.get("secrets", "keys")) || {}).tavilyKey || "";
+  if (!webOn || !query || !apiKey) return "";
+  try {
+    const resp = await fetch("https://api.tavily.com/search", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: apiKey, query: String(query).slice(0, 300), max_results: 4, search_depth: "basic" }),
+    });
+    if (!resp.ok) return "";
+    const results = (await resp.json()).results || [];
+    return results.map((r, i) => `[${i + 1}] ${r.title || ""} (${r.url || ""})\n${String(r.content || "").slice(0, 260)}`).join("\n\n");
+  } catch { return ""; }
+}
+
+export async function runTavilyActiveToolLoop({ kernel, messages, stream = true, signal, onChunk, onStatus }) {
+  const webOn = !!document.getElementById("s-tool-web-enabled")?.checked;
+  const domKey = document.getElementById("s-tool-tavily-key")?.value?.trim();
+  const apiKey = domKey || ((await kernel.kv.get("secrets", "keys")) || {}).tavilyKey || "";
+  const convo = messages.map((m) => ({ ...m }));
+  if (webOn && apiKey && convo.length) {
+    convo[0] = { ...convo[0], content: String(convo[0].content || "") + "\n如需实时联网查阅资料或抓取网页，可输出 <tool_web_add:关键词或URL>（追加）或 <tool_web_cover:关键词或URL>（覆盖），系统将返回检索结果后继续生成。" };
+  }
+  let lastResp = null;
+  for (let turn = 1; turn <= 4; turn++) {
+    lastResp = await kernel.ai.invoke({ messages: convo, stream, signal, onChunk });
+    const out = String(lastResp.output || lastResp.text || "");
+    if (!webOn || !apiKey) break;
+    const calls = [...out.matchAll(/<tool_web_(add|cover):([^>]+)>/gi)];
+    if (!calls.length) break;
+    const results = [];
+    for (const [, modeRaw, qRaw] of calls) {
+      const mode = modeRaw.toLowerCase(), q = qRaw.trim();
+      onStatus?.(`联网检索 (${turn}/4): ${q.slice(0, 32)}...`);
+      try {
+        const urls = q.match(/https?:\/\/[^\s,，]+/g);
+        const isExtract = !!urls?.length;
+        const r = await fetch(isExtract ? "https://api.tavily.com/extract" : "https://api.tavily.com/search", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(isExtract ? { api_key: apiKey, urls: urls.slice(0, 6), extract_depth: "advanced" } : { api_key: apiKey, query: q, max_results: 6, search_depth: "advanced" }),
+        });
+        if (!r.ok) throw new Error(`Tavily HTTP ${r.status}`);
+        const d = await r.json();
+        const txt = (d.results || []).map((x, i) => isExtract ? `[${x.url}]\n${String(x.raw_content || "").slice(0, 600)}` : `[${i + 1}] ${x.title} (${x.url})\n${String(x.content || "").slice(0, 300)}`).join("\n\n");
+        results.push(`<active_tool_result mode="${mode}" status="ok">${txt || (isExtract ? "无正文" : "无结果")}</active_tool_result>`);
+      } catch (err) {
+        results.push(`<active_tool_result mode="${mode}" status="error">${err.message}</active_tool_result>`);
+      }
+    }
+    convo.push({ role: "assistant", content: out }, { role: "user", content: results.join("\n\n") + "\n请基于以上检索结果继续完成最终输出。" });
+  }
+  return lastResp;
+}
+
+export function mountPromptLab({ kernel, ui, store }) {
   let modal = null, activeTab = "segs", segments = structuredClone(DEFAULT_SEGMENTS);
   const saveSegs = () => kernel?.kv.set("prompt_lab", "segments", segments);
   const assemblePrompt = () => segments.filter((s) => s.enabled).map((s) => `【${s.title}】\n${s.content}`).join("\n\n");
@@ -93,15 +148,27 @@ export function mountPromptLab({ kernel, ui }) {
     activeTab === "segs" ? renderSegs() : renderPrev();
   }
 
-  ["char-list-d", "char-list-m"].forEach((listId) => {
-    const parent = document.getElementById(listId)?.parentElement;
-    const footer = parent?.querySelector(".sidebar-foot, .sidebar-footer") || parent;
-    const btnId = "pd-btn-" + listId;
-    if (footer && !document.getElementById(btnId)) {
-      const btn = document.createElement("button");
-      btn.type = "button"; btn.id = btnId; btn.className = "btn btn-o btn-sm"; btn.style.cssText = "width:100%;margin-top:6px;"; btn.textContent = "Prompt 调试器";
-      btn.addEventListener("click", async () => { ui.closeDrawer?.(); ensureModal(); await loadSegs(); modal.classList.add("open"); render(); });
-      footer.appendChild(btn);
-    }
+  const openFn = async () => { ui.closeDrawer?.(); ensureModal(); await loadSegs(); modal.classList.add("open"); render(); };
+  const undoCursorByCard = new Map();
+  store?.registerActions({
+    "open-prompt-lab": openFn,
+    rollback: () => store.dispatchAction("open-version-history"),
+    "undo-diff": async () => {
+      const card = ui.getActiveCard();
+      if (!card) return;
+      await store.flushPendingFieldCommit();
+      const snaps = await kernel.snapshots.listMetaOnly(card.id);
+      if (!snaps.length) return ui.toast("暂无可撤销的历史快照", "err");
+      const prev = undoCursorByCard.get(card.id);
+      const effectiveRev = prev?.cardRev === card.rev ? prev.targetRev : card.rev;
+      const target = snaps.find((s) => s.rev < effectiveRev);
+      if (!target) return ui.toast("已到达最早的历史快照", "info");
+      const updated = await kernel.snapshots.rollback(card.id, target.id);
+      undoCursorByCard.set(card.id, { cardRev: updated.rev, targetRev: target.rev });
+      ui.setActiveCard(updated);
+      ui.toast(`已撤销并回滚至 rev ${target.rev}（不产生冗余快照）`);
+    },
+    ku: () => ui.toast("大师，我抽出的怎么是凶啊", "info"),
   });
+  return { open: openFn };
 }

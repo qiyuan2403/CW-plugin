@@ -1,6 +1,9 @@
 import { esc } from "../kernel/esc.js";
 import { extractBalancedJson } from "../kernel/patch-engine.js";
 import { buildWorldbookSplitSystemPrompt, buildRegexGenSystemPrompt } from "../kernel/rphub-prompts.js";
+import { normalizeRegexScript } from "../kernel/compat/regex.js";
+import { normalizeUiTemplate } from "../kernel/compat/ui-template.js";
+import { renderUiTemplateString, wrapSandboxPreviewHtml } from "./ui-template-engine.js";
 
 function downloadWiRxJson(filename, obj) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }));
@@ -150,21 +153,131 @@ export function createWorldbookRegexAiFeature({ kernel, getActiveCard, toast, on
   };
 }
 
-export function mountWorldbookRegexAi({ kernel, ui }) {
+export function mountWorldbookRegexAi({ kernel, ui, store }) {
   const feat = createWorldbookRegexAiFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, onCommitted: (c) => ui.setActiveCard(c) });
-  const wiBtnAnchor = document.getElementById("wi-filter-dd");
-  if (wiBtnAnchor && !document.getElementById("ws2-open")) {
-    const b = document.createElement("button");
-    b.type = "button"; b.id = "ws2-open"; b.className = "btn btn-o btn-sm"; b.textContent = "AI拆分";
-    b.addEventListener("click", () => feat.openWorldbookSplitter());
-    wiBtnAnchor.parentNode.insertBefore(b, wiBtnAnchor.nextSibling);
-  }
-  const rxAddBtn = document.getElementById("rx-filter-dd");
-  if (rxAddBtn && !document.getElementById("rg-open")) {
-    const b = document.createElement("button");
-    b.type = "button"; b.id = "rg-open"; b.className = "btn btn-o btn-sm"; b.textContent = "AI正则";
-    b.addEventListener("click", () => feat.openRegexGenerator());
-    rxAddBtn.parentNode.insertBefore(b, rxAddBtn);
-  }
+  const g = (id) => (typeof document !== "undefined" ? document.getElementById(id) : null);
+
+  const openLiveUiPreview = () => {
+    const card = ui.getActiveCard();
+    const first = (card?.data?.uiTemplates?.length ? card.data.uiTemplates : card?.data?.extensions?.rp_hub_ui_templates)?.[0];
+    if (!first) return ui.toast("当前角色暂无 UI 模板", "err");
+    let pv = g("modal-ui-live-pv");
+    if (!pv) {
+      pv = document.createElement("div");
+      pv.className = "modal-backdrop"; pv.id = "modal-ui-live-pv";
+      pv.innerHTML = '<div class="modal-box" style="max-width:620px;max-height:84vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title" id="ui-pv-title">UI 模板沙盒预览</div><button class="btn btn-o btn-sm" type="button" data-action="close-modal">关闭</button></div><div class="modal-body" style="padding:10px;"><iframe id="ui-pv-frame" sandbox="allow-scripts" style="width:100%;height:52vh;border:1px solid var(--bd);border-radius:var(--r-md);background:#fff;"></iframe></div></div>';
+      document.body.appendChild(pv);
+    }
+    const vars = { char: card.data.name || "角色", user: "旅行者", ...(typeof first.variableState === "object" ? first.variableState : {}), ...(typeof first.initialVariableState === "object" ? first.initialVariableState : {}) };
+    pv.querySelector("#ui-pv-title").textContent = `UI 模板预览 · ${first.name || "未命名"}`;
+    pv.querySelector("#ui-pv-frame").srcdoc = wrapSandboxPreviewHtml(renderUiTemplateString(String(first.htmlTemplate || first.html || first.content || ""), vars));
+    pv.classList.add("open");
+  };
+
+  store?.registerActions({
+    "open-wi-splitter": () => feat.openWorldbookSplitter(),
+    "open-rx-generator": () => feat.openRegexGenerator(),
+    "import-rx": () => g("f-rx-import")?.click(),
+    "import-ui": () => g("f-ui-import")?.click(),
+    "export-rx-editor": () => {
+      const pl = [1, 2].filter((n) => g(`rx-p${n}`)?.checked);
+      const rx = {
+        scriptName: g("rx-e-name")?.value || "未命名正则", findRegex: g("rx-e-find")?.value || "",
+        replaceString: g("rx-e-replace")?.value || "", disabled: g("rx-e-disabled")?.checked === false,
+        placement: pl.length ? pl : [1, 2], markdownOnly: !!g("rx-md")?.checked,
+        promptOnly: !!g("rx-po")?.checked, runOnEdit: !!g("rx-re")?.checked,
+        minDepth: g("rx-mind")?.value ? Number(g("rx-mind").value) : null,
+        maxDepth: g("rx-maxd")?.value ? Number(g("rx-maxd").value) : null,
+      };
+      downloadWiRxJson(`${rx.scriptName}.json`, rx);
+      ui.toast("已导出完整正则脚本 JSON", "success");
+    },
+    "gen-ui": async () => {
+      const card = ui.getActiveCard();
+      if (!card || !store) return;
+      const userPrompt = g("ui-prompt")?.value?.trim() || "";
+      const sourceHtml = g("ui-source-html")?.value?.trim() || "";
+      const activeMode = document.querySelector("[data-action='ui-mode'].active")?.dataset?.val || "create";
+      const targetIdx = Number(g("ui-target")?.value);
+      const existing = Number.isInteger(targetIdx) && targetIdx >= 0 ? card.data.uiTemplates?.[targetIdx] : null;
+      const reqParts = [
+        `为角色「${card.data.name || "角色"}」生成一个主题匹配的状态栏卡片。`,
+        `角色描述：${String(card.data.description || "").slice(0, 300)}`,
+        userPrompt ? `用户具体需求：${userPrompt}` : "",
+        activeMode === "diff" && existing ? `待修改原模板「${existing.name || ""}」：\n${String(existing.htmlTemplate || existing.html || "").slice(0, 2000)}` : "",
+        (activeMode === "fromHtml" || activeMode === "html") && sourceHtml ? `参考 HTML 结构：\n${sourceHtml.slice(0, 2000)}` : "",
+      ].filter(Boolean).join("\n\n");
+      try {
+        ui.toast("正在调用 AI 生成 UI 模板...");
+        const resp = await kernel.ai.invoke({
+          stream: false,
+          messages: [
+            { role: "system", content: "你是 RP-Hub 角色状态栏 UI 模板设计师。只输出一段紧凑干净的 HTML+内联CSS 代码，包含 {{char}} 与状态数值展示。" },
+            { role: "user", content: reqParts },
+          ],
+        });
+        const html = String(resp.output || resp.text || "").trim().replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/i, "");
+        const item = normalizeUiTemplate({ id: `ui_${Date.now()}`, name: userPrompt ? userPrompt.slice(0, 18) : "AI 状态栏模板", htmlTemplate: html, description: "AI 生成", enabled: true });
+        await store.mutateActiveCard(
+          [{ type: "ui_template", action: "add", template: item }],
+          { reason: "ai-gen-ui", toastMsg: "已生成并添加 UI 模板", targetCardId: card.id }
+        );
+      } catch (err) { ui.toast("UI 生成失败：" + err.message, "err"); }
+    },
+    "ui-analyze-now": () => {
+      const vars = [...new Set([...(g("ui-e-html")?.value || "").matchAll(/\{\{([^}]+)\}\}/g)].map((m) => m[1].trim()))];
+      ui.toast(vars.length ? `检测到 ${vars.length} 个模板变量：${vars.join(", ")}` : "未检测到 {{...}} 模板变量");
+    },
+    "ui-autofill-vars": () => {
+      if (g("ui-e-vars")) g("ui-e-vars").value = JSON.stringify({ char: ui.getActiveCard()?.data?.name || "角色", user: "旅行者", hp: 100, mood: "平静" }, null, 2);
+      ui.toast("已自动填充示例预览变量");
+    },
+    "preview-ui": openLiveUiPreview,
+    "ui-render-current": openLiveUiPreview,
+    "preview-mode": (el) => {
+      const val = el?.dataset?.mode || el?.dataset?.val || "desktop";
+      const f = document.querySelector("#modal-preview iframe, #ui-pv-frame");
+      if (f) f.style.maxWidth = (val === "mobile" || val === "original") ? "390px" : "100%";
+      document.querySelectorAll("[data-action='preview-mode']").forEach((b) => b.classList.toggle("active", b === el));
+    },
+  });
+
+  g("f-rx-import")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !store) return;
+    try {
+      const raw = JSON.parse(await file.text());
+      const arr = (Array.isArray(raw) ? raw : [raw]).map(normalizeRegexScript);
+      const cur = ui.getActiveCard();
+      if (cur && arr.length) {
+        await store.mutateActiveCard(
+          [{ type: "regex", action: "set_all", scripts: [...(cur.data.regexScripts || []), ...arr] }],
+          { reason: "import-rx", toastMsg: `已导入 ${arr.length} 条正则脚本` }
+        );
+      }
+    } catch (err) { ui.toast("导入失败：" + err.message, "err"); }
+    e.target.value = "";
+  });
+
+  g("f-ui-import")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !store) return;
+    try {
+      const txt = await file.text();
+      const rawItems = file.name.endsWith(".json")
+        ? ((r) => (Array.isArray(r) ? r : [r]))(JSON.parse(txt))
+        : [{ id: `ui_${Date.now()}`, name: file.name.replace(/\.[^.]+$/, ""), htmlTemplate: txt, description: "导入的 HTML UI 模板" }];
+      const items = rawItems.map((it) => normalizeUiTemplate(it));
+      const cur = ui.getActiveCard();
+      if (cur && items.length) {
+        await store.mutateActiveCard(
+          [{ type: "ui_template", action: "set_all", templates: [...(cur.data.uiTemplates || []), ...items] }],
+          { reason: "import-ui", toastMsg: `已导入 ${items.length} 个 UI 模板` }
+        );
+      }
+    } catch (err) { ui.toast("导入失败：" + err.message, "err"); }
+    e.target.value = "";
+  });
+
   return feat;
 }

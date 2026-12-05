@@ -124,6 +124,7 @@ test("DeepAudit-6: Static guards for ObjectURL coalescing, serialized Pi saveTre
   assert.ok(pi.includes("kvQueue") && pi.includes("const enqueue ="), "pi-harness store must serialize KV writes");
   assert.ok(!pi.includes("rawResult: JSON.stringify(result), statusText:"), "tool nodes must not triple-store rawResult alongside llmContent+uiDetails");
 
-  const ca = fs.readFileSync("src/features/core-actions-parity.js", "utf-8");
-  assert.ok(ca.includes("normalizeWorldbookEntry") && ca.includes("normalizeRegexScript") && ca.includes("normalizeUiTemplate"));
+  const wt = fs.readFileSync("src/features/worldbook-tools.js", "utf-8");
+  const wr = fs.readFileSync("src/features/worldbook-regex-ai.js", "utf-8");
+  assert.ok(wt.includes("normalizeWorldbookEntry") && wr.includes("normalizeRegexScript") && wr.includes("normalizeUiTemplate"));
 });

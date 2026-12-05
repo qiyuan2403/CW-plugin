@@ -1,12 +1,23 @@
 import { esc } from "../kernel/esc.js";
+import { effect } from "../runtime/signal.js";
 import { buildNaiTagExtractSystemPrompt } from "../kernel/rphub-prompts.js";
 
 export const getNaiBaseUrl = (token) => (String(token || "").trim().toUpperCase().startsWith("STA1N") ? "https://nai.sta1n.cn" : "https://std.loliyc.com");
 const clampNaiSteps = (v) => { const n = Number(v); return !Number.isFinite(n) || n < 1 ? 28 : Math.min(28, Math.max(1, Math.round(n))); };
 
-export function mountNaiImageDriver({ kernel, ui, naiCache }) {
-  let naiMode = "canary", lastDebugLog = [], generating = false;
-  const byId = (id) => document.getElementById(id);
+const NAI_RPHUB_IMAGE_STYLES = [
+  ["vertical", "RP-Hub · 韩漫小清新风", "masterpiece, best quality,[[[artist:dishwasher1910]]], {{yd_(orange_maru)}}, [artist:ciloranko], [artist:sho_(sho_lwlw)], [ningen mame], soft lighting,year 2024"],
+  ["comicDoujin", "RP-Hub · 动漫同人风", "masterpiece, best quality, very aesthetic, modern Japanese anime, official anime art, anime key visual, anime screencap, soft cel shading, soft anime coloring, smooth color transitions, natural skin tones, restrained color palette, slightly desaturated, muted colors, soft ambient lighting, gentle contrast, subtle gradients, subtle bloom, detailed anime background"],
+  ["r18", "RP-Hub · 2.5D唯美风", "0.9::misaka_12003-gou ::, dino_(dinoartforame), wanke, liduke, year 2025, realistic, 4k, -2::green ::, textless version, The image is highly intricate finished drawn. Only the character's face is in anime style, but their body is in realistic style. 1.35::A highly finished photo-style artwork that has lively color, graphic texture, realistic skin surface, and lifelike flesh with little obliques::. 1.63::photorealistic::, 1.63::photo(medium)::, 20::best quality, absurdres, very aesthetic, detailed, masterpiece::,, very aesthetic, masterpiece, no text,"],
+  ["anime", "RP-Hub · 日系厚涂风", "1.4::asanagi::,{{{{{artist:asanagi}}}}},1.2::xiaoluo_xl::,1.3::Artist: misaka_12003-gou::,1.2::Artist:shexyo::,0.7::Artist:b.sa_(bbbs)::,1::Artist:qiandaiyiyu::,1.05::artist:natedecock::,1.05::artist:kunaboto::,0.75::artist:kandata_nijou::,1.05::artist:zer0.zer0 ::,1.05::artist:jasony::,0.75::misaka_12003-gou ::, dino_(dinoartforame), wanke, liduke, year 2025, realistic, 4k, -2::green ::, {textless version, The image is highly intricate finished drawn,write realistically,true to life}, 1.35::A highly finished photo-style artwork that has lively color, graphic texture, realistic skin surface, and lifelike flesh with little obliques::, 1.63::photorealistic::, 1.63::photo(medium)::, 2::best quality, absurdres, very aesthetic, detailed, masterpiece::,-4::Muscle definition, abs::"],
+  ["galgame", "RP-Hub · GalGame风", "artist:ningen_mame,, noyu_(noyu23386566),, toosaka asagi,, location,\n20::best quality, absurdres, very aesthetic, detailed, masterpiece::,:,, very aesthetic, masterpiece, no text,"],
+  ["custom", "RP-Hub · 自定义画风", ""],
+];
+
+export function mountNaiImageDriver({ kernel, ui, naiCache, store }) {
+  let localNaiMode = "canary", lastDebugLog = [], generating = false;
+  const byId = (id) => (typeof document !== "undefined" ? document.getElementById(id) : null);
+  const currentMode = () => (store?.naiMode ? store.naiMode.peek() : localNaiMode);
 
   function logDebug(stage, detail = {}) {
     lastDebugLog.unshift({ t: new Date().toLocaleTimeString("zh-CN", { hour12: false }), stage, ...detail });
@@ -17,24 +28,42 @@ export function mountNaiImageDriver({ kernel, ui, naiCache }) {
   const setQueueStatus = (text) => { if (byId("avatar-queue-status")) byId("avatar-queue-status").textContent = text || "头像生成中..."; };
   const setLoading = (on) => byId("avatar-loading")?.classList.toggle("hidden", !on);
 
-  const syncModeBtns = () => {
+  const syncModeBtns = (mVal) => {
     for (const [id, m] of [["s-nai-mode-canary", "canary"], ["s-nai-mode-rphub", "rphub"]]) {
       const el = byId(id);
-      if (el) { el.classList.toggle("btn-p", naiMode === m); el.classList.toggle("btn-o", naiMode !== m); }
+      if (el) { el.classList.toggle("btn-p", mVal === m); el.classList.toggle("btn-o", mVal !== m); }
     }
   };
-  kernel.kv.get("image", "nai_mode").then((saved) => { if (saved === "canary" || saved === "rphub") { naiMode = saved; syncModeBtns(); } }).catch(() => {});
+  if (store?.naiMode) {
+    effect(() => syncModeBtns(store.naiMode()));
+  } else {
+    kernel.kv.get("image", "nai_mode").then((saved) => { if (saved === "canary" || saved === "rphub") { localNaiMode = saved; syncModeBtns(saved); } }).catch(() => {});
+  }
+
+  const styleSel = byId("rphub-style-select");
+  if (styleSel) {
+    styleSel.innerHTML = '<option value="">RP-Hub 画风选择...</option>' + NAI_RPHUB_IMAGE_STYLES.map(([v, l]) => `<option value="rphub:${v}">${esc(l)}</option>`).join("");
+    styleSel.addEventListener("change", () => {
+      const st = NAI_RPHUB_IMAGE_STYLES.find(([v]) => `rphub:${v}` === styleSel.value);
+      if (!st) return;
+      const setAndEmit = (id, v) => { const el = byId(id); if (el) { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); } };
+      setAndEmit("s-prof-name", st[1]);
+      if (st[0] !== "custom") setAndEmit("s-prof-artist", st[2]);
+      ui.toast(`已应用画风：${st[1]}`, "info");
+    });
+  }
 
   async function getNaiToken() {
     const domVal = byId("s-img-key")?.value?.trim();
     if (domVal) return domVal;
     const secs = (await kernel.kv.get("secrets", "keys")) || {};
-    return String((naiMode === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || secs.imgKeyRphub || "").trim();
+    const m = currentMode();
+    return String((m === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || secs.imgKeyRphub || "").trim();
   }
 
   function readNaiParams(promptText) {
     return {
-      mode: naiMode, model: byId("s-nai-model")?.value || "nai-diffusion-4-5-full",
+      mode: currentMode(), model: byId("s-nai-model")?.value || "nai-diffusion-4-5-full",
       prompt: String(promptText || "").trim(), negativePrompt: byId("s-nai-neg")?.value || "",
       size: byId("s-nai-size")?.value || "竖图", width: Number(byId("s-nai-w")?.value || 832), height: Number(byId("s-nai-h")?.value || 1216),
       steps: clampNaiSteps(byId("s-nai-steps")?.value || 28), scale: byId("s-nai-scale")?.value !== "" && byId("s-nai-scale")?.value != null ? Number(byId("s-nai-scale").value) : 6,
@@ -84,10 +113,10 @@ export function mountNaiImageDriver({ kernel, ui, naiCache }) {
       const token = await getNaiToken();
       if (!token) { ui.toast("请先在「工坊设置 → 生图配置」填写生图密钥", "error"); return null; }
       const url = buildGenerateUrl(token, params);
-      logDebug("fetch-start", { mode: naiMode, model: params.model, seed: params.seed || "random" });
+      logDebug("fetch-start", { mode: currentMode(), model: params.model, seed: params.seed || "random" });
       setQueueStatus("生图请求已提交，排队生成中...");
       let resp = null;
-      if (naiMode === "rphub" && token.toUpperCase().startsWith("STA1N")) {
+      if (currentMode() === "rphub" && token.toUpperCase().startsWith("STA1N")) {
         try {
           setQueueStatus("RP-Hub 流式生图排队中...");
           const sr = await fetch(`${getNaiBaseUrl(token)}/v1/chat/completions`, {
@@ -217,22 +246,22 @@ export function mountNaiImageDriver({ kernel, ui, naiCache }) {
     finally { if (btn) { btn.disabled = false; btn.textContent = "确认融合"; } }
   }
 
-  document.addEventListener("click", async (e) => {
-    const actEl = e.target.closest("[data-action]");
-    if (!actEl) return;
-    const act = actEl.dataset.action;
-    if (act === "set-nai-mode") {
-      naiMode = actEl.dataset.val || "canary";
-      await kernel.kv.set("image", "nai_mode", naiMode);
-      for (const [id, m] of [["s-nai-mode-canary", "canary"], ["s-nai-mode-rphub", "rphub"]]) {
-        const el = byId(id);
-        if (el) { el.classList.toggle("btn-p", naiMode === m); el.classList.toggle("btn-o", naiMode !== m); }
-      }
-      ui.toast(`生图模式已切换为 ${naiMode === "rphub" ? "RP-Hub" : "Canary"}`, "info");
-    } else if (act === "check-key") await checkKeyBalance();
-    else if (act === "merge-confirm") await mergeTokenBalance();
-    else if (act === "extract-avatar") await extractAndGenerate();
-    else if (act === "copy-img-debug") { await navigator.clipboard?.writeText(JSON.stringify(lastDebugLog, null, 2)).catch(() => {}); ui.toast("已复制生图调试日志", "success"); }
+  store?.registerActions({
+    "set-nai-mode": async (actEl) => {
+      const nextMode = actEl?.dataset?.val === "rphub" ? "rphub" : "canary";
+      localNaiMode = nextMode;
+      store?.naiMode?.set(nextMode);
+      await kernel.kv.set("image", "nai_mode", nextMode);
+      syncModeBtns(nextMode);
+      ui.toast(`生图模式已切换为 ${nextMode === "rphub" ? "RP-Hub" : "Canary"}`, "info");
+    },
+    "check-key": () => checkKeyBalance(),
+    "merge-confirm": () => mergeTokenBalance(),
+    "extract-avatar": () => extractAndGenerate(),
+    "copy-img-debug": async () => {
+      await navigator.clipboard?.writeText(JSON.stringify(lastDebugLog, null, 2)).catch(() => {});
+      ui.toast("已复制生图调试日志", "success");
+    },
   });
 
   const api = Object.freeze({ generateNaiAvatar, extractAndGenerate, checkKeyBalance, mergeTokenBalance });

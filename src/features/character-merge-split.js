@@ -5,7 +5,7 @@ const MERGE_FIELDS = [
   ["first_mes", "开场白"], ["mes_example", "对话示例"], ["system_prompt", "系统提示词"],
 ];
 
-export function mountCharacterMergeSplit({ kernel, ui }) {
+export function mountCharacterMergeSplit({ kernel, ui, store }) {
   let modal = null, activeTab = "merge", dedupWi = true, dedupRx = true;
   const strategies = Object.fromEntries(MERGE_FIELDS.map(([k]) => [k, "append"]));
 
@@ -131,15 +131,7 @@ export function mountCharacterMergeSplit({ kernel, ui }) {
     activeTab === "merge" ? await renderMerge() : renderSplit();
   }
 
-  ["char-list-d", "char-list-m"].forEach((listId) => {
-    const parent = document.getElementById(listId)?.parentElement;
-    const footer = parent?.querySelector(".sidebar-foot, .sidebar-footer") || parent;
-    const btnId = "cm-open-" + listId;
-    if (footer && !document.getElementById(btnId)) {
-      const btn = document.createElement("button");
-      btn.type = "button"; btn.id = btnId; btn.className = "btn btn-o btn-sm"; btn.style.cssText = "width:100%;margin-top:6px;"; btn.textContent = "合并 / 拆分";
-      btn.addEventListener("click", async () => { ui.closeDrawer?.(); ensureModal(); modal.classList.add("open"); await render(); });
-      footer.appendChild(btn);
-    }
-  });
+  const openFn = async () => { ui.closeDrawer?.(); ensureModal(); modal.classList.add("open"); await render(); };
+  store?.registerActions({ "open-merge-split": openFn });
+  return { open: openFn };
 }

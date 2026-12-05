@@ -1,4 +1,5 @@
 import { esc } from "../kernel/esc.js";
+import { effect } from "../runtime/signal.js";
 import { buildFieldEnhanceSystemPrompt } from "../kernel/rphub-prompts.js";
 
 const FIELD_META = [
@@ -108,17 +109,77 @@ export function createFieldEnhancePreviewFeature({ kernel, getActiveCard, toast,
   };
 }
 
-export function mountFieldEnhancePreview({ kernel, ui }) {
-  const feat = createFieldEnhancePreviewFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, onCommitted: (c) => ui.setActiveCard(c) });
-  const detailPane = document.getElementById("pane-details");
-  if (detailPane && !document.getElementById("fe-open-bar")) {
-    const bar = document.createElement("div");
-    bar.id = "fe-open-bar";
-    bar.style.cssText = "display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;";
-    bar.innerHTML = '<button type="button" id="fe-open-btn" class="btn btn-o btn-sm">专注编辑 / AI精修</button><button type="button" id="pv-open-btn" class="btn btn-o btn-sm">对话变量预览</button>';
-    detailPane.insertBefore(bar, detailPane.firstChild);
-    bar.querySelector("#fe-open-btn").addEventListener("click", () => feat.openFieldEnhance("description"));
-    bar.querySelector("#pv-open-btn").addEventListener("click", () => feat.openDialogPreview());
+export function mountFieldEnhancePreview({ kernel, ui, store }) {
+  const feat = createFieldEnhancePreviewFeature({
+    kernel,
+    getActiveCard: ui.getActiveCard,
+    toast: ui.toast,
+    onCommitted: (c) => ui.setActiveCard(c),
+  });
+
+  function renderCardTagsAndExtras(card) {
+    if (!card) return;
+    const wrap = document.getElementById("c-tags-wrap"), inp = document.getElementById("c-tags-input");
+    if (wrap && inp) {
+      wrap.querySelectorAll(".tag-chip-v2").forEach((n) => n.remove());
+      for (const tag of Array.isArray(card.data?.tags) ? card.data.tags : []) {
+        const chip = document.createElement("span");
+        chip.className = "tag-chip-v2";
+        chip.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:99px;background:var(--bg-inset);border:1px solid var(--bd);font-size:12px;color:var(--tx);";
+        chip.innerHTML = `<span>${esc(tag)}</span><button type="button" data-action="remove-tag" data-tag="${esc(tag)}" style="background:none;border:none;color:var(--tx3);cursor:pointer;font-size:13px;line-height:1;padding:0 2px;">×</button>`;
+        wrap.insertBefore(chip, inp);
+      }
+    }
+    const talkEl = document.getElementById("c-talkativeness"), tv = String(card.data?.talkativeness ?? "0.5");
+    if (talkEl && document.activeElement !== talkEl) talkEl.value = tv;
+    const talkValEl = document.getElementById("c-talk-val");
+    if (talkValEl) talkValEl.textContent = tv;
+    const favEl = document.getElementById("c-fav");
+    if (favEl) favEl.checked = !!card.data?.fav;
   }
-  return feat;
+
+  if (store?.activeCard) {
+    effect(() => renderCardTagsAndExtras(store.activeCard()));
+  }
+
+  const tagsInput = document.getElementById("c-tags-input");
+  tagsInput?.addEventListener("keydown", async (e) => {
+    if (!["Enter", ",", "，"].includes(e.key)) return;
+    e.preventDefault();
+    const raw = tagsInput.value.replace(/[,，]/g, "").trim(), card = ui.getActiveCard();
+    if (!raw || !card) return;
+    const list = Array.isArray(card.data?.tags) ? card.data.tags : [];
+    tagsInput.value = "";
+    if (!list.includes(raw) && store) {
+      await store.mutateActiveCard([{ type: "field", field: "tags", value: [...list, raw] }], { reason: "tag-add", skipSnapshot: true });
+    }
+  });
+
+  const talkEl = document.getElementById("c-talkativeness");
+  if (talkEl) {
+    talkEl.addEventListener("input", () => {
+      const lbl = document.getElementById("c-talk-val");
+      if (lbl) lbl.textContent = talkEl.value;
+    });
+    talkEl.addEventListener("change", () => {
+      store?.mutateActiveCard([{ type: "field", field: "talkativeness", value: String(talkEl.value) }], { reason: "field-talkativeness", skipSnapshot: true });
+    });
+  }
+  const favEl = document.getElementById("c-fav");
+  favEl?.addEventListener("change", () => {
+    store?.mutateActiveCard([{ type: "field", field: "fav", value: !!favEl.checked }], { reason: "field-fav", skipSnapshot: true });
+  });
+
+  store?.registerActions({
+    "open-field-enhance": () => feat.openFieldEnhance("description"),
+    "open-dialog-preview": () => feat.openDialogPreview(),
+    "remove-tag": async (btn) => {
+      const card = ui.getActiveCard(), tag = btn?.dataset?.tag;
+      if (!card || !tag || !store) return;
+      const nextTags = (Array.isArray(card.data?.tags) ? card.data.tags : []).filter((t) => t !== tag);
+      await store.mutateActiveCard([{ type: "field", field: "tags", value: nextTags }], { reason: "tag-remove", skipSnapshot: true });
+    },
+  });
+
+  return { ...feat, renderTags: renderCardTagsAndExtras };
 }

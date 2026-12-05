@@ -16,7 +16,7 @@ export function highlightSearchSnippet(text, re) {
   } catch { return esc(raw); }
 }
 
-export function mountFulltextSearch({ kernel, ui }) {
+export function mountFulltextSearch({ kernel, ui, store }) {
   let modal = null, scope = "current", useRegex = false, history = [], debounceTimer = null, searchSeq = 0;
 
   async function loadHistory() {
@@ -96,16 +96,6 @@ export function mountFulltextSearch({ kernel, ui }) {
   }
 
   const openFn = async () => { ensureModal(); await loadHistory(); renderHistory(); modal.classList.add("open"); modal.querySelector("#fs-input")?.focus(); };
-  const searchBtn = document.querySelector("[data-action='open-search'], #btn-search");
-  if (searchBtn) searchBtn.addEventListener("click", openFn);
-  else {
-    const settingsBtn = document.querySelector("[data-action='open-settings']");
-    if (settingsBtn && !document.getElementById("fs-open-btn")) {
-      const btn = document.createElement("button");
-      btn.type = "button"; btn.id = "fs-open-btn"; btn.className = "btn btn-g btn-icon"; btn.title = "全文搜索";
-      btn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
-      btn.addEventListener("click", openFn);
-      settingsBtn.parentNode.insertBefore(btn, settingsBtn);
-    }
-  }
+  store?.registerActions({ "open-search": openFn });
+  return { open: openFn };
 }

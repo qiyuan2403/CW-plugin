@@ -3,7 +3,7 @@ import { createNaiCache } from "./nai-cache.js";
 
 const fmtSize = (n) => (!n ? "0 B" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(2)} MB`);
 
-export function mountAvatarSeedGallery({ kernel, ui }) {
+export function mountAvatarSeedGallery({ kernel, ui, store }) {
   const naiCache = createNaiCache({ kernel, maxUnstarred: 80 });
   if (typeof window !== "undefined") window.CWNaiCache = naiCache;
   let ahModal = null, sdModal = null, filter = "all", searchQ = "", gallery = [], seeds = [], activeObjUrls = [];
@@ -200,14 +200,9 @@ export function mountAvatarSeedGallery({ kernel, ui }) {
       : seeds.map((s) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--bd);border-radius:var(--r-md);background:var(--bg-card);"><div><strong class="mono" style="font-size:13px;">${esc(s.seed)}</strong><span style="font-size:12px;color:var(--tx2);margin-left:8px;">${esc(s.note)}</span></div><div style="display:flex;gap:4px;"><button class="btn btn-p btn-xs" type="button" data-sd-act="use" data-id="${esc(s.id)}">使用</button><button class="btn btn-o btn-xs" type="button" data-sd-act="copy" data-id="${esc(s.id)}">复制</button><button class="btn btn-o btn-xs" type="button" data-sd-act="del" data-id="${esc(s.id)}" style="color:var(--err);">删</button></div></div>`).join("");
   }
 
-  const basicPane = document.getElementById("pane-basic");
-  if (basicPane && !document.getElementById("ah-btn")) {
-    const bar = document.createElement("div");
-    bar.style.cssText = "display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;";
-    bar.innerHTML = '<button type="button" id="ah-btn" class="btn btn-o btn-sm">头像画廊</button><button type="button" id="sd-open-btn" class="btn btn-o btn-sm">Seed 管理器</button>';
-    basicPane.insertBefore(bar, basicPane.firstChild);
-    bar.querySelector("#ah-btn").addEventListener("click", async () => { ensureAhModal(); await loadData(); await renderGallery(); ahModal.classList.add("open"); });
-    bar.querySelector("#sd-open-btn").addEventListener("click", async () => { ensureSdModal(); await loadData(); renderSeeds(); sdModal.classList.add("open"); });
-  }
+  store?.registerActions({
+    "open-avatar-gallery": async () => { ensureAhModal(); await loadData(); await renderGallery(); ahModal.classList.add("open"); },
+    "open-seed-manager": async () => { ensureSdModal(); await loadData(); renderSeeds(); sdModal.classList.add("open"); },
+  });
   return naiCache;
 }

@@ -1,4 +1,34 @@
 import { esc } from "../kernel/esc.js";
+import { migrateLegacyPayload } from "../storage/legacy-mount.js";
+
+async function readLegacyBrowserIdb(dbName = "CharacterWorkshopDB") {
+  if (typeof indexedDB === "undefined") return null;
+  return new Promise((resolve) => {
+    const req = indexedDB.open(dbName);
+    let createdFresh = false;
+    req.onupgradeneeded = () => { createdFresh = true; };
+    req.onerror = () => resolve(null);
+    req.onsuccess = async () => {
+      const db = req.result;
+      if (createdFresh || !db.objectStoreNames.length) {
+        db.close();
+        try { indexedDB.deleteDatabase(dbName); } catch {}
+        return resolve(null);
+      }
+      const readAll = (storeName) => new Promise((res) => {
+        if (!db.objectStoreNames.contains(storeName)) return res([]);
+        try {
+          const r = db.transaction(storeName, "readonly").objectStore(storeName).getAll();
+          r.onsuccess = () => res(r.result || []);
+          r.onerror = () => res([]);
+        } catch { res([]); }
+      });
+      const [characters, snapshots] = await Promise.all([readAll("characters"), readAll("snapshots")]);
+      db.close();
+      resolve({ characters, snapshots });
+    };
+  });
+}
 
 const fmtTime = (ts) => { try { return new Date(ts).toLocaleString("zh-CN", { hour12: false }); } catch { return String(ts || ""); } };
 const fmtDate = (ts) => { try { return new Date(ts).toLocaleDateString("zh-CN"); } catch { return "未知日期"; } };
@@ -112,18 +142,28 @@ export function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCo
   return { async open() { ensureModals(); modal.classList.add("open"); await refresh(); } };
 }
 
-export function mountVersionHistory({ kernel, ui }) {
+export function mountVersionHistory({ kernel, ui, store }) {
   const feat = createVersionHistoryFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, onCommitted: (c) => ui.setActiveCard(c) });
-  ["char-list-d", "char-list-m"].forEach((listId) => {
-    const parent = document.getElementById(listId)?.parentElement;
-    const footer = parent?.querySelector(".sidebar-foot, .sidebar-footer") || parent;
-    const btnId = "vh-open-" + listId;
-    if (footer && !document.getElementById(btnId)) {
-      const btn = document.createElement("button");
-      btn.type = "button"; btn.id = btnId; btn.className = "btn btn-o btn-sm"; btn.style.cssText = "width:100%;margin-top:6px;"; btn.textContent = "版本历史";
-      btn.addEventListener("click", () => { ui.closeDrawer?.(); feat.open(); });
-      footer.appendChild(btn);
-    }
+  store?.registerActions({
+    "open-version-history": async () => { ui.closeDrawer?.(); await feat.open(); },
+    "run-legacy-migrate": async () => {
+      const stat = document.getElementById("legacy-migrate-stat");
+      if (stat) stat.textContent = "正在只读扫描旧版数据库...";
+      try {
+        const legacyData = await readLegacyBrowserIdb("CharacterWorkshopDB");
+        if (!legacyData || (!legacyData.characters.length && !legacyData.snapshots.length)) {
+          if (stat) stat.textContent = "未检测到旧版 1.x 数据";
+          return ui.toast("未在当前浏览器源检测到旧版 1.x 数据", "info");
+        }
+        const report = await migrateLegacyPayload(legacyData, kernel);
+        await store.refreshList();
+        if (stat) stat.textContent = `已迁移 ${report.migratedCards} 张角色卡、${report.migratedSnapshots} 条快照`;
+        ui.toast(`旧版迁移完成：${report.migratedCards} 张角色卡`, "success");
+      } catch (err) {
+        if (stat) stat.textContent = `迁移失败：${err.message}`;
+        ui.toast(`旧版迁移失败：${err.message}`, "error");
+      }
+    },
   });
   return feat;
 }
