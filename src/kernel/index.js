@@ -7,7 +7,7 @@ import { normalizeRegexScript, mergePreserveRegexScript } from "./compat/regex.j
 import { normalizeUiTemplate } from "./compat/ui-template.js";
 import { TARGET_FIELDS, FIELD_LABELS, flexMatch, replaceFirst, extractBalancedJson, fixAndParse, diffText, compactDiffParts } from "./patch-engine.js";
 import { esc } from "./esc.js";
-import { simulateCardWorldbook, verifyCardDomain, computeCardPatchDeltaCheck, simulateRegexPipeline, assembleCardPromptStack } from "./card-verifier.js";
+import { simulateCardWorldbook, verifyCardDomain, computeCardPatchDeltaCheck, simulateRegexPipeline, assembleCardPromptStack, sanitizeGeneratedWorldbookKeys } from "./card-verifier.js";
 import { createRphubSourceIndex } from "./rphub-source-index.js";
 import { createWorkspaceNamespaceStore, createMarkdownSkillsStore } from "./workspace-ns.js";
 import { hydrateMerkleManifest, diffMerkleManifests } from "./merkle-store.js";
@@ -376,6 +376,9 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     read: readFullCard,
     async create(initial = {}, { reason = "create", actor = "host" } = {}) {
       const { card, report } = normalizeRphubImport(initial, reason);
+      if (/^ai-create/.test(String(reason || "")) && Array.isArray(card.worldInfo)) {
+        card.worldInfo = sanitizeGeneratedWorldbookKeys(card.worldInfo);
+      }
       const id = makeId("card"), meta = buildMeta(id, card, 1, "");
       const shard = { id, data: card, updatedAt: meta.updatedAt };
       const initSnap = await prepareForwardSnapshot(id, 1, "", card, reason, true, 0, card);

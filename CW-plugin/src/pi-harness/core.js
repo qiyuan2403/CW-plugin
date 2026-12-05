@@ -64,7 +64,7 @@ const PI_OPENAI_TOOLS = [
   ),
   mkTool(
     "stage_patch",
-    "结构化修改补丁（无损多行正文/HTML/正则，Myers Diff，世界书与正则优先 UID 锚定防下标漂移）。",
+    "结构化修改补丁（推荐在一次调用中合并提交全部字段、世界书与正则补丁以减少往返步数；世界书与正则优先携带 uid 锚定）。",
     {
       patches: {
         type: "array",
@@ -72,12 +72,22 @@ const PI_OPENAI_TOOLS = [
           type: "object",
           properties: {
             type: P.str("补丁类型", ["field", "depth_prompt", "worldbook", "regex"]),
-            field: P.str("字段名"), find: P.str("查找片段"), replace: P.str("替换文本"), value: P.str("整字段覆盖值"),
+            field: P.str("字段名（支持文本字段、alternate_greetings、tags）"),
+            find: P.str("查找片段"), replace: P.str("替换文本"), value: P.str("整字段覆盖值"),
+            values: { type: "array", items: { type: "string" }, description: "用于 alternate_greetings 或 tags 数组" },
             action: P.str("集合操作", ["add", "update", "delete"]),
             uid: P.str("世界书/正则稳定 UID（推荐）"), index: P.int("0-based 下标（无 uid 时回退）"),
-            entry: { type: "object" }, comment: P.str(), keys: { type: "array", items: { type: "string" } }, content: P.str(), enabled: P.bool(),
-            scriptName: P.str(), findRegex: P.str(), replaceString: P.str(), disabled: P.bool(), markdownOnly: P.bool(), promptOnly: P.bool(),
-            depth: P.int(), role: P.str(), prompt: P.str(),
+            entry: { type: "object" }, script: { type: "object" },
+            comment: P.str(), keys: { type: "array", items: { type: "string" } },
+            keysecondary: { type: "array", items: { type: "string" } },
+            content: P.str(), enabled: P.bool(), constant: P.bool(), selective: P.bool(),
+            position: P.str("世界书位置", ["before_char", "after_char", "at_depth", "system_top", "global_note", "user_top", "assistant_top"]),
+            order: P.int("排序权重（各条不重复）"), depth: P.int("注入深度（at_depth 常用 1-3）"),
+            scanDepth: P.int("扫描对话轮数（建议 3）"), probability: P.int("触发概率 0-100"),
+            useRegex: P.bool(), preventRecursion: P.bool("常驻条目必设为 true 防连带误触发"), excludeRecursion: P.bool(),
+            scriptName: P.str(), findRegex: P.str(), replaceString: P.str(), flags: P.str(),
+            disabled: P.bool(), markdownOnly: P.bool(), promptOnly: P.bool(),
+            role: P.str(), prompt: P.str(),
           },
         },
       },
@@ -86,7 +96,7 @@ const PI_OPENAI_TOOLS = [
   ),
   mkTool(
     "workspace_act",
-    "执行计划/Todo更新、向作者发起结构化澄清提问(ask_user)、项目文档写入、全局资源写入或快照回滚。",
+    "更新改卡步骤(update_plan)、发起关键剧情二选一澄清(ask_user：当用户用大白话要求直接做卡时请直接代偿完成全卡，严禁反问世界书条数/Token等技术问题)、项目文档写入、全局写入或回滚。",
     {
       op: P.str("动作类型", ["update_plan", "ask_user", "write_project_doc", "write_global_resource", "rollback_snapshot"]),
       steps: { type: "array", items: { type: "object", properties: { step: P.str(), status: P.str("", ["pending", "in_progress", "completed"]) } } },
@@ -221,7 +231,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
     const sess = store.getActiveSessionMeta();
     const activeMode = runCtx?.approvalMode || state.approvalMode;
     const cardName = state.card?.data?.name || (runCtx?.cardId || state.cardId || "无");
-    const scopeLine = `当前项目：${sess?.projectId ? state.activeNsName : "未归属"} · 关联角色卡：${cardName}`;
+    const scopeLine = `当前项目：${sess?.projectId ? state.activeNsName : "未归属"} · 关联角色卡：${cardName} · 规范：${state.verifyProfile || "rphub"}`;
     const modeRule = {
       plan: "执行策略=plan（只读规划，禁止写入）。",
       suggest: "执行策略=suggest（改卡经 stage_patch 暂存，用户审阅后写入）。",
@@ -358,6 +368,77 @@ function createProductionIdealCore(ctx, hooks = {}) {
     return card ? fn(card, args, runCtx) : { ok: false, error: "NO_ACTIVE_CARD" };
   };
 
+  const PI_GENERIC_STOPWORDS = new Set([
+    "过去", "现在", "以前", "以后", "今天", "明天", "昨天", "这里", "那里", "地方",
+    "东西", "事情", "问题", "名字", "什么", "怎么", "为什么", "喜欢", "讨厌", "朋友",
+    "客人", "人类", "世界", "设定", "角色", "剧情", "内容", "秘密", "记忆", "时间",
+    "房间", "声音", "眼神", "身体", "自己", "我们", "你们", "他们", "商品", "饮料",
+  ]);
+
+  function normalizePatchedWorldbook(prev = {}, src = {}, fallbackOrder = 10, fallbackUid = null, sanitizeStopwords = false) {
+    const posMap = { 0: "before_char", "0": "before_char", 1: "after_char", "1": "after_char", 4: "at_depth", "4": "at_depth" };
+    const isConstExplicit = src.constant !== undefined ? Boolean(src.constant) : undefined;
+    let normPos;
+    if (src.position != null && src.position !== "") {
+      normPos = posMap[src.position] || String(src.position).trim();
+    } else if (isConstExplicit === false && (prev.position === "before_char" || prev.position === "after_char" || prev.position == null)) {
+      normPos = "at_depth";
+    } else if (isConstExplicit === true && (prev.position === "at_depth" || prev.position == null)) {
+      normPos = "after_char";
+    } else if (prev.position != null && prev.position !== "") {
+      normPos = posMap[prev.position] || String(prev.position).trim();
+    } else {
+      normPos = isConstExplicit ? "after_char" : "at_depth";
+    }
+    const constant = isConstExplicit !== undefined
+      ? isConstExplicit
+      : (prev.constant !== undefined ? Boolean(prev.constant) : (normPos === "before_char" || normPos === "after_char"));
+    const parseKeys = (v, fb = []) => (Array.isArray(v) ? v : typeof v === "string" ? v.split(/[,，、\n]/).map((k) => k.trim()).filter(Boolean) : fb).map((k) => String(k).trim()).filter(Boolean);
+    let keys = parseKeys(src.keys ?? src.key, prev.keys || []);
+    const keysecondary = parseKeys(src.keysecondary ?? src.secondary_keys, prev.keysecondary || prev.secondary_keys || []);
+    if (sanitizeStopwords && !constant && !src.useRegex && keys.length >= 2) {
+      const filtered = keys.filter((k) => [...k].length >= 2 && (keysecondary.length > 0 || !PI_GENERIC_STOPWORDS.has(k.toLowerCase())));
+      if (filtered.length > 0) keys = filtered;
+    }
+    const numOr = (v, fb) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : fb);
+    const order = numOr(src.order ?? src.insertion_order, numOr(prev.order ?? prev.insertion_order, fallbackOrder));
+    const depth = numOr(src.depth, numOr(prev.depth, normPos === "at_depth" ? 2 : 0));
+    const scanDepth = numOr(src.scanDepth ?? src.scan_depth, numOr(prev.scanDepth ?? prev.scan_depth, 3));
+    const probability = numOr(src.probability, numOr(prev.probability, 100));
+    const preventRecursion = src.preventRecursion !== undefined
+      ? Boolean(src.preventRecursion)
+      : src.prevent_recursion !== undefined
+        ? Boolean(src.prevent_recursion)
+        : prev.preventRecursion !== undefined
+          ? Boolean(prev.preventRecursion)
+          : constant; // Constant entries default to preventRecursion=true so they never cascade-pollute dynamic entries!
+    return {
+      ...prev,
+      uid: prev.uid ?? fallbackUid ?? uid("wb"),
+      comment: String(src.comment ?? src.name ?? prev.comment ?? prev.name ?? "新世界书条目"),
+      name: String(src.name ?? src.comment ?? prev.name ?? prev.comment ?? ""),
+      keys,
+      keyInput: keys.join(", "),
+      keysecondary,
+      keysecondaryInput: keysecondary.join(", "),
+      content: String(src.content ?? prev.content ?? ""),
+      enabled: src.enabled !== undefined ? Boolean(src.enabled) : (src.disabled !== undefined ? !src.disabled : (prev.enabled !== false)),
+      constant,
+      selective: src.selective !== undefined ? Boolean(src.selective) : (prev.selective !== false),
+      position: normPos,
+      order,
+      depth,
+      scanDepth,
+      probability,
+      useProbability: src.useProbability !== undefined ? Boolean(src.useProbability) : (prev.useProbability !== false),
+      useRegex: src.useRegex !== undefined ? Boolean(src.useRegex) : Boolean(prev.useRegex),
+      preventRecursion,
+      ...(src.excludeRecursion !== undefined || prev.excludeRecursion !== undefined ? { excludeRecursion: Boolean(src.excludeRecursion ?? prev.excludeRecursion) } : {}),
+      ...(src.caseSensitive !== undefined || prev.caseSensitive !== undefined ? { caseSensitive: Boolean(src.caseSensitive ?? prev.caseSensitive) } : {}),
+      ...(src.group !== undefined || prev.group !== undefined ? { group: String(src.group ?? prev.group ?? "") } : {}),
+    };
+  }
+
   function applyPatchListToCardData(baseData, picked) {
     const nextData = structuredClone(baseData || {});
     const wbDeleteIdxs = new Set(), rxDeleteIdxs = new Set();
@@ -368,13 +449,27 @@ function createProductionIdealCore(ctx, hooks = {}) {
       else if (p.type === "worldbook") {
         const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.worldInfo, { uid: p.wbUid, index: p.wbIndex });
         if (p.action === "delete" && resolvedIdx >= 0) wbDeleteIdxs.add(resolvedIdx);
-        else if (resolvedIdx >= 0) Object.assign(nextData.worldInfo[resolvedIdx], { comment: p.comment, keys: p.keys, content: p.content, enabled: p.enabled });
-        else nextData.worldInfo.push({ id: Date.now(), uid: p.wbUid || uid("wb"), comment: p.comment, keys: p.keys, secondary_keys: [], content: p.content, enabled: p.enabled, constant: false, selective: true, order: 100, position: "before_char" });
+        else if (resolvedIdx >= 0) {
+          nextData.worldInfo[resolvedIdx] = p.wbObj
+            ? normalizePatchedWorldbook(nextData.worldInfo[resolvedIdx], p.wbObj, nextData.worldInfo[resolvedIdx].order ?? 10, p.wbUid)
+            : normalizePatchedWorldbook(nextData.worldInfo[resolvedIdx], { comment: p.comment, keys: p.keys, content: p.content, enabled: p.enabled }, 10, p.wbUid);
+        } else {
+          const usedOrders = new Set(nextData.worldInfo.map((w) => Number(w?.order)).filter(Number.isFinite));
+          let autoOrder = 10;
+          while (usedOrders.has(autoOrder)) autoOrder += 10;
+          const built = p.wbObj
+            ? normalizePatchedWorldbook({}, p.wbObj, autoOrder, p.wbUid)
+            : normalizePatchedWorldbook({}, { comment: p.comment, keys: p.keys, content: p.content, enabled: p.enabled }, autoOrder, p.wbUid);
+          if (p.wbObj?.order === undefined && usedOrders.has(built.order)) built.order = autoOrder;
+          nextData.worldInfo.push(built);
+        }
       } else if (p.type === "regex") {
         const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.regexScripts, { uid: p.rxUid, index: p.rxIndex }, "rx");
         if (p.action === "delete" && resolvedIdx >= 0) rxDeleteIdxs.add(resolvedIdx);
         else if (resolvedIdx >= 0) Object.assign(nextData.regexScripts[resolvedIdx], p.rxObj);
         else if (p.rxObj) nextData.regexScripts.push({ id: p.rxUid || uid("rx"), placement: [2], ...p.rxObj });
+      } else if (p.type === "array_field" && (p.field === "alternate_greetings" || p.field === "tags")) {
+        nextData[p.field] = Array.isArray(p.values) ? p.values.slice() : [];
       } else if (p.type === "field") {
         const m = p.mode === "replace" && p.find ? flexFind(nextData[p.field] || "", p.find) : { ok: false };
         nextData[p.field] = m.ok ? String(nextData[p.field]).replace(m.matched, () => String(p.replace ?? "")) : p.after;
@@ -418,7 +513,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
         const e = wi[Number(index)];
         if (!e) return { ok: false, error: `WORLDBOOK_INDEX_OUT_OF_RANGE: ${index}` };
         recordToolActivity("worldbook.read", `读取条目 #${Number(index) + 1} (${e.comment || "未命名"})`);
-        return { ok: true, target: "worldbook", index: Number(index), uid: ensureStableUid(e, "wb"), comment: e.comment || e.name || "", keys: e.keys || [], enabled: e.enabled !== false, position: e.position, order: e.order, content: String(e.content || "").slice(start, start + lim) };
+        return { ok: true, target: "worldbook", index: Number(index), uid: ensureStableUid(e, "wb"), comment: e.comment || e.name || "", keys: e.keys || [], keysecondary: e.keysecondary || [], enabled: e.enabled !== false, constant: !!e.constant, position: e.position, order: e.order, depth: e.depth ?? 0, scanDepth: e.scanDepth ?? 2, preventRecursion: !!e.preventRecursion, content: String(e.content || "").slice(start, start + lim) };
       }
       if (target === "regex") {
         const rx = Array.isArray(card.data.regexScripts) ? card.data.regexScripts : [];
@@ -444,12 +539,17 @@ function createProductionIdealCore(ctx, hooks = {}) {
       const pushEntry = (e) => { stagedList.push(e); added.push(e); };
       for (const raw of items) {
         if (!raw || typeof raw !== "object") continue;
-        if (raw.type === "depth_prompt") {
+        const pType = raw.type
+          || ((raw.findRegex !== undefined || raw.scriptName !== undefined || raw.script) ? "regex"
+            : (raw.keys !== undefined || raw.comment !== undefined || raw.entry) ? "worldbook"
+            : (raw.prompt !== undefined && !raw.field) ? "depth_prompt"
+            : "field");
+        if (pType === "depth_prompt") {
           const cur = card.data.depth_prompt || { depth: 4, role: "system", prompt: "" };
           const nextDp = { depth: raw.depth !== undefined ? Number(raw.depth) : (cur.depth ?? 4), role: raw.role || cur.role || "system", prompt: raw.prompt !== undefined ? String(raw.prompt) : String(cur.prompt || "") };
           const before = `[depth=${cur.depth ?? 4}, role=${cur.role || "system"}]\n${cur.prompt || ""}`, after = `[depth=${nextDp.depth}, role=${nextDp.role}]\n${nextDp.prompt}`;
           if (before !== after) pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "depth_prompt", label: "深度提示词", depthPrompt: nextDp, before, after, diff: myersLineDiff(before, after), selected: true });
-        } else if (raw.type === "worldbook") {
+        } else if (pType === "worldbook") {
           const wi = Array.isArray(card.data.worldInfo) ? card.data.worldInfo : [], src = raw.entry && typeof raw.entry === "object" ? { ...raw, ...raw.entry } : raw;
           const targetUid = src.uid ?? raw.uid ?? null, idx = findEntryIndex(wi, { uid: targetUid, index: src.index ?? raw.index });
           const action = String(raw.action || (idx >= 0 ? "update" : "add")).toLowerCase();
@@ -459,12 +559,17 @@ function createProductionIdealCore(ctx, hooks = {}) {
             pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "worldbook", action: "delete", wbUid: ensureStableUid(wi[idx], "wb"), wbIndex: idx, label: `删除世界书 · ${wi[idx].comment || "#" + (idx + 1)}`, comment: wi[idx].comment || "", keys: wi[idx].keys || [], content: "", enabled: false, before, after: "", diff: myersLineDiff(before, ""), selected: true });
             continue;
           }
-          const before = idx >= 0 && wi[idx] ? String(wi[idx].content || "") : "", after = String(src.content ?? before);
-          const keys = Array.isArray(src.keys) ? src.keys : String(src.keys ?? (wi[idx]?.keys || []).join(",")).split(/[,，、\n]/).map((k) => k.trim()).filter(Boolean);
-          const resolvedUid = action === "add" ? uid("wb") : (idx >= 0 ? ensureStableUid(wi[idx], "wb") : (targetUid ? String(targetUid) : uid("wb")));
-          pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "worldbook", action, wbUid: resolvedUid, wbIndex: action === "add" ? -1 : idx, label: `世界书 · ${src.comment || wi[idx]?.comment || "新条目"}`, comment: src.comment ?? wi[idx]?.comment ?? "新世界书条目", keys, content: after, enabled: src.enabled !== undefined ? !!src.enabled : true, before, after, diff: myersLineDiff(before, after), selected: true });
-        } else if (raw.type === "regex") {
-          const rx = Array.isArray(card.data.regexScripts) ? card.data.regexScripts : [], targetUid = raw.uid ?? null, idx = findEntryIndex(rx, { uid: targetUid, index: raw.index }, "rx");
+          const prevEntry = idx >= 0 && wi[idx] ? wi[idx] : {};
+          const resolvedUid = action === "add" ? (src.uid != null ? src.uid : uid("wb")) : (idx >= 0 ? ensureStableUid(wi[idx], "wb") : (targetUid ? String(targetUid) : uid("wb")));
+          const nextOrder = (wi.length + added.filter((a) => a.type === "worldbook").length + 1) * 10;
+          const wbObj = normalizePatchedWorldbook(prevEntry, src, nextOrder, resolvedUid, true);
+          if (src.order === undefined && src.insertion_order === undefined && action === "add") delete wbObj.order; // let applyPatchListToCardData assign non-colliding ascending order
+          const before = idx >= 0 && wi[idx] ? String(wi[idx].content || "") : "", after = wbObj.content;
+          pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "worldbook", action, wbUid: String(resolvedUid), wbIndex: action === "add" ? -1 : idx, label: `世界书 · ${wbObj.comment}`, comment: wbObj.comment, keys: wbObj.keys, content: after, enabled: wbObj.enabled, wbObj: { ...src, comment: wbObj.comment, keys: wbObj.keys, keysecondary: wbObj.keysecondary, content: after, enabled: wbObj.enabled, constant: wbObj.constant, position: wbObj.position, depth: wbObj.depth, scanDepth: wbObj.scanDepth, probability: wbObj.probability, preventRecursion: wbObj.preventRecursion, ...(src.order !== undefined || src.insertion_order !== undefined ? { order: wbObj.order } : {}) }, before, after, diff: myersLineDiff(before, after), selected: true });
+        } else if (pType === "regex") {
+          const rx = Array.isArray(card.data.regexScripts) ? card.data.regexScripts : [];
+          const src = (raw.script && typeof raw.script === "object") ? { ...raw, ...raw.script } : (raw.entry && typeof raw.entry === "object") ? { ...raw, ...raw.entry } : raw;
+          const targetUid = src.uid ?? src.id ?? raw.uid ?? null, idx = findEntryIndex(rx, { uid: targetUid, index: src.index ?? raw.index }, "rx");
           const action = String(raw.action || (idx >= 0 ? "update" : "add")).toLowerCase();
           if (action === "delete") {
             if (idx < 0 || !rx[idx]) { errors.push({ field: "regexScripts", reason: "REGEX_TARGET_NOT_FOUND" }); continue; }
@@ -473,12 +578,42 @@ function createProductionIdealCore(ctx, hooks = {}) {
             continue;
           }
           const cur = idx >= 0 && rx[idx] ? rx[idx] : {};
+          const rawFind = src.findRegex ?? src.find_regex ?? src.regex ?? cur.findRegex ?? cur.regex ?? "";
+          const flags = src.flags ?? src.regexFlags ?? cur.flags ?? "g";
+          const findRegex = flags && rawFind && String(rawFind).trim()[0] !== "/" ? `/${rawFind}/${flags}` : String(rawFind || "");
+          if (action === "add" && !findRegex.trim()) {
+            errors.push({ field: "regexScripts", reason: "EMPTY_FIND_REGEX", hint: "新增正则必须提供 findRegex 与 replaceString" });
+            continue;
+          }
+          const repStr = src.replaceString ?? src.replace_string ?? src.replacement ?? cur.replaceString ?? cur.replacement ?? "";
+          const md = src.markdownOnly !== undefined ? Boolean(src.markdownOnly) : (src.markdown_only !== undefined ? Boolean(src.markdown_only) : (cur.markdownOnly !== false));
+          const po = md ? false : Boolean(src.promptOnly ?? src.prompt_only ?? cur.promptOnly);
+          const dis = src.disabled !== undefined ? Boolean(src.disabled) : (src.enabled !== undefined ? !src.enabled : Boolean(cur.disabled));
           const resolvedUid = action === "add" ? uid("rx") : (idx >= 0 ? ensureStableUid(rx[idx], "rx") : (targetUid ? String(targetUid) : uid("rx")));
-          const nextRx = { ...cur, id: cur.id || resolvedUid, uid: cur.uid || resolvedUid, scriptName: raw.scriptName ?? cur.scriptName ?? "新正则脚本", findRegex: raw.findRegex ?? cur.findRegex ?? "", replaceString: raw.replaceString ?? cur.replaceString ?? "", disabled: raw.disabled !== undefined ? !!raw.disabled : !!cur.disabled, markdownOnly: raw.markdownOnly !== undefined ? !!raw.markdownOnly : (cur.markdownOnly !== false), promptOnly: raw.promptOnly !== undefined ? !!raw.promptOnly : !!cur.promptOnly };
+          const nextRx = {
+            ...cur,
+            id: cur.id || resolvedUid,
+            uid: cur.uid || resolvedUid,
+            scriptName: String(src.scriptName ?? src.script_name ?? src.name ?? cur.scriptName ?? "新正则脚本"),
+            findRegex,
+            flags: String(flags || "g"),
+            replaceString: String(repStr),
+            placement: Array.isArray(src.placement) ? src.placement : (cur.placement || [2]),
+            disabled: dis,
+            enabled: !dis,
+            markdownOnly: md,
+            promptOnly: po,
+          };
           const before = idx >= 0 ? `${cur.findRegex || ""}\n->\n${cur.replaceString || ""}` : "", after = `${nextRx.findRegex}\n->\n${nextRx.replaceString}`;
           pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "regex", action, rxUid: resolvedUid, rxIndex: action === "add" ? -1 : idx, label: `正则 · ${nextRx.scriptName}`, rxObj: nextRx, before, after, diff: myersLineDiff(before, after), selected: true });
         } else {
           const field = raw.field;
+          if (field === "alternate_greetings" || field === "tags") {
+            const arrVal = Array.isArray(raw.values) ? raw.values.map(String) : Array.isArray(raw.value) ? raw.value.map(String) : String(raw.value ?? "").split(field === "tags" ? /[,，\s]+/ : /\n---\n/).map((s) => s.trim()).filter(Boolean);
+            const before = JSON.stringify(card.data[field] || []), after = JSON.stringify(arrVal);
+            if (before !== after) pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "array_field", field, values: arrVal, label: field === "tags" ? "标签" : "备选开场白", before, after, diff: myersLineDiff(before, after), selected: true });
+            continue;
+          }
           if (!ALL_TEXT_FIELDS.some((f) => f.key === field)) { errors.push({ field, reason: "INVALID_OR_UNSUPPORTED_FIELD" }); continue; }
           const before = String(card.data[field] || "");
           let after = before, mode = raw.mode || (raw.find !== undefined ? "replace" : "set"), matchedFind = raw.find;

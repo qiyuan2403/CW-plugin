@@ -13,6 +13,43 @@ const VERIFY_KNOWN_RAW_WI_POSITIONS = new Set([
 ]);
 const VERIFY_EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
 const VERIFY_VOID_HTML_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+const VERIFY_GENERIC_STOPWORD_KEYS = new Set([
+  "过去", "现在", "以前", "以后", "今天", "明天", "昨天", "这里", "那里", "地方",
+  "东西", "事情", "问题", "名字", "什么", "怎么", "为什么", "喜欢", "讨厌", "朋友",
+  "客人", "人类", "世界", "设定", "角色", "剧情", "内容", "秘密", "记忆", "时间",
+  "房间", "声音", "眼神", "身体", "自己", "我们", "你们", "他们", "商品", "饮料",
+]);
+export const DAILY_CHATTER_PROBES = Object.freeze([
+  "你好呀，请问有人在吗？",
+  "我走过去看看那边有什么。",
+  "今天真是累死我了，想歇会儿。",
+  "有点渴了，这里有水喝吗？",
+  "你刚才看着我干嘛？我脸上有东西吗？",
+  "哈哈真的假的，你别逗我了。",
+  "行吧，那我们接下来去哪儿？",
+  "谢谢你刚才帮了我一把。",
+  "外面好像下雨了，有点冷。",
+  "你平时闲着的时候喜欢干些什么？",
+]);
+
+export function sanitizeGeneratedWorldbookKeys(worldInfo = []) {
+  if (!Array.isArray(worldInfo)) return worldInfo;
+  return worldInfo.map((entry) => {
+    if (!entry || typeof entry !== "object" || entry.constant || entry.useRegex || entry.use_regex) return entry;
+    const rawKeys = Array.isArray(entry.keys) ? entry.keys : [];
+    if (rawKeys.length < 2) return entry;
+    const hasSec = Boolean(entry.selective && ((Array.isArray(entry.keysecondary) && entry.keysecondary.length) || (Array.isArray(entry.secondary_keys) && entry.secondary_keys.length)));
+    const clean = rawKeys.filter((k) => {
+      const s = String(k || "").trim();
+      if (!s) return false;
+      if ([...s].length === 1) return false;
+      if (!hasSec && VERIFY_GENERIC_STOPWORD_KEYS.has(s.toLowerCase())) return false;
+      return true;
+    });
+    if (!clean.length) return entry;
+    return { ...entry, keys: clean, ...(typeof entry.keyInput === "string" ? { keyInput: clean.join(", ") } : {}) };
+  });
+}
 
 function matchWorldbookKey(key, rawText, lowerText, useRegex, caseSensitive) {
   const k = String(key || "").trim();
@@ -28,7 +65,12 @@ function matchWorldbookKey(key, rawText, lowerText, useRegex, caseSensitive) {
 }
 
 export function simulateCardWorldbook(cardData = {}, sampleText = "", { allowRecursion = true, maxPasses = 3 } = {}) {
-  const entries = (Array.isArray(cardData?.worldInfo) ? cardData.worldInfo : []).map((e, index) => ({ entry: normalizeWorldbookEntry(e), index }));
+  const rawList = Array.isArray(cardData?.worldInfo) ? cardData.worldInfo : [];
+  const entries = rawList.map((e, index) => ({
+    raw: e,
+    entry: normalizeWorldbookEntry(e),
+    index,
+  }));
   const hitMap = new Map();
   let scanRaw = String(sampleText || ""), scanLower = scanRaw.toLowerCase();
   const makeHit = (entry, index, pass, reason, matchedKeys) => ({
@@ -38,10 +80,12 @@ export function simulateCardWorldbook(cardData = {}, sampleText = "", { allowRec
   });
 
   const constantAdditions = [];
-  for (const { entry, index } of entries) {
+  for (const { raw, entry, index } of entries) {
     if (entry.enabled === false || !entry.constant) continue;
     hitMap.set(index, makeHit(entry, index, 0, "constant", []));
-    if (allowRecursion && !entry.preventRecursion && entry.content) constantAdditions.push(String(entry.content));
+    // Constant entries are already active every turn; only recurse from them if explicitly opted in (preventRecursion === false)
+    const explicitRecurseFromConstant = raw?.preventRecursion === false || raw?.prevent_recursion === false;
+    if (allowRecursion && explicitRecurseFromConstant && entry.content) constantAdditions.push(String(entry.content));
   }
 
   const passes = allowRecursion ? Math.max(1, Math.min(5, Number(maxPasses) || 3)) : 1;
@@ -92,10 +136,15 @@ export function verifyCardDomain(cardData = {}, { profile = "rphub" } = {}) {
     const op = (firstMes.match(/（/g) || []).length, cp = (firstMes.match(/）/g) || []).length;
     if (op !== cp) add("error", "first_mes", `开场白全角心理括号不配对：（(${op}) vs ）(${cp})`, "profile");
     if (oq > 0 && /[“”]/.test(firstMes)) add("warning", "first_mes", "开场白混用了普通中文引号 “” 与全角对白括号 『』", "profile");
+    if (oq === 0 && /[「」“”]/.test(firstMes)) add("warning", "first_mes", "开场白对白使用了「」或“”，未按 RP-Hub 规范使用『』包裹", "profile");
+  }
+  if ((isRphub || isSt) && firstMes.length > 80 && !firstMes.includes("{{user}}") && /你[的把被在向朝看听走坐站说问想]/.test(firstMes)) {
+    add("warning", "first_mes", "开场白正文中直接使用了「你」指代玩家，建议使用 {{user}} 占位符", "profile");
   }
 
   const wiList = Array.isArray(cardData?.worldInfo) ? cardData.worldInfo : [];
   let hasStyleEntry = false, constantWiChars = 0, dynamicWiChars = 0, deadEntryCount = 0;
+  const singleCharKeys = [], genericCollisionKeys = [];
   const seenOrders = new Set();
   wiList.forEach((raw, idx) => {
     const e = normalizeWorldbookEntry(raw), pos = exportWorldbookPosition(e.position), label = e.comment || e.name || `#${idx + 1}`;
@@ -108,6 +157,20 @@ export function verifyCardDomain(cardData = {}, { profile = "rphub" } = {}) {
       deadEntryCount++;
       if (isRphub && pos === "at_depth") add("error", "worldInfo", `世界书「${label}」为 at_depth 非常驻条目，但缺少触发关键词 keys`, "core");
       else add("error", "worldInfo", `世界书「${label}」为非常驻条目，但缺少触发关键词 keys（永远无法触发）`, "core");
+    }
+    if (e.enabled !== false && !e.constant && !e.useRegex && Array.isArray(e.keys)) {
+      const hasSecGuard = Boolean(e.selective && Array.isArray(e.keysecondary) && e.keysecondary.length > 0);
+      for (const rawK of e.keys) {
+        const k = String(rawK || "").trim();
+        if (!k) continue;
+        if ([...k].length === 1) {
+          singleCharKeys.push(`${label}:${k}`);
+          add("warning", "worldInfo", `世界书「${label}」含单字触发词「${k}」，极易在日常对话中误触发，建议改为 2 字以上具体词组`, "core");
+        } else if (!hasSecGuard && VERIFY_GENERIC_STOPWORD_KEYS.has(k.toLowerCase())) {
+          genericCollisionKeys.push(`${label}:${k}`);
+          add("warning", "worldInfo", `世界书「${label}」含高频日常泛词「${k}」，易在无关闲聊中误触发，建议加限定词或配合次要关键词`, "core");
+        }
+      }
     }
     const rawPos = raw?.position;
     const rawPosNorm = rawPos != null && rawPos !== "" ? String(rawPos).trim().toLowerCase().replace(/\s+/g, "_") : "";
@@ -143,7 +206,32 @@ export function verifyCardDomain(cardData = {}, { profile = "rphub" } = {}) {
   const unclosedTags = appliedCount > 0 ? detectUnclosedHtmlTags(renderedFirstMes) : [];
   if (unclosedTags.length) add("warning", "regexScripts", `开场白经正则渲染后存在未闭合 HTML 标签：${unclosedTags.map((t) => `<${t}>`).join(", ")}`, "core");
 
+  // O(K) single-pass Daily Chatter False-Positive Smoke Check across 10 generic player lines
+  const falsePositiveMap = new Map();
+  wiList.forEach((raw, idx) => {
+    if (!raw || raw.enabled === false || raw.disabled || raw.constant) return;
+    const e = normalizeWorldbookEntry(raw);
+    if (e.enabled === false || e.constant || !Array.isArray(e.keys) || !e.keys.length) return;
+    const label = e.comment || e.name || `#${idx + 1}`;
+    const cs = !!e.caseSensitive;
+    for (const line of DAILY_CHATTER_PROBES) {
+      const lineLow = line.toLowerCase();
+      const matched = e.keys.filter((k) => matchWorldbookKey(k, line, lineLow, e.useRegex, cs));
+      if (!matched.length) continue;
+      if (e.selective && e.keysecondary?.length && !e.keysecondary.some((k) => matchWorldbookKey(k, line, lineLow, e.useRegex, cs))) continue;
+      if (!falsePositiveMap.has(label)) falsePositiveMap.set(label, new Set());
+      matched.forEach((k) => falsePositiveMap.get(label).add(k));
+    }
+  });
+  for (const [entryTitle, badKeys] of falsePositiveMap.entries()) {
+    add("warning", "worldInfo", `世界书「${entryTitle}」在普通日常寒暄中被误触发（命中词：${[...badKeys].join("、")}）`, "core");
+  }
+
   const coreChars = ["description", "personality", "scenario", "system_prompt"].reduce((s, k) => s + String(cardData?.[k] || "").length, firstMes.length);
+  const approxAlwaysActiveTokens = Math.ceil((coreChars + constantWiChars) * 0.6);
+  if ((isRphub || isSt) && approxAlwaysActiveTokens > 1650) {
+    add("warning", "budget", `常驻内容约 ${approxAlwaysActiveTokens} tokens 偏重，长聊易挤压记忆，建议把细节移入 at_depth 按需世界书`, "profile");
+  }
   const coreIssues = issues.filter((i) => i.layer === "core");
   const profileIssues = issues.filter((i) => i.layer === "profile");
   const coreErrorCount = coreIssues.filter((i) => i.severity === "error").length;
@@ -153,8 +241,14 @@ export function verifyCardDomain(cardData = {}, { profile = "rphub" } = {}) {
     ok: errorCount === 0, profile: activeProfile, errorCount, warningCount,
     coreErrorCount, profileIssueCount: profileIssues.length,
     issues, coreIssues, profileIssues, unclosedTags, deadEntryCount,
+    triggerAudit: {
+      falsePositiveCount: falsePositiveMap.size,
+      falsePositiveEntries: [...falsePositiveMap.entries()].map(([title, ks]) => ({ title, keys: [...ks] })),
+      singleCharKeys,
+      genericCollisionKeys,
+    },
     regexPreview: { scriptCount: rxList.length, appliedCount, inputLen: firstMes.length, outputLen: renderedFirstMes.length, unchanged: renderedFirstMes === firstMes },
-    budget: { coreChars, constantWiChars, dynamicWiChars, alwaysActiveChars: coreChars + constantWiChars, approxAlwaysActiveTokens: Math.ceil((coreChars + constantWiChars) * 0.6) },
+    budget: { coreChars, constantWiChars, dynamicWiChars, alwaysActiveChars: coreChars + constantWiChars, approxAlwaysActiveTokens },
   };
 }
 

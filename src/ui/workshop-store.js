@@ -1,5 +1,5 @@
 import { signal } from "../runtime/signal.js";
-import { getDefaultRphubPresetItems } from "../kernel/rphub-prompts.js";
+import { getBuiltinPresetFrameworks } from "../kernel/rphub-prompts.js";
 
 export function createWorkshopStore({ kernel, aiConfigSignal }) {
   const metaList = signal([]);
@@ -28,9 +28,7 @@ export function createWorkshopStore({ kernel, aiConfigSignal }) {
 
   // Shared cross-domain settings signals (eliminates duplicated let naiMode / frameworks / profiles across files)
   const naiMode = signal("canary");
-  const frameworks = signal([
-    { id: "fw_default", name: "RP-Hub 上游默认提示词（可直接编辑/开关）", items: getDefaultRphubPresetItems() },
-  ]);
+  const frameworks = signal(getBuiltinPresetFrameworks());
   const activeFwId = signal("fw_default");
   const extPrompts = signal([
     { id: "ext_1", name: "默认角色关键词提取", enabled: true, content: "提取角色的外貌、服饰、氛围与画风标签，输出英文逗号分隔 Danbooru 标签。" },
@@ -179,9 +177,7 @@ export function createWorkshopStore({ kernel, aiConfigSignal }) {
     return true;
   }
 
-  const defaultMakeFrameworks = () => [
-    { id: "fw_default", name: "RP-Hub 上游默认提示词（可直接编辑/开关）", items: getDefaultRphubPresetItems() },
-  ];
+  const defaultMakeFrameworks = () => getBuiltinPresetFrameworks();
 
   return Object.freeze({
     kernel,

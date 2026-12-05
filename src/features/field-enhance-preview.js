@@ -31,7 +31,6 @@ export function createFieldEnhancePreviewFeature({ kernel, getActiveCard, toast,
       out.textContent = "正在调用 AI 精修...";
       try {
         const resp = await kernel.ai.invoke({
-          stream: false,
           messages: [
             { role: "system", content: buildFieldEnhanceSystemPrompt({ cardName: getActiveCard()?.data?.name || "未命名", field: activeField }) },
             { role: "user", content: `要求：${inst}\n\n原文：\n${curText}` },

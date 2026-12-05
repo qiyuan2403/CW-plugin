@@ -1,0 +1,174 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { createKernel } from "../src/kernel/index.js";
+import { createMemoryStorageHAL } from "../src/storage/dexie-schema.js";
+import { createPluginHost } from "../src/runtime/plugin-host.js";
+import {
+  simulateCardWorldbook,
+  verifyCardDomain,
+  DAILY_CHATTER_PROBES,
+  sanitizeGeneratedWorldbookKeys,
+} from "../src/kernel/card-verifier.js";
+import { getBuiltinPresetFrameworks, buildCreateCardSystemPrompt } from "../src/kernel/rphub-prompts.js";
+
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+
+test("CraftPolish-1: Constant overview entries do NOT cascade-pollute dynamic at_depth entries on daily chatter", async () => {
+  const kernel = createKernel({ storage: createMemoryStorageHAL() });
+  const card = await kernel.cards.create({
+    name: "四海便利店大夜班",
+    description: "二十四小时营业的老街便利店。",
+    personality: "{{user}}是新招的夜班兼职生。",
+    first_mes: "『{{user}}，把工牌戴好。』",
+    worldInfo: [
+      {
+        comment: "整体背景",
+        keys: [],
+        constant: true,
+        position: "before_char",
+        order: 1,
+        content: "便利店零点后会有阿飘来买关东煮，收银机用冥币结账。",
+      },
+      {
+        comment: "样式规范",
+        keys: [],
+        constant: true,
+        position: "after_char",
+        order: 2,
+        content: "对白使用『』，心理使用（）。",
+      },
+      {
+        comment: "阴阳收银规矩",
+        keys: ["冥币", "收银", "结账", "扫码枪"],
+        constant: false,
+        position: "at_depth",
+        depth: 2,
+        order: 10,
+        content: "收到纸钱放进下层铁盒。",
+      },
+      {
+        comment: "午夜熟客",
+        keys: ["阿飘", "撞鬼", "没影子"],
+        constant: false,
+        position: "at_depth",
+        depth: 2,
+        order: 20,
+        content: "零点后的客人脚不沾地。",
+      },
+    ],
+  });
+
+  // 1. None of the 10 generic daily chatter sentences may trigger dynamic entries!
+  for (const chat of DAILY_CHATTER_PROBES) {
+    const sim = await kernel.worldbook.simulate(card.id, chat);
+    const dynHits = sim.hits.filter((h) => h.reason !== "constant");
+    assert.deepEqual(dynHits, [], `Generic daily chat "${chat}" must trigger 0 dynamic entries`);
+  }
+
+  // 2. Colloquial player prompts MUST hit the exact intended dynamic entries!
+  const hit1 = await kernel.worldbook.simulate(card.id, "刚才那个客人是不是没影子啊");
+  assert.ok(hit1.hits.some((h) => h.comment === "午夜熟客"));
+  const hit2 = await kernel.worldbook.simulate(card.id, "收到冥币我该怎么结账");
+  assert.ok(hit2.hits.some((h) => h.comment === "阴阳收银规矩"));
+});
+
+test("CraftPolish-2: Verifier catches single-char & daily-stopword false positives, and ai-create auto-prunes toxic stopwords while preserving user imports", async () => {
+  const kernel = createKernel({ storage: createMemoryStorageHAL() });
+
+  // 1. ai-create strips 1-char ("糖", "困") and generic stopword ("过去") when specific keys exist
+  const aiCreated = await kernel.cards.create({
+    name: "医务室窗帘没拉严",
+    first_mes: "『{{user}}，哪儿不舒服？』",
+    worldInfo: [
+      { comment: "旧伤疤", keys: ["旧伤疤", "手腕", "过去", "糖"], constant: false, position: "at_depth", order: 10, content: "手腕旧伤。" },
+    ],
+  }, { reason: "ai-create" });
+  assert.deepEqual(aiCreated.data.worldInfo[0].keys, ["旧伤疤", "手腕"]);
+
+  // 2. Manual / JSON import preserves raw keys losslessly AND verifier flags the false-positive risk!
+  const imported = await kernel.cards.importRphub({
+    name: "导入卡",
+    first_mes: "『{{user}}好。』",
+    worldInfo: [
+      { comment: "嗜睡秘密", keys: ["嗜睡", "困", "过去"], constant: false, position: "at_depth", order: 10, content: "内容" },
+    ],
+  }, "json-import");
+  assert.deepEqual(imported.data.worldInfo[0].keys, ["嗜睡", "困", "过去"], "user import must stay 100% lossless");
+
+  const rep = verifyCardDomain(imported.data, { profile: "rphub" });
+  assert.ok(rep.triggerAudit.singleCharKeys.length >= 1, "must detect single-char trigger key '困'");
+  assert.ok(rep.triggerAudit.genericCollisionKeys.length >= 1, "must detect generic stopword key '过去'");
+  assert.ok(rep.triggerAudit.falsePositiveCount >= 1, "daily chatter smoke check must catch '过去'/'困' false positive");
+});
+
+test("CraftPolish-3: Pi stage_patch preserves full worldbook/regex metadata, auto-aligns position/constant, infers omitted patch type, and supports alternate_greetings", async () => {
+  const kernel = createKernel({ storage: createMemoryStorageHAL() });
+  const card = await kernel.cards.create({ name: "谢三文" });
+  const host = createPluginHost(kernel);
+  host.attachUI({ getActiveCard: () => card, selectCard: async () => card, toast: () => {} });
+  const noopEl = () => ({
+    id: "", className: "", textContent: "", innerHTML: "", value: "", style: {}, dataset: {},
+    classList: { toggle: () => {}, add: () => {}, remove: () => {} },
+    setAttribute: () => {}, getAttribute: () => null, appendChild: () => {}, remove: () => {},
+    addEventListener: () => {}, removeEventListener: () => {}, querySelector: () => null, querySelectorAll: () => [],
+  });
+  const prevWin = globalThis.window, prevDoc = globalThis.document;
+  globalThis.window = { CWPluginHost: host, innerWidth: 390, addEventListener: () => {}, removeEventListener: () => {} };
+  globalThis.document = { head: noopEl(), body: noopEl(), createElement: noopEl, querySelector: () => null, getElementById: () => null, addEventListener: () => {}, removeEventListener: () => {} };
+
+  try {
+    const src = fs.readFileSync(path.join(root, "CW-plugin/pi-harness-plugin.js"), "utf8");
+    new Function(src)();
+    const pi = await host.activate("pi-harness");
+    await new Promise((r) => setTimeout(r, 25));
+
+    const staged = await pi.tools.stage_patch({
+      patches: [
+        { type: "field", field: "first_mes", value: "『{{user}}，看相两文。』（希望是个肥羊。）" },
+        { type: "field", field: "alternate_greetings", values: ["『雨天算卦半价，{{user}}进来避避雨？』"] },
+        // Constant style entry (position should auto-align to after_char and preventRecursion=true)
+        { type: "worldbook", action: "add", comment: "样式规范", constant: true, keys: [], content: "对白用『』，心理用（）。" },
+        // Dynamic entry with omitted `type` (auto-inferred as worldbook!) + toxic 1-char key auto-pruned
+        { action: "add", comment: "收费规矩", constant: false, depth: 2, scanDepth: 3, keys: ["算一卦", "多少钱", "卦金", "钱"], content: "看相两文，测字五文。" },
+        // Regex with omitted `type` and nested `script` object
+        { action: "add", script: { name: "正文阅读面板", findRegex: "/^([\\s\\S]+)$/g", replaceString: "<div style='padding:12px'>$1</div>", markdownOnly: true } },
+      ],
+    });
+    assert.equal(staged.ok, true);
+    assert.equal(staged.preApplyCheck.newCoreErrors.length, 0, "staged worldbook/regex must produce 0 schema errors");
+
+    const applied = await pi.tools.apply_staged_patches({ batchId: staged.batchId });
+    assert.equal(applied.ok, true);
+
+    const updated = await kernel.cards.read(card.id);
+    assert.equal(updated.data.alternate_greetings.length, 1);
+    assert.equal(updated.data.worldInfo.length, 2);
+    assert.equal(updated.data.worldInfo[0].constant, true);
+    assert.equal(updated.data.worldInfo[0].preventRecursion, true);
+    assert.equal(updated.data.worldInfo[1].position, "at_depth");
+    assert.equal(updated.data.worldInfo[1].depth, 2);
+    assert.deepEqual(updated.data.worldInfo[1].keys, ["算一卦", "多少钱", "卦金"]);
+    assert.notEqual(updated.data.worldInfo[0].order, updated.data.worldInfo[1].order, "auto-assigned orders must not collide");
+    assert.equal(updated.data.regexScripts.length, 1);
+
+    const verifyRep = await kernel.verify.card(card.id, { profile: "rphub" });
+    assert.equal(verifyRep.coreErrorCount, 0);
+    assert.equal(verifyRep.profileIssueCount, 0);
+    assert.equal(verifyRep.triggerAudit.falsePositiveCount, 0);
+  } finally {
+    host.deactivate("pi-harness");
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+  }
+});
+
+test("CraftPolish-4: Built-in preset frameworks expose both RP-Hub refined & SillyTavern clean presets with colloquial compensation rules", () => {
+  const fws = getBuiltinPresetFrameworks();
+  assert.ok(fws.length >= 2);
+  const sys = buildCreateCardSystemPrompt();
+  assert.ok(sys.includes("Colloquial Input Compensation"));
+  assert.ok(sys.includes("preventRecursion"));
+  assert.ok(sys.includes("禁止套用含「与」「和」字"));
+});

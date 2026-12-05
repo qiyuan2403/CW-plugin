@@ -73,7 +73,7 @@ export function createWorldbookRegexAiFeature({ kernel, getActiveCard, toast, on
       const box = ws2Modal.querySelector("#ws2-list");
       box.innerHTML = '<div style="padding:14px;text-align:center;color:var(--tx3);font-size:12px;">正在调用 AI 拆分世界书...</div>';
       try {
-        const resp = await kernel.ai.invoke({ stream: false, messages: [{ role: "system", content: buildWorldbookSplitSystemPrompt() }, { role: "user", content: text }] });
+        const resp = await kernel.ai.invoke({ messages: [{ role: "system", content: buildWorldbookSplitSystemPrompt() }, { role: "user", content: text }] });
         splitEntries = parseJsonArray(resp.output || resp.text || "").map((x, idx) => ({
           comment: String(x.comment || `拆分条目 ${idx + 1}`), keys: Array.isArray(x.keys) ? x.keys.map(String) : [],
           content: String(x.content || ""), constant: !!x.constant, enabled: x.enabled !== false,
@@ -129,7 +129,7 @@ export function createWorldbookRegexAiFeature({ kernel, getActiveCard, toast, on
       const box = rgModal.querySelector("#rg-list");
       box.innerHTML = '<div style="padding:12px;text-align:center;color:var(--tx3);font-size:12px;">正在调用 AI 生成正则...</div>';
       try {
-        const resp = await kernel.ai.invoke({ stream: false, messages: [{ role: "system", content: buildRegexGenSystemPrompt() }, { role: "user", content: req }] });
+        const resp = await kernel.ai.invoke({ messages: [{ role: "system", content: buildRegexGenSystemPrompt() }, { role: "user", content: req }] });
         genRegexes = parseJsonArray(resp.output || resp.text || "").map((x, idx) => ({
           id: `rx_${Date.now()}_${idx}`, scriptName: String(x.scriptName || `AI 正则 ${idx + 1}`),
           findRegex: String(x.findRegex || ""), replaceString: String(x.replaceString || ""),
@@ -210,7 +210,6 @@ export function mountWorldbookRegexAi({ kernel, ui, store }) {
       try {
         ui.toast("正在调用 AI 生成 UI 模板...");
         const resp = await kernel.ai.invoke({
-          stream: false,
           messages: [
             { role: "system", content: "你是 RP-Hub 角色状态栏 UI 模板设计师。只输出一段紧凑干净的 HTML+内联CSS 代码，包含 {{char}} 与状态数值展示。" },
             { role: "user", content: reqParts },
@@ -252,7 +251,6 @@ export function mountWorldbookRegexAi({ kernel, ui, store }) {
           };
           const schemaTxt = typeof tpl.variableSchema === "string" ? tpl.variableSchema : JSON.stringify(tpl.variableSchema || "");
           const resp = await kernel.ai.invoke({
-            stream: false,
             ...(pickedModel ? { model: pickedModel } : {}),
             messages: [
               {
