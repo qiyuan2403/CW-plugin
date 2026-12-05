@@ -151,6 +151,14 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
       }
       setT(infoId, cfg.slots?.[slotKey] || "未设置");
     }
+    for (const [auxId, defaultLabel] of [["ui-analyze-model", "自动：当前主模型"], ["s-ext-model", "(使用当前选中的模型)"]]) {
+      const auxSel = $(auxId);
+      if (auxSel) {
+        const curAux = auxSel.value || "";
+        const opts = [...new Set([...models, ...(curAux ? [curAux] : [])])];
+        auxSel.innerHTML = `<option value="">${defaultLabel}</option>` + opts.map((m) => `<option value="${esc(m)}"${m === curAux ? " selected" : ""}>${esc(m)}</option>`).join("");
+      }
+    }
   }
 
   const resolvePageSize = (el, raw) => { const n = Number(raw); return Number.isFinite(n) && n >= 1 && n <= 500 ? Math.floor(n) : ((el?.clientHeight || 0) >= 52 ? Math.max(3, Math.floor(el.clientHeight / 52)) : 8); };
@@ -352,10 +360,20 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     matchFn: (r, f) => { const dis = !!(r.disabled || r.enabled === false); return (!f.has("enabled") || !dis) && (!f.has("disabled") || dis) && (!f.has("markdownOnly") || r.markdownOnly) && (!f.has("promptOnly") || r.promptOnly); },
     rowFn: (r, idx) => { const dis = !!(r.disabled || r.enabled === false); return makeEntryRow({ disabled: dis, attr: "editRx", idx, draggable: true, title: r.name || r.scriptName || `正则 #${idx + 1}`, sub: r.regex || r.findRegex || "未设置正则", badge: dis ? "停用" : "启用" }); },
   });
-  const renderUiTemplateList = (card) => renderPagedList({
-    kind: "ui", items: card?.data?.uiTemplates || [],
-    rowFn: (u, idx) => makeEntryRow({ disabled: u.enabled === false, attr: "editUi", idx, title: u.name || `模板 #${idx + 1}`, sub: u.description || "RP-Hub UI 模板", badge: u.enabled === false ? "停用" : "启用" }),
-  });
+  const renderUiTemplateList = (card) => {
+    const items = card?.data?.uiTemplates || [];
+    const targetSel = $("ui-target");
+    if (targetSel) {
+      const prev = targetSel.value;
+      targetSel.innerHTML = items.length
+        ? items.map((u, idx) => `<option value="${idx}"${String(idx) === prev ? " selected" : ""}>#${idx + 1} ${esc(u.name || `模板 #${idx + 1}`)}</option>`).join("")
+        : '<option value="">暂无可改造模板</option>';
+    }
+    return renderPagedList({
+      kind: "ui", items,
+      rowFn: (u, idx) => makeEntryRow({ disabled: u.enabled === false, attr: "editUi", idx, title: u.name || `模板 #${idx + 1}`, sub: u.description || "RP-Hub UI 模板", badge: u.enabled === false ? "停用" : "启用" }),
+    });
+  };
 
   let editingWiCardId = null, editingRxCardId = null, editingUiCardId = null;
 
@@ -605,8 +623,14 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     if (!q) return toast("请输入创作或修改指令", "error");
     aiAbort = new AbortController();
     const pWrap = $("progress-wrap"), pText = $("progress-text");
+    const setProgressBar = (pctNum) => {
+      const clamped = Math.max(0, Math.min(100, Math.round(pctNum)));
+      setT("progress-pct", `${clamped}%`);
+      if ($("progress-fill")) $("progress-fill").style.width = `${clamped}%`;
+    };
     if (pWrap) { pWrap.classList.remove("hidden"); pWrap.classList.add("show"); }
     if (pText) pText.textContent = "AI 生成中...";
+    setProgressBar(8);
     try {
       const selectedDiffFields = isDiff && diffTargets.peek().size > 0 ? [...diffTargets.peek()] : DIFF_FIELDS.map(([k]) => k);
       const scopedCardObj = Object.fromEntries([["name", cur.data.name], ...selectedDiffFields.map((f) => [f, cur.data[f]])]);
@@ -619,12 +643,15 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
         kernel, messages: [{ role: "system", content: sys }, { role: "user", content: userMsg }],
         stream: aiConfigSignal.peek().stream !== false, signal: aiAbort.signal,
         onChunk: ({ think, output }) => {
+          const totalLen = (output?.length || 0) + (think?.length || 0);
+          setProgressBar(Math.min(92, 12 + Math.floor(16 * Math.log2(1 + totalLen / 90))));
           if (pText) pText.textContent = `生成中 (${output.length} 字${think ? ` · 思考 ${think.length} 字` : ""})...`;
           if ($("core2-progress-think") && think) $("core2-progress-think").textContent = think.slice(-48000);
           if ($("core2-progress-output") && output) $("core2-progress-output").textContent = output.slice(-48000);
         },
         onStatus: (st) => { if (pText) pText.textContent = st; },
       });
+      setProgressBar(100);
       let rawOut = res.output || res.text || "";
       const safeParseOut = (txt) => { try { return fixAndParse(txt); } catch { return null; } };
       let parsed = safeParseOut(rawOut);
@@ -1128,7 +1155,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
       catch (err) { toast(`插件导入失败: ${err.message}`, "error"); }
     } else if (id === "f-avatar") {
       const cur = activeCard.peek();
-      if (cur) { const res = await kernel.cards.setAvatar(cur.id, cur.rev, new Uint8Array(await file.arrayBuffer()), file.type || "image/png"); activeCard.set(res.card); toast(res.blob.deduplicated ? "头像命中 CAS 去重" : "头像已更新", "success"); }
+      if (cur) { const res = await kernel.cards.setAvatar(cur.id, cur.rev, new Uint8Array(await file.arrayBuffer()), file.type || "image/png"); activeCard.set(res.card); toast(res.blob.deduplicated ? "头像已更新（相同原图已自动复用）" : "头像已更新", "success"); }
     }
     e.target.value = "";
   });

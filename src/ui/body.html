@@ -147,7 +147,11 @@
                     </button>
                     <button aria-label="展开工具" class="btn btn-g btn-icon btn-sm" id="tools-toggle" type="button" title="展开工具"><svg id="tools-toggle-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="transition:transform .2s"><path d="M6 9l6 6 6-6"/></svg></button>
                   </div>
-                  <div id="tools-collapse" class="hidden flex flex-col gap-4 w-full" style="margin-top:-4px"></div>
+                  <div id="tools-collapse" class="hidden flex gap-6 flex-wrap w-full" style="margin-top:2px">
+                    <button type="button" class="btn btn-o btn-xs flex-1" data-action="open-version-history">历史存档</button>
+                    <button type="button" class="btn btn-o btn-xs flex-1" data-action="open-dialog-preview">变量预览</button>
+                    <button type="button" class="btn btn-o btn-xs flex-1" data-action="open-merge-split">合并/拆分</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -313,7 +317,7 @@
                 <div tabindex="0" role="button" class="sub-tab" data-action="ui-mode" data-val="fromHtml" id="ui-mode-html">HTML改造</div>
                 <div tabindex="0" role="button" class="sub-tab" data-action="ui-mode" data-val="diff" id="ui-mode-diff">Diff改造</div>
               </div>
-              <div class="grid" style="grid-template-columns:minmax(0,1fr) 220px;gap:10px;align-items:end">
+              <div class="ui-gen-grid">
                 <div class="form-row"><label class="lbl">生成/改造要求</label><textarea aria-label="例如：做一个赛博病历状态栏，显示时间、地点、情绪、危险等级。" class="textarea" id="ui-prompt" style="height:68px;font-size:12px;line-height:1.45" placeholder="例如：做一个赛博病历状态栏，显示时间、地点、情绪、危险等级。"></textarea></div>
                 <div class="form-row hidden" id="ui-target-wrap"><label class="lbl">改造目标</label><select aria-label="UI 目标" class="select select-sm" id="ui-target"></select></div>
               </div>
@@ -397,7 +401,7 @@
         <textarea aria-label="描述你想创建的角色..." class="bottom-input" id="prompt-create" placeholder="描述你想创建的角色..." rows="1"></textarea>
         <textarea aria-label="描述你想对当前角色进行的修改..." class="bottom-input hidden" id="prompt-diff" placeholder="描述你想对当前角色进行的修改..." rows="1"></textarea>
         <div id="create-tools" class="flex gap-8 shrink-0" style="height:48px">
-          <button aria-label="区域辅助" class="btn btn-g btn-icon" style="height:48px;width:48px;border-radius:var(--r-lg);font-size:16px;font-weight:900;color:var(--accent)" id="btn-ku" data-action="ku" type="button" title="区域辅助">区</button>
+          <button aria-label="导入角色卡" class="btn btn-g btn-icon" style="height:48px;width:48px;border-radius:var(--r-lg);font-size:15px;font-weight:900;color:var(--accent)" id="btn-ku" data-action="ku" type="button" title="导入角色卡">导</button>
         </div>
         <div id="diff-tools" class="hidden shrink-0" style="height:48px">
           <div class="action-stack">
@@ -491,7 +495,7 @@
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
             </div>
             <div class="collapse-body" id="s-ext-tpl">
-              <div class="sub-tabs" style="margin-top:6px">
+              <div class="sub-tabs hidden" style="margin-top:6px">
                 <div tabindex="0" role="button" class="sub-tab active" data-action="ext-sub" data-val="standard">标准模式</div>
                 <div tabindex="0" role="button" class="sub-tab" data-action="ext-sub" data-val="diff">Diff模式</div>
               </div>
@@ -507,7 +511,7 @@
             <div class="summary-title">预设摘要</div>
             <div class="summary-grid" id="ss-preset-grid"></div>
           </div>
-          <div class="sub-tabs">
+          <div class="sub-tabs hidden">
             <div tabindex="0" role="button" class="sub-tab active" data-action="preset-sub" data-val="standard" id="psub-std">标准生成</div>
             <div tabindex="0" role="button" class="sub-tab" data-action="preset-sub" data-val="separate" id="psub-sep">分离生图</div>
           </div>
@@ -519,7 +523,7 @@
               <button aria-label="导入" class="btn btn-g btn-xs" data-action="import-fw" type="button">导入</button>
             </div>
           </div>
-          <div class="divider-label" style="display:flex;align-items:center;justify-content:space-between"><span>Prompt Manager</span><span style="font-size:10px;color:var(--tx3);font-weight:400">拖拽排序 | 点击展开编辑</span></div>
+          <div class="divider-label" style="display:flex;align-items:center;justify-content:space-between"><span>预设提示词条目</span><span style="font-size:10px;color:var(--tx3);font-weight:400">勾选启用 · 点击编辑修改</span></div>
           <div id="s-preset-items"></div>
           <button aria-label="+ 添加提示词条目" class="btn btn-o btn-sm w-full" data-action="add-preset" type="button" style="margin-top:6px">+ 添加提示词条目</button>
         </div>
@@ -627,7 +631,7 @@
             <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">文件上传入口</span><span style="font-size:10px;color:var(--tx3)">开启后主输入栏旁的 Prompt 工具按钮替换为角色卡文件上传。</span></div>
             <input aria-label="S File Upload Button" class="toggle toggle-sm" id="s-file-upload-button" type="checkbox" data-canary-settings-field="fileUploadButtonEnabled" checked>
           </div>
-          <details class="card-flat" style="padding:0;overflow:hidden">
+          <details class="card-flat hidden" style="padding:0;overflow:hidden">
             <summary style="cursor:pointer;font-size:12px;font-weight:900;color:var(--tx2);padding:12px;list-style-position:inside">隔离数据</summary>
             <div style="padding:0 12px 12px">
               <div class="summary-card" style="margin:0 0 12px 0">
@@ -860,14 +864,14 @@
     <div class="modal-body" style="flex:1;overflow-y:auto;scrollbar-width:none;padding:16px">
       <div class="flex flex-col" style="gap:14px">
         <div class="form-row-h"><span style="font-size:13px;font-weight:700">启用此模板</span><input aria-label="Ui E Enabled" class="toggle toggle-sm" id="ui-e-enabled" type="checkbox" checked></div>
-        <div style="display:grid;grid-template-columns:1fr 130px 130px 100px;gap:8px">
+        <div class="ui-modal-meta-grid">
           <div class="form-row"><label class="lbl">模板名称</label><input aria-label="例如：角色状态栏" class="input input-sm" id="ui-e-name" type="text" placeholder="例如：角色状态栏"></div>
           <div class="form-row"><label class="lbl">作用范围</label><select aria-label="Ui E Scope" class="select select-sm" id="ui-e-scope"><option value="character">绑定角色</option><option value="global">全局</option></select></div>
           <div class="form-row"><label class="lbl">插入位置</label><select aria-label="Ui E Placement" class="select select-sm" id="ui-e-placement"><option value="bottom">底部</option><option value="top">顶部</option></select></div>
           <div class="form-row"><label class="lbl">排序</label><input aria-label="Ui E Order" class="input input-sm" id="ui-e-order" type="number" value="100"></div>
         </div>
         <div class="form-row"><label class="lbl">HTML 模板</label><textarea aria-label="Ui E Html" class="textarea mono" id="ui-e-html" style="height:240px;font-size:11px;line-height:1.45" placeholder="<section>{{name}}</section>"></textarea></div>
-      <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px">
+      <div class="ui-modal-vars-grid">
         <div class="form-row"><div class="flex items-c justify-b"><label class="lbl" style="margin-bottom:0">初始变量 JSON</label><span class="chip" id="ui-e-var-count">0 个变量</span></div><textarea aria-label="Ui E Vars" class="textarea mono" id="ui-e-vars" style="height:150px;font-size:11px;line-height:1.4;margin-top:4px" placeholder='{"name":"角色名"}'></textarea></div>
         <div class="form-row"><label class="lbl">变量说明</label><textarea aria-label="给变量分析 AI 看的说明" class="textarea" id="ui-e-schema" style="height:150px;font-size:12px;line-height:1.5" placeholder="给变量分析 AI 看的说明"></textarea></div>
       </div>
@@ -875,7 +879,7 @@
       <div class="form-row"><label class="lbl">实时预览</label><iframe id="ui-e-preview" title="UI 模板实时预览" style="width:100%;height:220px;border:1px solid var(--bd);border-radius:var(--r-sm);background:var(--bg-card)" sandbox="allow-scripts"></iframe></div>
     </div>
   </div>
-  <div class="modal-foot justify-b" style="flex-shrink:0">
+  <div class="modal-foot justify-b" style="flex-shrink:0;flex-wrap:wrap;gap:8px">
     <button aria-label="删除此模板" class="btn btn-err btn-sm" data-action="del-ui-editor" type="button">删除此模板</button>
     <div class="flex gap-8"><button aria-label="识别变量" class="btn btn-o" data-action="ui-autofill-vars" type="button">识别变量</button><button aria-label="预览" class="btn btn-o" data-action="preview-ui-editor" type="button">预览</button><button aria-label="取消" class="btn btn-g" data-action="cancel-ui" type="button">取消</button><button aria-label="保存" class="btn btn-p" data-action="close-ui" type="button">保存</button></div>
   </div>

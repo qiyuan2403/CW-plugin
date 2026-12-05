@@ -272,3 +272,52 @@ test("Production Ideal v3-5: Anti-patch-mountain guardrail — zero parity/legac
   const unwired = [...bodyActions].filter((a) => !registered.has(a));
   assert.deepEqual(unwired, [], `All ${bodyActions.size} data-action buttons in body.html must be wired`);
 });
+
+test("Production Ideal v3-6: Pre-beta readiness — mobile scroll unlocked, responsive UI grids, author-centric copy, and live UI variable analysis", async () => {
+  const css = fs.readFileSync(path.join(root, "src/ui/styles.css"), "utf8");
+  assert.match(css, /#wi-list,\s*#rx-list\s*\{[^}]*overflow-y:\s*auto\s*!important/, "#wi-list and #rx-list must allow vertical touch scrolling");
+  assert.match(css, /\.ui-modal-meta-grid/, "responsive UI modal grid classes must exist");
+
+  const body = fs.readFileSync(path.join(root, "src/ui/body.html"), "utf8");
+  assert.doesNotMatch(body, /1fr 130px 130px 100px/, "rigid 430px+ 4-column inline grid must be removed from #modal-ui");
+  assert.match(body, /<details class="card-flat hidden"[^>]*>\s*<summary[^>]*>隔离数据<\/summary>/, "unwired quarantine warehouse must stay hidden");
+
+  const promptLabCode = fs.readFileSync(path.join(root, "src/features/prompt-lab.js"), "utf8");
+  assert.doesNotMatch(promptLabCode, /抽出的怎么是凶/, "placeholder joke toast must be removed");
+
+  const piBuilt = fs.readFileSync(path.join(root, "CW-plugin/pi-harness-plugin.js"), "utf8");
+  for (const friendly of ["直接改卡", "先看修改", "只聊思路", "写卡偏好与铁律", "角色企划组与设定稿", "发送内容与字数透视"]) {
+    assert.ok(piBuilt.includes(friendly), `Pi UI should use author-friendly label: ${friendly}`);
+  }
+  for (const rawJargon of ["暂存修改审阅（Myers Diff）", "0 成本 Prompt 栈剖析", "命名空间与参考资料"]) {
+    assert.ok(!piBuilt.includes(rawJargon), `Developer jargon should be replaced in Pi UI: ${rawJargon}`);
+  }
+
+  // Functional check: ui-analyze-now invokes kernel.ai and writes refreshed variableState back to active card
+  const { mountWorldbookRegexAi } = await import("../src/features/worldbook-regex-ai.js");
+  const aiConfigSignal = signal({ baseUrl: "", model: "gpt-4o-mini", models: [], slots: {}, stream: true });
+  const kernel = createKernel({
+    storage: createMemoryStorageHAL(),
+    aiDriver: async () => ({
+      output: '{"location":"雨夜钟楼","mood":"警觉","hp":92}',
+      think: "", toolCalls: [], finishReason: "stop", streamCompleted: true,
+    }),
+  });
+  const store = createWorkshopStore({ kernel, aiConfigSignal });
+  await store.refreshList();
+  await store.mutateActiveCard([{
+    type: "ui_template", action: "add",
+    template: { name: "调查状态栏", enabled: true, htmlTemplate: "<div>{{location}} · {{mood}} · {{hp}}</div>", initialVariableState: { location: "未知", mood: "平静", hp: 100 } },
+  }], { reason: "seed-ui" });
+
+  const uiStub = {
+    getActiveCard: () => store.activeCard.peek(),
+    setActiveCard: (c) => store.activeCard.set(c),
+    toast: () => {},
+  };
+  mountWorldbookRegexAi({ kernel, ui: uiStub, store });
+  await store.dispatchAction("ui-analyze-now");
+
+  const refreshed = store.activeCard.peek().data.uiTemplates[0].variableState;
+  assert.deepEqual(refreshed, { location: "雨夜钟楼", mood: "警觉", hp: 92 });
+});

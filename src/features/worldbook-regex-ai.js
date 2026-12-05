@@ -1,8 +1,8 @@
 import { esc } from "../kernel/esc.js";
-import { extractBalancedJson } from "../kernel/patch-engine.js";
+import { extractBalancedJson, fixAndParse } from "../kernel/patch-engine.js";
 import { buildWorldbookSplitSystemPrompt, buildRegexGenSystemPrompt } from "../kernel/rphub-prompts.js";
 import { normalizeRegexScript } from "../kernel/compat/regex.js";
-import { normalizeUiTemplate } from "../kernel/compat/ui-template.js";
+import { normalizeUiTemplate, scanUiTemplateVariables } from "../kernel/compat/ui-template.js";
 import { renderUiTemplateString, wrapSandboxPreviewHtml } from "./ui-template-engine.js";
 
 function downloadWiRxJson(filename, obj) {
@@ -217,20 +217,86 @@ export function mountWorldbookRegexAi({ kernel, ui, store }) {
           ],
         });
         const html = String(resp.output || resp.text || "").trim().replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/i, "");
-        const item = normalizeUiTemplate({ id: `ui_${Date.now()}`, name: userPrompt ? userPrompt.slice(0, 18) : "AI 状态栏模板", htmlTemplate: html, description: "AI 生成", enabled: true });
-        await store.mutateActiveCard(
-          [{ type: "ui_template", action: "add", template: item }],
-          { reason: "ai-gen-ui", toastMsg: "已生成并添加 UI 模板", targetCardId: card.id }
-        );
+        if (activeMode === "diff" && existing && Number.isInteger(targetIdx) && targetIdx >= 0) {
+          await store.mutateActiveCard(
+            [{ type: "ui_template", action: "update", index: targetIdx, template: { htmlTemplate: html } }],
+            { reason: "ai-diff-ui", toastMsg: `已更新模板「${existing.name || `#${targetIdx + 1}`}」`, targetCardId: card.id }
+          );
+        } else {
+          const item = normalizeUiTemplate({ id: `ui_${Date.now()}`, name: userPrompt ? userPrompt.slice(0, 18) : "AI 状态栏模板", htmlTemplate: html, description: "AI 生成", enabled: true });
+          await store.mutateActiveCard(
+            [{ type: "ui_template", action: "add", template: item }],
+            { reason: "ai-gen-ui", toastMsg: "已生成并添加 UI 模板", targetCardId: card.id }
+          );
+        }
       } catch (err) { ui.toast("UI 生成失败：" + err.message, "err"); }
     },
-    "ui-analyze-now": () => {
-      const vars = [...new Set([...(g("ui-e-html")?.value || "").matchAll(/\{\{([^}]+)\}\}/g)].map((m) => m[1].trim()))];
-      ui.toast(vars.length ? `检测到 ${vars.length} 个模板变量：${vars.join(", ")}` : "未检测到 {{...}} 模板变量");
+    "ui-analyze-now": async () => {
+      const card = ui.getActiveCard();
+      if (!card || !store) return;
+      const tpls = Array.isArray(card.data.uiTemplates) ? card.data.uiTemplates : [];
+      const enabledIndices = tpls.map((t, idx) => (t && t.enabled !== false ? idx : -1)).filter((idx) => idx >= 0);
+      if (!enabledIndices.length) return ui.toast("当前角色没有启用的 UI 模板", "err");
+      const statusEl = g("ui-analyze-status");
+      const pickedModel = g("ui-analyze-model")?.value?.trim() || undefined;
+      if (statusEl) statusEl.textContent = "正在根据当前角色设定与开场白刷新模板变量...";
+      try {
+        const ops = [];
+        for (const idx of enabledIndices) {
+          const tpl = tpls[idx];
+          const detectedKeys = scanUiTemplateVariables(tpl.htmlTemplate || tpl.html || "");
+          const seedObj = {
+            ...(Object.fromEntries(detectedKeys.map((k) => [k, ""]))),
+            ...(tpl.initialVariableState || {}),
+            ...(tpl.variableState || {}),
+          };
+          const schemaTxt = typeof tpl.variableSchema === "string" ? tpl.variableSchema : JSON.stringify(tpl.variableSchema || "");
+          const resp = await kernel.ai.invoke({
+            stream: false,
+            ...(pickedModel ? { model: pickedModel } : {}),
+            messages: [
+              {
+                role: "system",
+                content: "你是角色卡 UI 模板变量刷新器。根据给定的角色设定、场景和开场白，生成或更新当前变量 JSON 对象。只输出一个合法 JSON 对象，不要附加 Markdown 围栏或任何解释。",
+              },
+              {
+                role: "user",
+                content: `角色名：${card.data.name || "未命名"}\n角色描述：${String(card.data.description || "").slice(0, 800)}\n场景：${String(card.data.scenario || "").slice(0, 500)}\n开场白：${String(card.data.first_mes || "").slice(0, 900)}\n\n当前模板变量 JSON：\n${JSON.stringify(seedObj, null, 2)}${schemaTxt ? `\n\n变量说明：\n${schemaTxt.slice(0, 600)}` : ""}`,
+              },
+            ],
+          });
+          const rawTxt = String(resp.output || resp.text || "").replace(/<\/?ui_template_updates[^>]*>/gi, "").trim();
+          const parsedVars = fixAndParse(rawTxt);
+          if (parsedVars && typeof parsedVars === "object" && !Array.isArray(parsedVars)) {
+            ops.push({ type: "ui_template", action: "update", index: idx, template: { variableState: parsedVars } });
+          }
+        }
+        if (!ops.length) throw new Error("未解析出有效的变量 JSON 对象");
+        await store.mutateActiveCard(ops, { reason: "ui-analyze-vars", skipSnapshot: true });
+        if (statusEl) statusEl.textContent = `已刷新 ${ops.length} 个模板的当前变量（点击「渲染当前变量」查看效果）`;
+        ui.toast(`已刷新 ${ops.length} 个 UI 模板变量`, "success");
+      } catch (err) {
+        if (statusEl) statusEl.textContent = `变量刷新失败：${err.message}`;
+        ui.toast(`变量刷新失败：${err.message}`, "err");
+      }
     },
     "ui-autofill-vars": () => {
-      if (g("ui-e-vars")) g("ui-e-vars").value = JSON.stringify({ char: ui.getActiveCard()?.data?.name || "角色", user: "旅行者", hp: 100, mood: "平静" }, null, 2);
-      ui.toast("已自动填充示例预览变量");
+      const html = g("ui-e-html")?.value || "";
+      const keys = scanUiTemplateVariables(html).filter((k) => !k.startsWith("@") && k !== "this");
+      let curVars = {};
+      try {
+        const parsed = JSON.parse(g("ui-e-vars")?.value?.trim() || "{}");
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) curVars = parsed;
+      } catch {}
+      const merged = { ...curVars };
+      for (const k of keys) {
+        if (merged[k] === undefined) {
+          merged[k] = k === "char" || k === "name" ? (ui.getActiveCard()?.data?.name || "角色") : k === "user" ? "旅行者" : "";
+        }
+      }
+      if (g("ui-e-vars")) g("ui-e-vars").value = JSON.stringify(merged, null, 2);
+      if (g("ui-e-var-count")) g("ui-e-var-count").textContent = `${Object.keys(merged).length} 个变量`;
+      ui.toast(keys.length ? `已从模板识别并补齐 ${keys.length} 个变量` : "模板中未发现 {{变量}} 占位符，已保留现有 JSON");
     },
     "preview-ui": openLiveUiPreview,
     "ui-render-current": openLiveUiPreview,

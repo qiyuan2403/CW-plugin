@@ -168,7 +168,11 @@ export function mountPromptLab({ kernel, ui, store }) {
       ui.setActiveCard(updated);
       ui.toast(`已撤销并回滚至 rev ${target.rev}（不产生冗余快照）`);
     },
-    ku: () => ui.toast("大师，我抽出的怎么是凶啊", "info"),
+    ku: () => {
+      const uploadChk = typeof document !== "undefined" ? document.getElementById("s-file-upload-button") : null;
+      const useUpload = uploadChk ? !!uploadChk.checked : true;
+      return useUpload ? store.dispatchAction("import-char") : openFn();
+    },
   });
   return { open: openFn };
 }

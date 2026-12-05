@@ -294,14 +294,22 @@ export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, 
         extModel.value = extSaved.model || "";
         extModel.addEventListener("change", saveExt);
       }
-      const imgPrefs = (await kernel.kv.get("img_prefs", "ui")) || { profName: "", profArtist: "", proxy: false, rerollTop: false, fileUploadBtn: false };
+      const imgPrefs = (await kernel.kv.get("img_prefs", "ui")) || { profName: "", profArtist: "", proxy: false, rerollTop: false, fileUploadBtn: true };
       const saveImg = () => kernel.kv.set("img_prefs", "ui", imgPrefs);
-      for (const [id, k, isChk, msg] of [["s-prof-name", "profName", false], ["s-prof-artist", "profArtist", false], ["s-img-proxy", "proxy", true, (v) => v ? "已启用图片代理模式" : "已关闭图片代理模式"], ["s-reroll-btn-top", "rerollTop", true], ["s-file-upload-button", "fileUploadBtn", true]]) {
+      const syncKuButton = () => {
+        const kuBtn = byId("btn-ku"), uploadOn = imgPrefs.fileUploadBtn !== false;
+        if (!kuBtn) return;
+        kuBtn.textContent = uploadOn ? "导" : "词";
+        kuBtn.title = uploadOn ? "导入角色卡" : "提示词调试器";
+        kuBtn.setAttribute("aria-label", kuBtn.title);
+      };
+      for (const [id, k, isChk, msg] of [["s-prof-name", "profName", false], ["s-prof-artist", "profArtist", false], ["s-img-proxy", "proxy", true, (v) => v ? "已启用图片代理模式" : "已关闭图片代理模式"], ["s-reroll-btn-top", "rerollTop", true], ["s-file-upload-button", "fileUploadBtn", true, (v) => v ? "主输入栏按钮已切换为导入角色卡" : "主输入栏按钮已切换为提示词调试器"]]) {
         const el = byId(id);
         if (!el) continue;
-        if (isChk) el.checked = !!imgPrefs[k]; else el.value = imgPrefs[k] || "";
-        el.addEventListener("change", (ev) => { imgPrefs[k] = isChk ? ev.target.checked : ev.target.value; saveImg(); if (msg) ui.toast(msg(imgPrefs[k])); });
+        if (isChk) el.checked = k === "fileUploadBtn" ? imgPrefs[k] !== false : !!imgPrefs[k]; else el.value = imgPrefs[k] || "";
+        el.addEventListener("change", (ev) => { imgPrefs[k] = isChk ? ev.target.checked : ev.target.value; if (k === "fileUploadBtn") syncKuButton(); saveImg(); if (msg) ui.toast(msg(imgPrefs[k])); });
       }
+      syncKuButton();
       const uiAi = (await kernel.kv.get("ui_tpl_ai", "prefs")) || { analyzeEnabled: false, analyzeModel: "", prompt: "", sourceHtml: "" };
       const saveUiAi = () => kernel.kv.set("ui_tpl_ai", "prefs", uiAi);
       for (const [id, k, evName, isChk] of [["ui-prompt", "prompt", "input", false], ["ui-source-html", "sourceHtml", "input", false], ["ui-analyze-enabled", "analyzeEnabled", "change", true], ["ui-analyze-model", "analyzeModel", "change", false]]) {

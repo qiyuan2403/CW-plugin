@@ -51,7 +51,7 @@ export function mountAvatarSeedGallery({ kernel, ui, store }) {
       e.target.value = "";
       await loadData();
       await renderGallery();
-      ui.toast(`已入库 ${files.length} 张图片至本地 CAS 缓存`);
+      ui.toast(`已收藏 ${files.length} 张图片到本地画廊`);
     });
     ahModal.addEventListener("click", async (e) => {
       if (e.target.id === "ah-close") return revokeObjUrls();
@@ -79,7 +79,7 @@ export function mountAvatarSeedGallery({ kernel, ui, store }) {
         await naiCache.put({ bytes, mime, cardId: card?.id || "", cardName: card?.data?.name || "未命名", source: "manual", fav: true, params: { seed: String(document.getElementById("s-nai-seed")?.value || "") } });
         await loadData();
         await renderGallery();
-        return ui.toast("已将当前头像以 CAS 二进制写入画廊缓存");
+        return ui.toast("已将当前头像收藏至画廊");
       }
       const actBtn = e.target.closest("[data-ah-act]");
       const item = actBtn && gallery.find((x) => x.id === actBtn.dataset.id);
@@ -143,7 +143,7 @@ export function mountAvatarSeedGallery({ kernel, ui, store }) {
     ahModal.querySelectorAll("[data-ah-f]").forEach((b) => { const on = b.dataset.ahF === filter; b.classList.toggle("btn-p", on); b.classList.toggle("btn-o", !on); });
     const list = gallery.filter((x) => (filter !== "nai" || x.source === "nai-cache") && (filter !== "cur" || x.cardId === curId) && (filter !== "fav" || x.fav) && (!searchQ || `${x.cardName || ""} ${x.prompt || ""} ${x.seed || ""} ${x.model || ""}`.toLowerCase().includes(searchQ)));
     const grid = ahModal.querySelector("#ah-grid");
-    if (!list.length) { grid.innerHTML = '<div style="grid-column:1/-1;padding:20px;text-align:center;color:var(--tx3);font-size:13px;">画廊暂无匹配图片。NAI 生图后会自动写入本地 CAS 缓存，同 Prompt + Seed 命中直接 0 额度秒出。</div>'; return; }
+    if (!list.length) { grid.innerHTML = '<div style="grid-column:1/-1;padding:20px;text-align:center;color:var(--tx3);font-size:13px;">画廊暂无匹配图片。生图后会自动保存到本地画廊，相同提示词与种子可直接复用免扣额度。</div>'; return; }
     const cards = [];
     for (const it of list) {
       const bytes = await naiCache.readBytes(it);

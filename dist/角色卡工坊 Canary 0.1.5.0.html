@@ -545,49 +545,55 @@ button { cursor: pointer; }
 .core2-progress-pre { margin:0; white-space:pre-wrap; word-break:break-word; font-size:11px; line-height:1.5; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--tx2); max-height:18vh; overflow:auto; }
 .core2-sidebar-filter-wrap { padding:10px 12px 8px; }
 .core2-sidebar-filter-wrap .form-input { width:100%; height:36px; padding:7px 10px; background:var(--bg-card); color:var(--tx); border:1px solid var(--bd); border-radius:var(--r-md); box-sizing:border-box; }
-.content-scroll:has(#pane-world.active), .content-scroll:has(#pane-regex.active) { overflow:hidden; }
-.content-inner:has(#pane-world.active), .content-inner:has(#pane-regex.active) { height:100%; min-height:0; }
-#pane-world.active, #pane-regex.active { height:100%; min-height:0; overflow:hidden; }
-#pane-world.active { display:flex; flex-direction:column; }
-#pane-world .wi-split { display:flex; flex:1; height:100%; min-height:0; overflow:hidden; }
-#pane-world .wi-sidebar { display:flex; flex-direction:column; height:100%; min-height:0; overflow:hidden!important; }
-#pane-world .wi-sidebar>div:first-child, #wi-group-bar, #pane-regex>div:first-child, .core2-pagination { flex:none; }
-#wi-card, #rx-card { display:flex; flex:1; flex-direction:column; min-height:0; overflow:hidden!important; }
-#wi-list, #rx-list { flex:1; min-height:0; overflow:hidden; }
-#pane-regex.active { display:grid; grid-template-rows:auto minmax(0,1fr) auto; }
-.core2-pagination { display:flex; align-items:center; justify-content:flex-end; gap:6px; flex-wrap:wrap; margin:8px 0; }
-#wi-list .entry-row, #rx-list .entry-row { box-sizing:border-box; content-visibility:visible; }
-#char-list-d, #char-list-m, #ui-list { -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; }
-@media(max-width:767px) {
-  .core2-pagination { justify-content:center; margin-top:8px; }
-  #pane-world .wi-sidebar { width:100%; min-width:0; border-right:0; }
-  .content-scroll:has(#pane-world.active), .content-scroll:has(#pane-regex.active) { padding-top:12px; padding-bottom:12px; }
-}
-.sidebar-item { touch-action:pan-y; }
-@media(max-width:767px) { .core2-pagination { min-height:54px; box-sizing:border-box; } }
-.s-tabs { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; gap: 4px; }
-.s-tabs::-webkit-scrollbar { display: none; }
-.s-tab { white-space: nowrap; flex-shrink: 0; }
-[data-action="rphub-direct-read"] { display: none !important; }
-.toast-wrap, .toast { pointer-events: none !important; }
-[data-action="open-rphub-cache"] { display: none !important; }
-#modal-preview { z-index: 1200 !important; }
-#modal-confirm { z-index: 1250 !important; }
 .content-scroll:has(#pane-world.active), .content-scroll:has(#pane-regex.active) { overflow: hidden !important; }
 .content-inner:has(#pane-world.active), .content-inner:has(#pane-regex.active) { height: 100% !important; min-height: 0; display: flex; flex-direction: column; }
 #pane-world.active, #pane-regex.active { flex: 1; min-height: 0; height: 100% !important; display: flex !important; flex-direction: column; overflow: hidden !important; }
-#pane-world .wi-split { flex: 1; min-height: 0; height: 100% !important; overflow: hidden !important; }
+#pane-world .wi-split { flex: 1; min-height: 0; height: 100% !important; display: flex; overflow: hidden !important; }
 #pane-world .wi-sidebar { flex: 1; min-height: 0; height: 100% !important; display: flex; flex-direction: column; overflow: hidden !important; }
+#pane-world .wi-sidebar > div:first-child, #wi-group-bar, #pane-regex > div:first-child, .core2-pagination { flex: none; }
 #wi-card, #rx-card { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden !important; }
-#wi-list, #rx-list { flex: 1; min-height: 0; overflow: hidden !important; }
-#wi-list .entry-row, #rx-list .entry-row { height: 52px; box-sizing: border-box; overflow: hidden; align-items: center; padding: 0 11px; }
-#wi-pagination, #rx-pagination { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--bd); background: var(--bg-card); }
+#wi-list, #rx-list { flex: 1; min-height: 0; overflow-y: auto !important; overflow-x: hidden !important; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
+#wi-list .entry-row, #rx-list .entry-row { min-height: 52px; box-sizing: border-box; content-visibility: visible; overflow: hidden; align-items: center; padding: 6px 11px; }
+#char-list-d, #char-list-m, #ui-list { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
+.sidebar-item { touch-action: pan-y; }
+#wi-pagination, #rx-pagination { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-top: 1px solid var(--bd); background: var(--bg-card); }
 #wi-pagination.hidden, #rx-pagination.hidden { display: none !important; }
 .pg-status { font-size: 12px; color: var(--tx2); font-family: ui-monospace, monospace; }
+@media (max-width: 767px) {
+  .core2-pagination { justify-content: center; margin-top: 8px; min-height: 50px; box-sizing: border-box; }
+  #pane-world .wi-sidebar { width: 100%; min-width: 0; border-right: 0; }
+  .content-scroll:has(#pane-world.active), .content-scroll:has(#pane-regex.active) { padding-top: 12px; padding-bottom: 12px; }
+}
+.s-tabs { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; gap: 4px; }
+.s-tabs::-webkit-scrollbar { display: none; }
+.s-tab { white-space: nowrap; flex-shrink: 0; }
+.toast-wrap, .toast { pointer-events: none !important; }
+#modal-preview { z-index: 1200 !important; }
+#modal-confirm { z-index: 1250 !important; }
 .modal-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px 20px 12px; border-bottom: 1px solid var(--bd); flex-shrink: 0; }
 .modal-title { font-size: 16px; font-weight: 800; color: var(--tx); }
+.ui-gen-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: end; }
+.ui-modal-meta-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ui-modal-meta-grid > .form-row:first-child { grid-column: 1 / -1; }
+.ui-modal-vars-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+@media (min-width: 640px) {
+  .ui-gen-grid { grid-template-columns: minmax(0, 1fr) 220px; }
+  .ui-modal-meta-grid { grid-template-columns: 1fr 120px 120px 92px; }
+  .ui-modal-meta-grid > .form-row:first-child { grid-column: auto; }
+  .ui-modal-vars-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
 @media (min-width: 768px) { #pane-world .wi-sidebar { flex: 0 0 clamp(280px, 23vw, 360px) !important; width: clamp(280px, 23vw, 360px) !important; } }
-header { padding-top: max(0px, env(safe-area-inset-top)); }
+.header {
+  padding-top: env(safe-area-inset-top, 0px);
+  height: calc(56px + env(safe-area-inset-top, 0px));
+  min-height: calc(56px + env(safe-area-inset-top, 0px));
+}
+@media (min-width: 768px) {
+  .header {
+    height: calc(60px + env(safe-area-inset-top, 0px));
+    min-height: calc(60px + env(safe-area-inset-top, 0px));
+  }
+}
 .modal-body { touch-action: pan-y; -webkit-overflow-scrolling: touch; }
 button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
 @media (hover: none) { .btn:hover, .entry-row:hover { filter: none; } }
@@ -753,7 +759,11 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
                     </button>
                     <button aria-label="展开工具" class="btn btn-g btn-icon btn-sm" id="tools-toggle" type="button" title="展开工具"><svg id="tools-toggle-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="transition:transform .2s"><path d="M6 9l6 6 6-6"/></svg></button>
                   </div>
-                  <div id="tools-collapse" class="hidden flex flex-col gap-4 w-full" style="margin-top:-4px"></div>
+                  <div id="tools-collapse" class="hidden flex gap-6 flex-wrap w-full" style="margin-top:2px">
+                    <button type="button" class="btn btn-o btn-xs flex-1" data-action="open-version-history">历史存档</button>
+                    <button type="button" class="btn btn-o btn-xs flex-1" data-action="open-dialog-preview">变量预览</button>
+                    <button type="button" class="btn btn-o btn-xs flex-1" data-action="open-merge-split">合并/拆分</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -919,7 +929,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
                 <div tabindex="0" role="button" class="sub-tab" data-action="ui-mode" data-val="fromHtml" id="ui-mode-html">HTML改造</div>
                 <div tabindex="0" role="button" class="sub-tab" data-action="ui-mode" data-val="diff" id="ui-mode-diff">Diff改造</div>
               </div>
-              <div class="grid" style="grid-template-columns:minmax(0,1fr) 220px;gap:10px;align-items:end">
+              <div class="ui-gen-grid">
                 <div class="form-row"><label class="lbl">生成/改造要求</label><textarea aria-label="例如：做一个赛博病历状态栏，显示时间、地点、情绪、危险等级。" class="textarea" id="ui-prompt" style="height:68px;font-size:12px;line-height:1.45" placeholder="例如：做一个赛博病历状态栏，显示时间、地点、情绪、危险等级。"></textarea></div>
                 <div class="form-row hidden" id="ui-target-wrap"><label class="lbl">改造目标</label><select aria-label="UI 目标" class="select select-sm" id="ui-target"></select></div>
               </div>
@@ -1003,7 +1013,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
         <textarea aria-label="描述你想创建的角色..." class="bottom-input" id="prompt-create" placeholder="描述你想创建的角色..." rows="1"></textarea>
         <textarea aria-label="描述你想对当前角色进行的修改..." class="bottom-input hidden" id="prompt-diff" placeholder="描述你想对当前角色进行的修改..." rows="1"></textarea>
         <div id="create-tools" class="flex gap-8 shrink-0" style="height:48px">
-          <button aria-label="区域辅助" class="btn btn-g btn-icon" style="height:48px;width:48px;border-radius:var(--r-lg);font-size:16px;font-weight:900;color:var(--accent)" id="btn-ku" data-action="ku" type="button" title="区域辅助">区</button>
+          <button aria-label="导入角色卡" class="btn btn-g btn-icon" style="height:48px;width:48px;border-radius:var(--r-lg);font-size:15px;font-weight:900;color:var(--accent)" id="btn-ku" data-action="ku" type="button" title="导入角色卡">导</button>
         </div>
         <div id="diff-tools" class="hidden shrink-0" style="height:48px">
           <div class="action-stack">
@@ -1097,7 +1107,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
             </div>
             <div class="collapse-body" id="s-ext-tpl">
-              <div class="sub-tabs" style="margin-top:6px">
+              <div class="sub-tabs hidden" style="margin-top:6px">
                 <div tabindex="0" role="button" class="sub-tab active" data-action="ext-sub" data-val="standard">标准模式</div>
                 <div tabindex="0" role="button" class="sub-tab" data-action="ext-sub" data-val="diff">Diff模式</div>
               </div>
@@ -1113,7 +1123,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
             <div class="summary-title">预设摘要</div>
             <div class="summary-grid" id="ss-preset-grid"></div>
           </div>
-          <div class="sub-tabs">
+          <div class="sub-tabs hidden">
             <div tabindex="0" role="button" class="sub-tab active" data-action="preset-sub" data-val="standard" id="psub-std">标准生成</div>
             <div tabindex="0" role="button" class="sub-tab" data-action="preset-sub" data-val="separate" id="psub-sep">分离生图</div>
           </div>
@@ -1125,7 +1135,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
               <button aria-label="导入" class="btn btn-g btn-xs" data-action="import-fw" type="button">导入</button>
             </div>
           </div>
-          <div class="divider-label" style="display:flex;align-items:center;justify-content:space-between"><span>Prompt Manager</span><span style="font-size:10px;color:var(--tx3);font-weight:400">拖拽排序 | 点击展开编辑</span></div>
+          <div class="divider-label" style="display:flex;align-items:center;justify-content:space-between"><span>预设提示词条目</span><span style="font-size:10px;color:var(--tx3);font-weight:400">勾选启用 · 点击编辑修改</span></div>
           <div id="s-preset-items"></div>
           <button aria-label="+ 添加提示词条目" class="btn btn-o btn-sm w-full" data-action="add-preset" type="button" style="margin-top:6px">+ 添加提示词条目</button>
         </div>
@@ -1233,7 +1243,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
             <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">文件上传入口</span><span style="font-size:10px;color:var(--tx3)">开启后主输入栏旁的 Prompt 工具按钮替换为角色卡文件上传。</span></div>
             <input aria-label="S File Upload Button" class="toggle toggle-sm" id="s-file-upload-button" type="checkbox" data-canary-settings-field="fileUploadButtonEnabled" checked>
           </div>
-          <details class="card-flat" style="padding:0;overflow:hidden">
+          <details class="card-flat hidden" style="padding:0;overflow:hidden">
             <summary style="cursor:pointer;font-size:12px;font-weight:900;color:var(--tx2);padding:12px;list-style-position:inside">隔离数据</summary>
             <div style="padding:0 12px 12px">
               <div class="summary-card" style="margin:0 0 12px 0">
@@ -1466,14 +1476,14 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
     <div class="modal-body" style="flex:1;overflow-y:auto;scrollbar-width:none;padding:16px">
       <div class="flex flex-col" style="gap:14px">
         <div class="form-row-h"><span style="font-size:13px;font-weight:700">启用此模板</span><input aria-label="Ui E Enabled" class="toggle toggle-sm" id="ui-e-enabled" type="checkbox" checked></div>
-        <div style="display:grid;grid-template-columns:1fr 130px 130px 100px;gap:8px">
+        <div class="ui-modal-meta-grid">
           <div class="form-row"><label class="lbl">模板名称</label><input aria-label="例如：角色状态栏" class="input input-sm" id="ui-e-name" type="text" placeholder="例如：角色状态栏"></div>
           <div class="form-row"><label class="lbl">作用范围</label><select aria-label="Ui E Scope" class="select select-sm" id="ui-e-scope"><option value="character">绑定角色</option><option value="global">全局</option></select></div>
           <div class="form-row"><label class="lbl">插入位置</label><select aria-label="Ui E Placement" class="select select-sm" id="ui-e-placement"><option value="bottom">底部</option><option value="top">顶部</option></select></div>
           <div class="form-row"><label class="lbl">排序</label><input aria-label="Ui E Order" class="input input-sm" id="ui-e-order" type="number" value="100"></div>
         </div>
         <div class="form-row"><label class="lbl">HTML 模板</label><textarea aria-label="Ui E Html" class="textarea mono" id="ui-e-html" style="height:240px;font-size:11px;line-height:1.45" placeholder="<section>{{name}}</section>"></textarea></div>
-      <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px">
+      <div class="ui-modal-vars-grid">
         <div class="form-row"><div class="flex items-c justify-b"><label class="lbl" style="margin-bottom:0">初始变量 JSON</label><span class="chip" id="ui-e-var-count">0 个变量</span></div><textarea aria-label="Ui E Vars" class="textarea mono" id="ui-e-vars" style="height:150px;font-size:11px;line-height:1.4;margin-top:4px" placeholder='{"name":"角色名"}'></textarea></div>
         <div class="form-row"><label class="lbl">变量说明</label><textarea aria-label="给变量分析 AI 看的说明" class="textarea" id="ui-e-schema" style="height:150px;font-size:12px;line-height:1.5" placeholder="给变量分析 AI 看的说明"></textarea></div>
       </div>
@@ -1481,7 +1491,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
       <div class="form-row"><label class="lbl">实时预览</label><iframe id="ui-e-preview" title="UI 模板实时预览" style="width:100%;height:220px;border:1px solid var(--bd);border-radius:var(--r-sm);background:var(--bg-card)" sandbox="allow-scripts"></iframe></div>
     </div>
   </div>
-  <div class="modal-foot justify-b" style="flex-shrink:0">
+  <div class="modal-foot justify-b" style="flex-shrink:0;flex-wrap:wrap;gap:8px">
     <button aria-label="删除此模板" class="btn btn-err btn-sm" data-action="del-ui-editor" type="button">删除此模板</button>
     <div class="flex gap-8"><button aria-label="识别变量" class="btn btn-o" data-action="ui-autofill-vars" type="button">识别变量</button><button aria-label="预览" class="btn btn-o" data-action="preview-ui-editor" type="button">预览</button><button aria-label="取消" class="btn btn-g" data-action="cancel-ui" type="button">取消</button><button aria-label="保存" class="btn btn-p" data-action="close-ui" type="button">保存</button></div>
   </div>
@@ -6984,7 +6994,11 @@ function mountPromptLab({ kernel, ui, store }) {
       ui.setActiveCard(updated);
       ui.toast(`已撤销并回滚至 rev ${target.rev}（不产生冗余快照）`);
     },
-    ku: () => ui.toast("大师，我抽出的怎么是凶啊", "info"),
+    ku: () => {
+      const uploadChk = typeof document !== "undefined" ? document.getElementById("s-file-upload-button") : null;
+      const useUpload = uploadChk ? !!uploadChk.checked : true;
+      return useUpload ? store.dispatchAction("import-char") : openFn();
+    },
   });
   return { open: openFn };
 }
@@ -7310,6 +7324,14 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: ext
       }
       setT(infoId, cfg.slots?.[slotKey] || "未设置");
     }
+    for (const [auxId, defaultLabel] of [["ui-analyze-model", "自动：当前主模型"], ["s-ext-model", "(使用当前选中的模型)"]]) {
+      const auxSel = $(auxId);
+      if (auxSel) {
+        const curAux = auxSel.value || "";
+        const opts = [...new Set([...models, ...(curAux ? [curAux] : [])])];
+        auxSel.innerHTML = `<option value="">${defaultLabel}</option>` + opts.map((m) => `<option value="${esc(m)}"${m === curAux ? " selected" : ""}>${esc(m)}</option>`).join("");
+      }
+    }
   }
 
   const resolvePageSize = (el, raw) => { const n = Number(raw); return Number.isFinite(n) && n >= 1 && n <= 500 ? Math.floor(n) : ((el?.clientHeight || 0) >= 52 ? Math.max(3, Math.floor(el.clientHeight / 52)) : 8); };
@@ -7511,10 +7533,20 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: ext
     matchFn: (r, f) => { const dis = !!(r.disabled || r.enabled === false); return (!f.has("enabled") || !dis) && (!f.has("disabled") || dis) && (!f.has("markdownOnly") || r.markdownOnly) && (!f.has("promptOnly") || r.promptOnly); },
     rowFn: (r, idx) => { const dis = !!(r.disabled || r.enabled === false); return makeEntryRow({ disabled: dis, attr: "editRx", idx, draggable: true, title: r.name || r.scriptName || `正则 #${idx + 1}`, sub: r.regex || r.findRegex || "未设置正则", badge: dis ? "停用" : "启用" }); },
   });
-  const renderUiTemplateList = (card) => renderPagedList({
-    kind: "ui", items: card?.data?.uiTemplates || [],
-    rowFn: (u, idx) => makeEntryRow({ disabled: u.enabled === false, attr: "editUi", idx, title: u.name || `模板 #${idx + 1}`, sub: u.description || "RP-Hub UI 模板", badge: u.enabled === false ? "停用" : "启用" }),
-  });
+  const renderUiTemplateList = (card) => {
+    const items = card?.data?.uiTemplates || [];
+    const targetSel = $("ui-target");
+    if (targetSel) {
+      const prev = targetSel.value;
+      targetSel.innerHTML = items.length
+        ? items.map((u, idx) => `<option value="${idx}"${String(idx) === prev ? " selected" : ""}>#${idx + 1} ${esc(u.name || `模板 #${idx + 1}`)}</option>`).join("")
+        : '<option value="">暂无可改造模板</option>';
+    }
+    return renderPagedList({
+      kind: "ui", items,
+      rowFn: (u, idx) => makeEntryRow({ disabled: u.enabled === false, attr: "editUi", idx, title: u.name || `模板 #${idx + 1}`, sub: u.description || "RP-Hub UI 模板", badge: u.enabled === false ? "停用" : "启用" }),
+    });
+  };
 
   let editingWiCardId = null, editingRxCardId = null, editingUiCardId = null;
 
@@ -7764,8 +7796,14 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: ext
     if (!q) return toast("请输入创作或修改指令", "error");
     aiAbort = new AbortController();
     const pWrap = $("progress-wrap"), pText = $("progress-text");
+    const setProgressBar = (pctNum) => {
+      const clamped = Math.max(0, Math.min(100, Math.round(pctNum)));
+      setT("progress-pct", `${clamped}%`);
+      if ($("progress-fill")) $("progress-fill").style.width = `${clamped}%`;
+    };
     if (pWrap) { pWrap.classList.remove("hidden"); pWrap.classList.add("show"); }
     if (pText) pText.textContent = "AI 生成中...";
+    setProgressBar(8);
     try {
       const selectedDiffFields = isDiff && diffTargets.peek().size > 0 ? [...diffTargets.peek()] : DIFF_FIELDS.map(([k]) => k);
       const scopedCardObj = Object.fromEntries([["name", cur.data.name], ...selectedDiffFields.map((f) => [f, cur.data[f]])]);
@@ -7778,12 +7816,15 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: ext
         kernel, messages: [{ role: "system", content: sys }, { role: "user", content: userMsg }],
         stream: aiConfigSignal.peek().stream !== false, signal: aiAbort.signal,
         onChunk: ({ think, output }) => {
+          const totalLen = (output?.length || 0) + (think?.length || 0);
+          setProgressBar(Math.min(92, 12 + Math.floor(16 * Math.log2(1 + totalLen / 90))));
           if (pText) pText.textContent = `生成中 (${output.length} 字${think ? ` · 思考 ${think.length} 字` : ""})...`;
           if ($("core2-progress-think") && think) $("core2-progress-think").textContent = think.slice(-48000);
           if ($("core2-progress-output") && output) $("core2-progress-output").textContent = output.slice(-48000);
         },
         onStatus: (st) => { if (pText) pText.textContent = st; },
       });
+      setProgressBar(100);
       let rawOut = res.output || res.text || "";
       const safeParseOut = (txt) => { try { return fixAndParse(txt); } catch { return null; } };
       let parsed = safeParseOut(rawOut);
@@ -8287,7 +8328,7 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: ext
       catch (err) { toast(`插件导入失败: ${err.message}`, "error"); }
     } else if (id === "f-avatar") {
       const cur = activeCard.peek();
-      if (cur) { const res = await kernel.cards.setAvatar(cur.id, cur.rev, new Uint8Array(await file.arrayBuffer()), file.type || "image/png"); activeCard.set(res.card); toast(res.blob.deduplicated ? "头像命中 CAS 去重" : "头像已更新", "success"); }
+      if (cur) { const res = await kernel.cards.setAvatar(cur.id, cur.rev, new Uint8Array(await file.arrayBuffer()), file.type || "image/png"); activeCard.set(res.card); toast(res.blob.deduplicated ? "头像已更新（相同原图已自动复用）" : "头像已更新", "success"); }
     }
     e.target.value = "";
   });
@@ -8426,7 +8467,7 @@ function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCommitted
 
   function ensureModals() {
     if (modal) return modal;
-    modal = makeModal("modal-vh", `<div class="modal-box" style="max-width:600px;max-height:85vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">版本历史 · CoW 快照</div><div style="display:flex;gap:6px;"><button class="btn btn-p btn-sm" id="vh-manual" type="button" data-vh-act="manual">手动快照</button><button class="btn btn-o btn-sm" id="vh-close" type="button" data-action="close-modal">关闭</button></div></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><input class="input" id="vh-search" placeholder="按原因或版本号筛选快照..." /><div id="vh-body" style="display:flex;flex-direction:column;gap:8px;"></div></div></div>`);
+    modal = makeModal("modal-vh", `<div class="modal-box" style="max-width:600px;max-height:85vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">版本历史 · 存档回退</div><div style="display:flex;gap:6px;"><button class="btn btn-p btn-sm" id="vh-manual" type="button" data-vh-act="manual">存一份当前档</button><button class="btn btn-o btn-sm" id="vh-close" type="button" data-action="close-modal">关闭</button></div></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><input class="input" id="vh-search" placeholder="按备注或版本号筛选存档..." /><div id="vh-body" style="display:flex;flex-direction:column;gap:8px;"></div></div></div>`);
     cmpModal = makeModal("modal-vh-cmp", `<div class="modal-box" style="max-width:640px;max-height:85vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title" id="vhc-title">版本差异对比</div><div style="display:flex;gap:6px;"><button class="btn btn-p btn-sm" id="vhc-restore" type="button">按字段回滚</button><button class="btn btn-o btn-sm" id="vhc-close" type="button" data-action="close-modal">关闭</button></div></div><div class="modal-body" id="vhc-body" style="display:flex;flex-direction:column;gap:8px;overflow-y:auto;"></div></div>`);
     rstModal = makeModal("modal-vh-rst", `<div class="modal-box" style="max-width:520px;max-height:82vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">按字段选择性回滚</div><button class="btn btn-o btn-sm" id="vhr-cancel" type="button" data-action="close-modal">取消</button></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div style="font-size:12px;color:var(--tx2);">勾选需要从该快照恢复的字段（未勾选字段保持当前内容不变，回滚不产生冗余快照）：</div><div id="vhr-body" style="display:flex;flex-direction:column;gap:6px;"></div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;"><button class="btn btn-p btn-sm" id="vhr-confirm" type="button">确认回滚选中字段</button></div></div></div>`);
 
@@ -8578,7 +8619,7 @@ function mountFulltextSearch({ kernel, ui, store }) {
     modal.className = "modal-backdrop";
     modal.id = "modal-fs";
     modal.setAttribute("role", "dialog");
-    modal.innerHTML = `<div class="modal-box" style="max-width:600px;max-height:85vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">全文搜索（增量倒排索引 · 含世界书 / 正则 / 作者注释）</div><button class="btn btn-o btn-sm" type="button" data-action="close-modal">关闭</button></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div style="display:flex;gap:8px;"><input class="input" id="fs-input" placeholder="输入关键词或正则（实时搜索）..." style="flex:1;min-width:0;" /><button class="btn btn-p btn-sm" id="fs-go" type="button" style="flex-shrink:0;">搜索</button></div><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><div style="display:flex;gap:6px;"><button class="btn btn-sm btn-p" id="fs-sc-cur" type="button">当前角色</button><button class="btn btn-sm btn-o" id="fs-sc-all" type="button">全部角色</button></div><div style="display:flex;gap:6px;"><button class="btn btn-sm btn-p" id="fs-m-txt" type="button">文本</button><button class="btn btn-sm btn-o" id="fs-m-rx" type="button">正则</button></div></div><div id="fs-hist" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;"></div><div id="fs-results" style="display:flex;flex-direction:column;gap:8px;"></div></div></div>`;
+    modal.innerHTML = `<div class="modal-box" style="max-width:600px;max-height:85vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">全卡搜索（含人设 / 世界书 / 正则 / 作者注释）</div><button class="btn btn-o btn-sm" type="button" data-action="close-modal">关闭</button></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div style="display:flex;gap:8px;"><input class="input" id="fs-input" placeholder="输入关键词或正则（实时查找）..." style="flex:1;min-width:0;" /><button class="btn btn-p btn-sm" id="fs-go" type="button" style="flex-shrink:0;">搜索</button></div><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><div style="display:flex;gap:6px;"><button class="btn btn-sm btn-p" id="fs-sc-cur" type="button">当前角色</button><button class="btn btn-sm btn-o" id="fs-sc-all" type="button">全部角色</button></div><div style="display:flex;gap:6px;"><button class="btn btn-sm btn-p" id="fs-m-txt" type="button">文本</button><button class="btn btn-sm btn-o" id="fs-m-rx" type="button">正则</button></div></div><div id="fs-hist" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;"></div><div id="fs-results" style="display:flex;flex-direction:column;gap:8px;"></div></div></div>`;
     document.body.appendChild(modal);
     const inp = modal.querySelector("#fs-input");
     const syncBtns = () => {
@@ -9318,10 +9359,10 @@ exports.createFieldEnhancePreviewFeature = createFieldEnhancePreviewFeature; exp
 39: function(exports, __req) {
 /* src/features/worldbook-regex-ai.js */
 const { esc } = __req(12);
-const { extractBalancedJson } = __req(11);
+const { extractBalancedJson, fixAndParse } = __req(11);
 const { buildWorldbookSplitSystemPrompt, buildRegexGenSystemPrompt } = __req(26);
 const { normalizeRegexScript } = __req(7);
-const { normalizeUiTemplate } = __req(9);
+const { normalizeUiTemplate, scanUiTemplateVariables } = __req(9);
 const { renderUiTemplateString, wrapSandboxPreviewHtml } = __req(31);
 
 function downloadWiRxJson(filename, obj) {
@@ -9534,20 +9575,86 @@ function mountWorldbookRegexAi({ kernel, ui, store }) {
           ],
         });
         const html = String(resp.output || resp.text || "").trim().replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/i, "");
-        const item = normalizeUiTemplate({ id: `ui_${Date.now()}`, name: userPrompt ? userPrompt.slice(0, 18) : "AI 状态栏模板", htmlTemplate: html, description: "AI 生成", enabled: true });
-        await store.mutateActiveCard(
-          [{ type: "ui_template", action: "add", template: item }],
-          { reason: "ai-gen-ui", toastMsg: "已生成并添加 UI 模板", targetCardId: card.id }
-        );
+        if (activeMode === "diff" && existing && Number.isInteger(targetIdx) && targetIdx >= 0) {
+          await store.mutateActiveCard(
+            [{ type: "ui_template", action: "update", index: targetIdx, template: { htmlTemplate: html } }],
+            { reason: "ai-diff-ui", toastMsg: `已更新模板「${existing.name || `#${targetIdx + 1}`}」`, targetCardId: card.id }
+          );
+        } else {
+          const item = normalizeUiTemplate({ id: `ui_${Date.now()}`, name: userPrompt ? userPrompt.slice(0, 18) : "AI 状态栏模板", htmlTemplate: html, description: "AI 生成", enabled: true });
+          await store.mutateActiveCard(
+            [{ type: "ui_template", action: "add", template: item }],
+            { reason: "ai-gen-ui", toastMsg: "已生成并添加 UI 模板", targetCardId: card.id }
+          );
+        }
       } catch (err) { ui.toast("UI 生成失败：" + err.message, "err"); }
     },
-    "ui-analyze-now": () => {
-      const vars = [...new Set([...(g("ui-e-html")?.value || "").matchAll(/\{\{([^}]+)\}\}/g)].map((m) => m[1].trim()))];
-      ui.toast(vars.length ? `检测到 ${vars.length} 个模板变量：${vars.join(", ")}` : "未检测到 {{...}} 模板变量");
+    "ui-analyze-now": async () => {
+      const card = ui.getActiveCard();
+      if (!card || !store) return;
+      const tpls = Array.isArray(card.data.uiTemplates) ? card.data.uiTemplates : [];
+      const enabledIndices = tpls.map((t, idx) => (t && t.enabled !== false ? idx : -1)).filter((idx) => idx >= 0);
+      if (!enabledIndices.length) return ui.toast("当前角色没有启用的 UI 模板", "err");
+      const statusEl = g("ui-analyze-status");
+      const pickedModel = g("ui-analyze-model")?.value?.trim() || undefined;
+      if (statusEl) statusEl.textContent = "正在根据当前角色设定与开场白刷新模板变量...";
+      try {
+        const ops = [];
+        for (const idx of enabledIndices) {
+          const tpl = tpls[idx];
+          const detectedKeys = scanUiTemplateVariables(tpl.htmlTemplate || tpl.html || "");
+          const seedObj = {
+            ...(Object.fromEntries(detectedKeys.map((k) => [k, ""]))),
+            ...(tpl.initialVariableState || {}),
+            ...(tpl.variableState || {}),
+          };
+          const schemaTxt = typeof tpl.variableSchema === "string" ? tpl.variableSchema : JSON.stringify(tpl.variableSchema || "");
+          const resp = await kernel.ai.invoke({
+            stream: false,
+            ...(pickedModel ? { model: pickedModel } : {}),
+            messages: [
+              {
+                role: "system",
+                content: "你是角色卡 UI 模板变量刷新器。根据给定的角色设定、场景和开场白，生成或更新当前变量 JSON 对象。只输出一个合法 JSON 对象，不要附加 Markdown 围栏或任何解释。",
+              },
+              {
+                role: "user",
+                content: `角色名：${card.data.name || "未命名"}\n角色描述：${String(card.data.description || "").slice(0, 800)}\n场景：${String(card.data.scenario || "").slice(0, 500)}\n开场白：${String(card.data.first_mes || "").slice(0, 900)}\n\n当前模板变量 JSON：\n${JSON.stringify(seedObj, null, 2)}${schemaTxt ? `\n\n变量说明：\n${schemaTxt.slice(0, 600)}` : ""}`,
+              },
+            ],
+          });
+          const rawTxt = String(resp.output || resp.text || "").replace(/<\/?ui_template_updates[^>]*>/gi, "").trim();
+          const parsedVars = fixAndParse(rawTxt);
+          if (parsedVars && typeof parsedVars === "object" && !Array.isArray(parsedVars)) {
+            ops.push({ type: "ui_template", action: "update", index: idx, template: { variableState: parsedVars } });
+          }
+        }
+        if (!ops.length) throw new Error("未解析出有效的变量 JSON 对象");
+        await store.mutateActiveCard(ops, { reason: "ui-analyze-vars", skipSnapshot: true });
+        if (statusEl) statusEl.textContent = `已刷新 ${ops.length} 个模板的当前变量（点击「渲染当前变量」查看效果）`;
+        ui.toast(`已刷新 ${ops.length} 个 UI 模板变量`, "success");
+      } catch (err) {
+        if (statusEl) statusEl.textContent = `变量刷新失败：${err.message}`;
+        ui.toast(`变量刷新失败：${err.message}`, "err");
+      }
     },
     "ui-autofill-vars": () => {
-      if (g("ui-e-vars")) g("ui-e-vars").value = JSON.stringify({ char: ui.getActiveCard()?.data?.name || "角色", user: "旅行者", hp: 100, mood: "平静" }, null, 2);
-      ui.toast("已自动填充示例预览变量");
+      const html = g("ui-e-html")?.value || "";
+      const keys = scanUiTemplateVariables(html).filter((k) => !k.startsWith("@") && k !== "this");
+      let curVars = {};
+      try {
+        const parsed = JSON.parse(g("ui-e-vars")?.value?.trim() || "{}");
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) curVars = parsed;
+      } catch {}
+      const merged = { ...curVars };
+      for (const k of keys) {
+        if (merged[k] === undefined) {
+          merged[k] = k === "char" || k === "name" ? (ui.getActiveCard()?.data?.name || "角色") : k === "user" ? "旅行者" : "";
+        }
+      }
+      if (g("ui-e-vars")) g("ui-e-vars").value = JSON.stringify(merged, null, 2);
+      if (g("ui-e-var-count")) g("ui-e-var-count").textContent = `${Object.keys(merged).length} 个变量`;
+      ui.toast(keys.length ? `已从模板识别并补齐 ${keys.length} 个变量` : "模板中未发现 {{变量}} 占位符，已保留现有 JSON");
     },
     "preview-ui": openLiveUiPreview,
     "ui-render-current": openLiveUiPreview,
@@ -9762,7 +9869,7 @@ function mountAvatarSeedGallery({ kernel, ui, store }) {
       e.target.value = "";
       await loadData();
       await renderGallery();
-      ui.toast(`已入库 ${files.length} 张图片至本地 CAS 缓存`);
+      ui.toast(`已收藏 ${files.length} 张图片到本地画廊`);
     });
     ahModal.addEventListener("click", async (e) => {
       if (e.target.id === "ah-close") return revokeObjUrls();
@@ -9790,7 +9897,7 @@ function mountAvatarSeedGallery({ kernel, ui, store }) {
         await naiCache.put({ bytes, mime, cardId: card?.id || "", cardName: card?.data?.name || "未命名", source: "manual", fav: true, params: { seed: String(document.getElementById("s-nai-seed")?.value || "") } });
         await loadData();
         await renderGallery();
-        return ui.toast("已将当前头像以 CAS 二进制写入画廊缓存");
+        return ui.toast("已将当前头像收藏至画廊");
       }
       const actBtn = e.target.closest("[data-ah-act]");
       const item = actBtn && gallery.find((x) => x.id === actBtn.dataset.id);
@@ -9854,7 +9961,7 @@ function mountAvatarSeedGallery({ kernel, ui, store }) {
     ahModal.querySelectorAll("[data-ah-f]").forEach((b) => { const on = b.dataset.ahF === filter; b.classList.toggle("btn-p", on); b.classList.toggle("btn-o", !on); });
     const list = gallery.filter((x) => (filter !== "nai" || x.source === "nai-cache") && (filter !== "cur" || x.cardId === curId) && (filter !== "fav" || x.fav) && (!searchQ || `${x.cardName || ""} ${x.prompt || ""} ${x.seed || ""} ${x.model || ""}`.toLowerCase().includes(searchQ)));
     const grid = ahModal.querySelector("#ah-grid");
-    if (!list.length) { grid.innerHTML = '<div style="grid-column:1/-1;padding:20px;text-align:center;color:var(--tx3);font-size:13px;">画廊暂无匹配图片。NAI 生图后会自动写入本地 CAS 缓存，同 Prompt + Seed 命中直接 0 额度秒出。</div>'; return; }
+    if (!list.length) { grid.innerHTML = '<div style="grid-column:1/-1;padding:20px;text-align:center;color:var(--tx3);font-size:13px;">画廊暂无匹配图片。生图后会自动保存到本地画廊，相同提示词与种子可直接复用免扣额度。</div>'; return; }
     const cards = [];
     for (const it of list) {
       const bytes = await naiCache.readBytes(it);
@@ -10216,14 +10323,22 @@ function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, store }
         extModel.value = extSaved.model || "";
         extModel.addEventListener("change", saveExt);
       }
-      const imgPrefs = (await kernel.kv.get("img_prefs", "ui")) || { profName: "", profArtist: "", proxy: false, rerollTop: false, fileUploadBtn: false };
+      const imgPrefs = (await kernel.kv.get("img_prefs", "ui")) || { profName: "", profArtist: "", proxy: false, rerollTop: false, fileUploadBtn: true };
       const saveImg = () => kernel.kv.set("img_prefs", "ui", imgPrefs);
-      for (const [id, k, isChk, msg] of [["s-prof-name", "profName", false], ["s-prof-artist", "profArtist", false], ["s-img-proxy", "proxy", true, (v) => v ? "已启用图片代理模式" : "已关闭图片代理模式"], ["s-reroll-btn-top", "rerollTop", true], ["s-file-upload-button", "fileUploadBtn", true]]) {
+      const syncKuButton = () => {
+        const kuBtn = byId("btn-ku"), uploadOn = imgPrefs.fileUploadBtn !== false;
+        if (!kuBtn) return;
+        kuBtn.textContent = uploadOn ? "导" : "词";
+        kuBtn.title = uploadOn ? "导入角色卡" : "提示词调试器";
+        kuBtn.setAttribute("aria-label", kuBtn.title);
+      };
+      for (const [id, k, isChk, msg] of [["s-prof-name", "profName", false], ["s-prof-artist", "profArtist", false], ["s-img-proxy", "proxy", true, (v) => v ? "已启用图片代理模式" : "已关闭图片代理模式"], ["s-reroll-btn-top", "rerollTop", true], ["s-file-upload-button", "fileUploadBtn", true, (v) => v ? "主输入栏按钮已切换为导入角色卡" : "主输入栏按钮已切换为提示词调试器"]]) {
         const el = byId(id);
         if (!el) continue;
-        if (isChk) el.checked = !!imgPrefs[k]; else el.value = imgPrefs[k] || "";
-        el.addEventListener("change", (ev) => { imgPrefs[k] = isChk ? ev.target.checked : ev.target.value; saveImg(); if (msg) ui.toast(msg(imgPrefs[k])); });
+        if (isChk) el.checked = k === "fileUploadBtn" ? imgPrefs[k] !== false : !!imgPrefs[k]; else el.value = imgPrefs[k] || "";
+        el.addEventListener("change", (ev) => { imgPrefs[k] = isChk ? ev.target.checked : ev.target.value; if (k === "fileUploadBtn") syncKuButton(); saveImg(); if (msg) ui.toast(msg(imgPrefs[k])); });
       }
+      syncKuButton();
       const uiAi = (await kernel.kv.get("ui_tpl_ai", "prefs")) || { analyzeEnabled: false, analyzeModel: "", prompt: "", sourceHtml: "" };
       const saveUiAi = () => kernel.kv.set("ui_tpl_ai", "prefs", uiAi);
       for (const [id, k, evName, isChk] of [["ui-prompt", "prompt", "input", false], ["ui-source-html", "sourceHtml", "input", false], ["ui-analyze-enabled", "analyzeEnabled", "change", true], ["ui-analyze-model", "analyzeModel", "change", false]]) {
