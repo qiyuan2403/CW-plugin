@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { createKernel } from "../src/kernel/index.js";
 import { createPluginHost } from "../src/runtime/plugin-host.js";
 import { migrateLegacyPayload } from "../src/storage/legacy-mount.js";
-import { activateHarnessPlugin } from "../src/plugins/harness-agent/index.js";
+import { createProductionIdealCore } from "../CW-plugin/src/pi-harness/core.js";
+import { pruneForLlm } from "../CW-plugin/src/pi-harness/primitives.js";
 
 test("Kernel CRUD, optimistic rev lock, CAS blob dedup, and CoW rollback", async () => {
   const kernel = createKernel();
@@ -65,35 +66,35 @@ test("Imperative Plugin Host handle cleanup + Pi Harness steering & context prun
     worldInfo: [{ comment: "王都", keys: ["王都", "城堡"], content: "A".repeat(1200) }],
   });
 
-  host.register("harness-agent", activateHarnessPlugin);
-  const harness = await host.activate("harness-agent");
-  assert.equal(host.status("harness-agent").active, true);
-  assert.equal(host.status("harness-agent").handles, 1);
-
-  harness.steer("改成更克制的冷峻文风");
-  const step1 = await harness.runStep({
-    cardId: card.id,
-    toolName: "search_worldbook",
-    args: { keyword: "王都" },
+  host.register("pi-core-test", (ctx) => {
+    ctx.on("card:committed", () => {});
+    const core = createProductionIdealCore(ctx);
+    core.state.cardId = card.id;
+    core.state.card = card;
+    return core;
   });
-  assert.equal(step1.result.count, 1);
-  assert.match(step1.result.entries[0].content, /pruned/);
-  assert.equal(step1.steered.length, 1);
-  assert.equal(step1.steered[0].message, "改成更克制的冷峻文风");
+  const core = await host.activate("pi-core-test");
+  assert.equal(host.status("pi-core-test").active, true);
+  assert.equal(host.status("pi-core-test").handles, 1);
 
-  const step2 = await harness.runStep({
-    cardId: card.id,
-    toolName: "patch_card",
-    args: {
-      expectedRev: card.rev,
-      ops: [{ op: "replace_text", field: "description", find: "第二段设定", replace: "冷静克制的第二段设定" }],
-    },
+  core.state.steeringQueue.push("改成更克制的冷峻文风");
+  const wbRes = await core.tools.read_slice({ target: "worldbook", keyword: "王都" });
+  assert.equal(wbRes.ok, true);
+  assert.equal(wbRes.count, 1);
+  assert.match(pruneForLlm(card.data.worldInfo[0].content, 400), /已截断/);
+  assert.equal(core.state.steeringQueue.length, 1);
+
+  const patchRes = await core.tools.stage_patch({
+    patches: [{ type: "field", field: "description", find: "第二段设定", replace: "冷静克制的第二段设定" }],
   });
-  assert.equal(step2.result.ok, true);
+  assert.equal(patchRes.ok, true);
+  const applyRes = await core.tools.apply_staged_patches({ batchId: patchRes.batchId });
+  assert.equal(applyRes.ok, true);
+  assert.match((await kernel.cards.read(card.id)).data.description, /冷静克制的第二段设定/);
 
-  host.deactivate("harness-agent");
-  assert.equal(host.status("harness-agent").active, false);
-  assert.equal(host.status("harness-agent").handles, 0);
+  host.deactivate("pi-core-test");
+  assert.equal(host.status("pi-core-test").active, false);
+  assert.equal(host.status("pi-core-test").handles, 0);
 });
 
 test("Read-only Legacy Migration Driver migrates characters and snapshots safely", async () => {

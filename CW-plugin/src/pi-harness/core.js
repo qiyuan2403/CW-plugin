@@ -850,6 +850,8 @@ function createProductionIdealCore(ctx, hooks = {}) {
     } catch { summary = turns.slice(-6).map((n) => `• [${n.role}] ${ellipsize(n.text, 120)}`).join("\n"); }
     const card = await resolveCard(runCtx, { bypassCache: true });
     const notes = [], pendingStaged = getCardStaged(card?.id || state.cardId), ops = extractCompactionOps(path), invariants = buildStructuredInvariants(card);
+    const steerNotes = path.slice(lastCompact + 1).filter((n) => n.role === "user" && /^\[Steering\]/i.test(String(n.text || ""))).slice(-5).map((n) => ellipsize(n.text, 160));
+    if (steerNotes.length) notes.push(`作者纠偏约束：${steerNotes.join(" | ")}`);
     if (pendingStaged.length) notes.push(`待审阅暂存修改：${pendingStaged.length} 项 (${pendingStaged.map((p) => p.label).join("、")})`);
     if (state.planSteps.length) notes.push(`进行中计划：${state.planSteps.filter((s) => s.status !== "completed").map((s) => s.step).join(" → ")}`);
     if (ops.readTargets.length) notes.push(`已读目标：${ops.readTargets.join("、")}`);
@@ -1237,7 +1239,6 @@ function createProductionIdealCore(ctx, hooks = {}) {
 
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { createProductionIdealCore, renderMarkdown, IncrementalMarkdownStream, myersLineDiff, flexFind, estTokens, PI_OPENAI_TOOLS };
-  return;
 }
 
 export {

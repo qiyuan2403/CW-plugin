@@ -14,9 +14,15 @@ const globalScope = typeof window !== "undefined" ? window : globalThis;
 // ============================================================================
 // LAYER 5: FLAT DEPTH-1 MOBILE WORKBENCH UI (CWPluginHost)
 // ============================================================================
-if (!globalScope.CWPluginHost) throw new Error("CWPluginHost not found");
+if (!globalScope.CWPluginHost) {
+  if (typeof module !== "undefined" && module.exports) {
+    // Allow CommonJS unit-test inspection without a live browser CWPluginHost
+  } else {
+    throw new Error("CWPluginHost not found");
+  }
+}
 
-globalScope.CWPluginHost.register("pi-harness", function activatePiAgentV41(ctx) {
+globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx) {
   const SLASH_COMMANDS = [
     { cmd: "new", run: "/new", desc: "开启全新独立会话" },
     { cmd: "model", insert: "/model ", desc: "查看或切换模型与能力参数" },

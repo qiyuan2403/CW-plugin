@@ -8,7 +8,8 @@ import { fixAndParse, flexMatch, applyDiffsToCharacter } from "../src/kernel/pat
 import { normalizeRegexScript, applySafeRegex } from "../src/kernel/compat/regex.js";
 import { splitThinkOutput } from "../src/runtime/ai-driver.js";
 import { createNaiCache } from "../src/features/nai-cache.js";
-import { createPiHarnessEngine, parseAgentResponse } from "../src/plugins/pi-harness-core.js";
+import { createProductionIdealCore } from "../CW-plugin/src/pi-harness/core.js";
+import { extractBalancedJsonObject } from "../CW-plugin/src/pi-harness/primitives.js";
 import { renderUiTemplateString } from "../src/features/ui-template-engine.js";
 import { splitAllowedExtensions } from "../src/kernel/integrity-gate.js";
 import { highlightSearchSnippet } from "../src/features/fulltext-search.js";
@@ -115,47 +116,59 @@ test("V41-06: nai-cache serializes concurrent puts (zero lost updates) & true sa
   assert.ok(prompts.has("p1") && prompts.has("p3") && !prompts.has("p2"));
 });
 
-test("V41-07: PiHarnessEngine isolates throwing tools & always emits turn_end/agent_end on aiInvoke error", async () => {
-  const events = [];
+test("V41-07: Production Pi core isolates throwing tools & yields error/idle status cleanly on aiInvoke error", async () => {
   let step = 0;
-  const engine = createPiHarnessEngine({
-    tools: { boom: { readOnly: true, execute: async () => { throw new Error("disk full"); } } },
-    aiInvoke: async () => {
+  const kernel = createKernel({
+    storage: createMemoryStorageHAL(),
+    aiDriver: async () => {
       step += 1;
-      if (step === 1) return { output: JSON.stringify({ tool: "boom", args: {} }) };
-      return { output: JSON.stringify({ tool: "done", args: { summary: "recovered" } }) };
+      if (step === 1) {
+        return {
+          output: "", think: "",
+          toolCalls: [{ id: "b1", name: "nonexistent_tool", args: {} }],
+          finishReason: "tool_calls", streamCompleted: true,
+        };
+      }
+      return { output: "recovered", think: "", toolCalls: [], finishReason: "stop", streamCompleted: true };
     },
-    onEvent: (e) => events.push(e.type),
   });
-  const res = await engine.runTurn({ messages: [{ role: "user", content: "go" }] });
-  assert.equal(res.status, "completed");
-  assert.equal(res.summary, "recovered");
-  assert.ok(events.includes("tool_execution_end"));
-  assert.ok(events.includes("turn_end"));
-  assert.ok(events.includes("agent_end"));
+  const card = await kernel.cards.create({ name: "ErrTest" });
+  const host = createPluginHost(kernel);
+  let core = null;
+  host.register("pi-err", (ctx) => { core = createProductionIdealCore(ctx); core.state.cardId = card.id; core.state.card = card; return core; });
+  await host.activate("pi-err");
+  core.store.sessions = [{ id: "s_e", title: "err", cardId: card.id, projectId: "default", updatedAt: Date.now(), messageCount: 1 }];
+  core.store.activeSessionId = "s_e";
+  await core.store.loadTree("s_e", "ErrTest");
 
-  // aiInvoke throwing must still emit turn_end & agent_end
+  const evs = [];
+  for await (const ev of core.runTurnStream("go")) evs.push(ev);
+  assert.ok(evs.some((e) => e.type === "done" && e.node?.text === "recovered"));
+  assert.equal(core.state.running, false);
+
+  // aiDriver throwing must emit error event and reset running=false
+  const k2 = createKernel({ storage: createMemoryStorageHAL(), aiDriver: async () => { throw new Error("network down"); } });
+  const h2 = createPluginHost(k2);
+  let core2 = null;
+  h2.register("pi-err2", (ctx) => { core2 = createProductionIdealCore(ctx); return core2; });
+  await h2.activate("pi-err2");
+  core2.store.sessions = [{ id: "s_e2", title: "err2", cardId: null, projectId: "default", updatedAt: Date.now(), messageCount: 1 }];
+  core2.store.activeSessionId = "s_e2";
+  await core2.store.loadTree("s_e2", "");
   const errEvents = [];
-  const engine2 = createPiHarnessEngine({
-    tools: {},
-    aiInvoke: async () => { throw new Error("network down"); },
-    onEvent: (e) => errEvents.push(e),
-  });
-  await assert.rejects(() => engine2.runTurn({ messages: [] }), /network down/);
-  assert.ok(errEvents.some((e) => e.type === "turn_end" && e.status === "error"));
-  assert.ok(errEvents.some((e) => e.type === "agent_end" && e.status === "error"));
+  for await (const ev of core2.runTurnStream("go")) errEvents.push(ev);
+  assert.ok(errEvents.some((e) => e.type === "error" && /network down/.test(e.error?.message || "")));
+  assert.equal(core2.state.running, false);
 });
 
-test("V41-08: fixAndParse & parseAgentResponse extract valid JSON despite stray braces in prose", () => {
+test("V41-08: fixAndParse & extractBalancedJsonObject extract valid JSON despite stray braces in prose", () => {
   const raw = 'Updating {name} now: {"tool":"read_card","args":{"id":"1"}} trailing {note}';
   const parsed = fixAndParse(raw);
   assert.equal(parsed.tool, "read_card");
   assert.equal(parsed.args.id, "1");
-  const agent = parseAgentResponse(raw);
-  assert.equal(agent.kind, "tool_calls");
-  assert.equal(agent.calls[0].tool, "read_card");
-  // Malformed empty tool_calls array falls back to text
-  assert.equal(parseAgentResponse('{"tool_calls":[{}]}').kind, "text");
+  const bal = extractBalancedJsonObject(raw);
+  assert.equal(bal.tool, "read_card");
+  assert.deepEqual(extractBalancedJsonObject('{"tool_calls":[{}]}'), { tool_calls: [{}] });
 });
 
 test("V41-09: Kernel patch rejects unsafe fields & unsupported ops; cards.remove emits outside lock", async () => {

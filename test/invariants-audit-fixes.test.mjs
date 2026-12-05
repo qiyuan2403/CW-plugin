@@ -17,8 +17,8 @@ import { assembleCardPromptStack } from "../src/kernel/card-verifier.js";
 import { signal, computed, effect } from "../src/runtime/signal.js";
 import { splitThinkOutput, createOpenAiDriver } from "../src/runtime/ai-driver.js";
 import { createPluginHost } from "../src/runtime/plugin-host.js";
-import { createPiHarnessEngine } from "../src/plugins/pi-harness-core.js";
-import { activateHarnessPlugin } from "../src/plugins/harness-agent/index.js";
+import { createProductionIdealCore } from "../CW-plugin/src/pi-harness/core.js";
+import { pruneForLlm } from "../CW-plugin/src/pi-harness/primitives.js";
 import { createNaiCache, computeNaiCacheKey } from "../src/features/nai-cache.js";
 import { getUiTemplateValue, wrapSandboxPreviewHtml } from "../src/features/ui-template-engine.js";
 import { resolveMacros } from "../src/features/prompt-lab.js";
@@ -208,30 +208,16 @@ test("Audit-M2: Signal dynamic cycle & error recovery, AI driver CoT/stream, Plu
   host.registerSandboxed("sb.freeze", `if (!Object.isFrozen(cw.cards)) throw new Error("NOT_FROZEN");`);
   await host.activate("sb.freeze");
 
-  // PiHarnessEngine RAW barrier + terminate on single call + prototype tool guard
-  const trace = [];
-  const engine = createPiHarnessEngine({
-    tools: {
-      r1: { readOnly: true, execute: async () => { trace.push("r1"); return { ok: true }; } },
-      w1: { readOnly: false, execute: async () => { trace.push("w1"); return { ok: true }; } },
-      r2: { readOnly: true, execute: async () => { trace.push("r2"); return { ok: true }; } },
-    },
-    aiInvoke: async () => ({ output: '{"tool":"done","args":{"summary":"ok"}}' }),
-  });
-  await engine.executeBatch([{ tool: "r1", args: {} }, { tool: "w1", args: {} }, { tool: "r2", args: {} }]);
-  assert.deepEqual(trace, ["r1", "w1", "r2"]);
-  const protoRes = await engine.executeBatch([{ tool: "toString", args: {} }]);
-  assert.match(protoRes[0].result.error, /UNKNOWN_TOOL/);
-
-  // harness-agent pruneToolOutput(maxChars < 4) & cardId hijack protection
+  // Production Pi Core prototype tool guard & scoped runCtx.cardId isolation
   const card = await kernel.cards.create({ name: "Target" });
   const other = await kernel.cards.create({ name: "Other" });
-  let hExp = null;
-  host.register("harness", (ctx) => { hExp = activateHarnessPlugin(ctx); return hExp; });
-  await host.activate("harness");
-  assert.ok(hExp.pruneToolOutput("abcdef", 2).length < 40);
-  const stepRes = await hExp.runStep({ cardId: card.id, toolName: "read_card", args: { cardId: other.id, field: "name" } });
-  assert.equal(stepRes.result.value, "Target");
+  let piCore = null;
+  host.register("pi-audit", (ctx) => { piCore = createProductionIdealCore(ctx); piCore.state.cardId = other.id; piCore.state.card = other; return piCore; });
+  await host.activate("pi-audit");
+  assert.equal(Object.prototype.hasOwnProperty.call(piCore.tools, "toString"), false);
+  assert.ok(pruneForLlm("abcdef", 2).length < 40);
+  const scopedRead = await piCore.tools.read_slice({ target: "field", field: "name" }, { cardId: card.id });
+  assert.equal(scopedRead.content, "Target");
 });
 
 test("Audit-M3 & M4: NAI cache seed=0/LRU/scale=0, UI template ../ scope & last </body>, PromptLab single-pass/proto, Plugin static checks", async () => {
