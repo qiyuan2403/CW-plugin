@@ -37,5 +37,7 @@ export function createEventBus() {
     return cur;
   }
 
-  return Object.freeze({ on, emit, addHook, registerHook: addHook, runHooks });
+  const hasHooks = (name) => (hooks.get(name)?.length || 0) > 0;
+
+  return Object.freeze({ on, emit, addHook, registerHook: addHook, hasHooks, runHooks });
 }

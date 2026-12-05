@@ -147,7 +147,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
     agentsScope: "card", agentsGlobal: "", agentsNs: "", agentsCard: "",
     agentsDraftGlobal: "", agentsDraftNs: "", agentsDraftCard: "", inputDraft: "",
     lastIsDesktop: typeof window !== "undefined" ? window.innerWidth >= 860 : true,
-    aiMutating: false, lastKnownData: null, recentTools: [],
+    aiMutating: false, recentTools: [],
     approvalMode: "auto-edit", verifyProfile: "rphub", toolExecutionMode: "parallel", queueMode: "all",
     planSteps: [], planCollapsed: false, pendingAsk: null, askDraft: {}, pendingBranchSync: null,
     slashMenuOpen: false, slashMenuIdx: 0, atMenuOpen: false, atMenuIdx: 0, nativeToolsUnsupported: false,
@@ -176,7 +176,6 @@ function createProductionIdealCore(ctx, hooks = {}) {
     if (card && (!runCtx || targetCid === state.cardId)) {
       state.cardId = card.id;
       state.card = card;
-      state.lastKnownData = structuredClone(card.data);
     }
     return card;
   }
@@ -514,9 +513,9 @@ function createProductionIdealCore(ctx, hooks = {}) {
         state.lastSnapId = (await ctx.snapshots.create(card.id, "pi-before-stage-apply"))?.id || null;
         const appliedBatches = new Set(picked.map((p) => p.batchId).filter(Boolean));
         const nextData = applyPatchListToCardData(card.data, picked);
-        const updated = await ctx.cards.commit(card.id, card.rev, nextData, { reason: "harness-agent:stage-apply", skipSnapshot: true });
+        const updated = await ctx.cards.commit(card.id, card.rev, nextData, { reason: "harness-agent:stage-apply", actor: "plugin:pi-harness", skipSnapshot: true });
         runCtx?._stepReadCache?.clear();
-        if (card.id === state.cardId) { state.card = updated; state.lastKnownData = structuredClone(updated.data); }
+        if (card.id === state.cardId) state.card = updated;
         tokenTracker.invalidate();
         const appliedIds = new Set(picked.map((p) => p.id));
         setCardStaged(stagedList.filter((p) => !appliedIds.has(p.id)), card.id);
@@ -607,9 +606,9 @@ function createProductionIdealCore(ctx, hooks = {}) {
       if (!card || !target) return { ok: false, error: "NO_SNAPSHOT_AVAILABLE" };
       state.aiMutating = true;
       try {
-        const restored = await ctx.snapshots.rollback(card.id, target);
+        const restored = await ctx.snapshots.rollback(card.id, target, { actor: "plugin:pi-harness" });
         runCtx?._stepReadCache?.clear();
-        if (card.id === state.cardId) { state.card = restored; state.lastKnownData = structuredClone(restored.data); }
+        if (card.id === state.cardId) state.card = restored;
         tokenTracker.invalidate();
         recordToolActivity("card.rollback", `已回滚至 v${restored.rev}`);
         return { ok: true, rev: restored.rev, snapshotId: target };

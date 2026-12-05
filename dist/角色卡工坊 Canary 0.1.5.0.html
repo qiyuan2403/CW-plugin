@@ -1508,7 +1508,9 @@ function createEventBus() {
     return cur;
   }
 
-  return Object.freeze({ on, emit, addHook, registerHook: addHook, runHooks });
+  const hasHooks = (name) => (hooks.get(name)?.length || 0) > 0;
+
+  return Object.freeze({ on, emit, addHook, registerHook: addHook, hasHooks, runHooks });
 }
 exports.createEventBus = createEventBus;
 },
@@ -3706,8 +3708,12 @@ exports.writeMerkleManifest = writeMerkleManifest; exports.hydrateMerkleManifest
 },
 18: function(exports, __req) {
 /* src/kernel/delta-store.js */
-// Fossil-style Reverse-Delta + Periodic Deflate-Raw Checkpoint Engine
-// Guarantees: 1 atomic IDB tx per commit, O(1) HEAD reads, 0 orphan chunks on delete.
+// Plain UTF-8 JSON Forward-Delta + Periodic Base Snapshot Engine (v3)
+// Guarantees:
+// 1. 1 atomic IDB tx per commit, O(1) HEAD reads, 0 orphan chunks on card delete.
+// 2. 0 seal cost on ordinary non-snapshot edits (HEAD diverges freely without touching snapshots).
+// 3. 100% human-readable UTF-8 JSON (no binary stream corruption risk) + O(<=10) targeted single-snapshot rollback.
+// 4. Full read compatibility with legacy v2 compressed reverse-delta snapshots.
 const DELTA_CHECKPOINT_EVERY = 10;
 
 const DEL_SENTINEL = "__CW_DEL__";
@@ -3724,6 +3730,70 @@ function jsonEq(a, b) {
   if (a == null || b == null || typeof a !== "object" || typeof b !== "object") return false;
   return JSON.stringify(a) === JSON.stringify(b);
 }
+function computeForwardDelta(prevData = {}, nextData = {}) {
+  const fields = {}, wi = {}, rx = {};
+  const keys = new Set([...Object.keys(prevData || {}), ...Object.keys(nextData || {})]);
+  for (const k of keys) {
+    if (k === "worldInfo" || k === "regexScripts") continue;
+    const p = prevData[k], n = nextData[k];
+    if (!jsonEq(p, n)) fields[k] = n === undefined ? DEL_SENTINEL : structuredClone(n);
+  }
+  const pWi = Array.isArray(prevData?.worldInfo) ? prevData.worldInfo : [];
+  const nWi = Array.isArray(nextData?.worldInfo) ? nextData.worldInfo : [];
+  const maxWi = Math.max(pWi.length, nWi.length);
+  for (let i = 0; i < maxWi; i++) {
+    if (!jsonEq(pWi[i], nWi[i])) wi[i] = nWi[i] === undefined ? DEL_SENTINEL : structuredClone(nWi[i]);
+  }
+  const pRx = Array.isArray(prevData?.regexScripts) ? prevData.regexScripts : [];
+  const nRx = Array.isArray(nextData?.regexScripts) ? nextData.regexScripts : [];
+  const maxRx = Math.max(pRx.length, nRx.length);
+  for (let i = 0; i < maxRx; i++) {
+    if (!jsonEq(pRx[i], nRx[i])) rx[i] = nRx[i] === undefined ? DEL_SENTINEL : structuredClone(nRx[i]);
+  }
+  return {
+    v: 3,
+    fields,
+    wi,
+    rx,
+    wiLen: nWi.length,
+    rxLen: nRx.length,
+    hasWi: Object.prototype.hasOwnProperty.call(nextData || {}, "worldInfo"),
+    hasRx: Object.prototype.hasOwnProperty.call(nextData || {}, "regexScripts"),
+  };
+}
+function applyForwardDelta(baseState = {}, delta) {
+  if (!delta) return structuredClone(baseState);
+  const out = { ...baseState };
+  for (const [k, v] of Object.entries(delta.fields || {})) {
+    if (v === DEL_SENTINEL) delete out[k];
+    else out[k] = structuredClone(v);
+  }
+  if (delta.hasWi || Object.keys(delta.wi || {}).length || (out.worldInfo?.length ?? 0) !== delta.wiLen) {
+    const srcWi = Array.isArray(out.worldInfo) ? out.worldInfo : [];
+    const arr = srcWi.slice(0, delta.wiLen);
+    for (const [idxStr, v] of Object.entries(delta.wi || {})) {
+      const i = Number(idxStr);
+      if (i < delta.wiLen && v !== DEL_SENTINEL) arr[i] = structuredClone(v);
+    }
+    out.worldInfo = arr;
+  } else if (!delta.hasWi) {
+    delete out.worldInfo;
+  }
+  if (delta.hasRx || Object.keys(delta.rx || {}).length || (out.regexScripts?.length ?? 0) !== delta.rxLen) {
+    const srcRx = Array.isArray(out.regexScripts) ? out.regexScripts : [];
+    const arr = srcRx.slice(0, delta.rxLen);
+    for (const [idxStr, v] of Object.entries(delta.rx || {})) {
+      const i = Number(idxStr);
+      if (i < delta.rxLen && v !== DEL_SENTINEL) arr[i] = structuredClone(v);
+    }
+    out.regexScripts = arr;
+  } else if (!delta.hasRx) {
+    delete out.regexScripts;
+  }
+  return out;
+}
+
+// Legacy v2 reverse-delta helpers preserved for lossless backward compatibility
 function computeReverseDelta(prevData = {}, nextData = {}) {
   const fields = {}, wi = {}, rx = {};
   const keys = new Set([...Object.keys(prevData || {}), ...Object.keys(nextData || {})]);
@@ -3734,23 +3804,16 @@ function computeReverseDelta(prevData = {}, nextData = {}) {
   }
   const pWi = Array.isArray(prevData?.worldInfo) ? prevData.worldInfo : [];
   const nWi = Array.isArray(nextData?.worldInfo) ? nextData.worldInfo : [];
-  const maxWi = Math.max(pWi.length, nWi.length);
-  for (let i = 0; i < maxWi; i++) {
+  for (let i = 0; i < Math.max(pWi.length, nWi.length); i++) {
     if (!jsonEq(pWi[i], nWi[i])) wi[i] = pWi[i] === undefined ? DEL_SENTINEL : pWi[i];
   }
   const pRx = Array.isArray(prevData?.regexScripts) ? prevData.regexScripts : [];
   const nRx = Array.isArray(nextData?.regexScripts) ? nextData.regexScripts : [];
-  const maxRx = Math.max(pRx.length, nRx.length);
-  for (let i = 0; i < maxRx; i++) {
+  for (let i = 0; i < Math.max(pRx.length, nRx.length); i++) {
     if (!jsonEq(pRx[i], nRx[i])) rx[i] = pRx[i] === undefined ? DEL_SENTINEL : pRx[i];
   }
   return {
-    v: 2,
-    fields,
-    wi,
-    rx,
-    wiLen: pWi.length,
-    rxLen: pRx.length,
+    v: 2, fields, wi, rx, wiLen: pWi.length, rxLen: pRx.length,
     hadWi: Object.prototype.hasOwnProperty.call(prevData || {}, "worldInfo"),
     hadRx: Object.prototype.hasOwnProperty.call(prevData || {}, "regexScripts"),
   };
@@ -3802,18 +3865,6 @@ async function streamTransform(bytes, StreamCtor, format = "deflate-raw") {
 }
 
 const COMPRESSION_FORMATS = ["deflate-raw", "deflate", "gzip"];
-async function compressJsonPayload(obj) {
-  const raw = new TextEncoder().encode(JSON.stringify(obj));
-  if (typeof CompressionStream === "function") {
-    for (const fmt of COMPRESSION_FORMATS) {
-      try {
-        const z = await streamTransform(raw, CompressionStream, fmt);
-        return { enc: fmt, bytes: z, rawBytes: raw.byteLength };
-      } catch {}
-    }
-  }
-  return { enc: "raw", bytes: raw, rawBytes: raw.byteLength };
-}
 async function decompressJsonPayload(payload) {
   if (!payload) return null;
   if (payload.enc === "json") return payload.value;
@@ -3827,10 +3878,11 @@ async function decompressJsonPayload(payload) {
   }
   return JSON.parse(new TextDecoder().decode(plain));
 }
-async function buildDeltaSnapshot({ id, cardId, rev, reason = "auto", avatarHash = "", prevData = null, nextData, forceCheckpoint = false, seq = 0 }) {
-  const isCheckpoint = forceCheckpoint || !prevData || (seq > 0 && seq % DELTA_CHECKPOINT_EVERY === 0);
-  const deltaPayload = prevData ? await compressJsonPayload(computeReverseDelta(prevData, nextData)) : null;
-  const checkpointPayload = isCheckpoint ? await compressJsonPayload(nextData) : null;
+function buildForwardSnapshot({ id, cardId, rev, reason = "auto", avatarHash = "", prevSnapData = null, nextData, forceBase = false, seq = 0 }) {
+  const isBase = forceBase || !prevSnapData || (seq > 0 && seq % DELTA_CHECKPOINT_EVERY === 0);
+  const basePayload = isBase ? structuredClone(nextData) : null;
+  const forwardPayload = isBase ? null : computeForwardDelta(prevSnapData, nextData);
+  const approxBytes = 96 + JSON.stringify(isBase ? basePayload : forwardPayload).length;
   return {
     id,
     cardId,
@@ -3839,61 +3891,120 @@ async function buildDeltaSnapshot({ id, cardId, rev, reason = "auto", avatarHash
     avatarHash: avatarHash || "",
     createdAt: Date.now(),
     deltaV2: {
-      v: 2,
+      v: 3,
       seq,
-      kind: isCheckpoint ? "checkpoint" : "delta",
-      delta: deltaPayload,
-      checkpoint: checkpointPayload,
+      kind: isBase ? "base" : "forward",
+      base: basePayload,
+      forward: forwardPayload,
+      approxBytes,
     },
   };
 }
-async function sealDeltaSnapshot(snap, stateData) {
-  if (!snap?.deltaV2 || snap.deltaV2.checkpoint) return snap;
-  const checkpointPayload = await compressJsonPayload(stateData);
-  return {
-    ...snap,
-    deltaV2: {
-      ...snap.deltaV2,
-      kind: "checkpoint",
-      checkpoint: checkpointPayload,
-    },
-  };
-}
-async function hydrateDeltaSnapshots(headData, rawSnapshotsDesc = []) {
-  // rawSnapshotsDesc is sorted newest-first (as returned by storage.listSnapshots)
-  const deltaItems = rawSnapshotsDesc.filter((s) => s?.deltaV2);
-  if (!deltaItems.length) return new Map();
 
-  // Sort delta chain oldest -> newest by seq (fallback rev, createdAt)
-  const asc = deltaItems.slice().sort((a, b) =>
+function sortDeltaAsc(rawSnapshots = []) {
+  return rawSnapshots.filter((s) => s?.deltaV2).slice().sort((a, b) =>
     (a.deltaV2.seq ?? 0) - (b.deltaV2.seq ?? 0) || (a.rev || 0) - (b.rev || 0) || (a.createdAt || 0) - (b.createdAt || 0)
   );
-  const hydratedById = new Map();
+}
 
-  // Walk newest -> oldest so every delta is applied at most once (O(N) total)
-  let curState = headData ? structuredClone(headData) : null;
-  for (let i = asc.length - 1; i >= 0; i--) {
-    const snap = asc[i];
-    const d2 = snap.deltaV2;
-    if (d2.checkpoint) {
-      curState = await decompressJsonPayload(d2.checkpoint);
-    } else if (curState === null) {
-      // Fallback if headData wasn't supplied and latest isn't a checkpoint
-      curState = {};
+const cloneHydratedCard = (state) => {
+  const c = { ...state };
+  if (Array.isArray(c.worldInfo)) c.worldInfo = c.worldInfo.map((x) => (x && typeof x === "object" ? { ...x } : x));
+  if (Array.isArray(c.regexScripts)) c.regexScripts = c.regexScripts.map((x) => (x && typeof x === "object" ? { ...x } : x));
+  return c;
+};
+async function hydrateSingleDeltaSnapshot(headData, rawSnapshotsDesc = [], targetSnapId) {
+  const asc = sortDeltaAsc(rawSnapshotsDesc);
+  const targetIdx = asc.findIndex((s) => s.id === targetSnapId);
+  if (targetIdx < 0) return null;
+  const targetMeta = asc[targetIdx].deltaV2;
+
+  // Fast path for v3 forward-delta chains: walk forward ONLY from nearest preceding base (<= 9 plain JSON patches, 0 gunzip)
+  if (targetMeta.v === 3) {
+    let baseIdx = targetIdx;
+    while (baseIdx >= 0 && !(asc[baseIdx].deltaV2.v === 3 && asc[baseIdx].deltaV2.kind === "base" && asc[baseIdx].deltaV2.base)) {
+      baseIdx--;
     }
-    hydratedById.set(snap.id, structuredClone(curState));
-    if (d2.delta) {
-      const revDelta = await decompressJsonPayload(d2.delta);
+    if (baseIdx >= 0) {
+      let state = structuredClone(asc[baseIdx].deltaV2.base);
+      for (let i = baseIdx + 1; i <= targetIdx; i++) {
+        const d = asc[i].deltaV2;
+        if (d.v === 3 && d.base) state = structuredClone(d.base);
+        else if (d.v === 3 && d.forward) state = applyForwardDelta(state, d.forward);
+      }
+      return structuredClone(state);
+    }
+  }
+
+  // Legacy v2 reverse-delta targeted path: start from nearest checkpoint >= targetIdx (instead of decompressing entire history)
+  let startIdx = -1;
+  for (let i = targetIdx; i < asc.length; i++) {
+    const d = asc[i].deltaV2;
+    if ((d.v === 3 && d.base) || d.checkpoint) { startIdx = i; break; }
+  }
+  let curState = startIdx >= 0
+    ? (asc[startIdx].deltaV2.v === 3 ? structuredClone(asc[startIdx].deltaV2.base) : await decompressJsonPayload(asc[startIdx].deltaV2.checkpoint))
+    : (headData ? structuredClone(headData) : {});
+  const from = startIdx >= 0 ? startIdx : asc.length - 1;
+  for (let i = from; i > targetIdx; i--) {
+    const prevD = asc[i].deltaV2;
+    if (prevD.delta) {
+      const revDelta = await decompressJsonPayload(prevD.delta);
       curState = applyReverseDelta(curState, revDelta);
     }
+  }
+  return structuredClone(curState);
+}
+async function hydrateDeltaSnapshots(headData, rawSnapshotsDesc = []) {
+  const asc = sortDeltaAsc(rawSnapshotsDesc);
+  if (!asc.length) return new Map();
+  const hydratedById = new Map();
+
+  // First pass (reverse): resolve any legacy v2 segments
+  const hasLegacyV2 = asc.some((s) => s.deltaV2?.v !== 3);
+  if (hasLegacyV2) {
+    let curRev = headData ? structuredClone(headData) : null;
+    for (let i = asc.length - 1; i >= 0; i--) {
+      const snap = asc[i], d2 = snap.deltaV2;
+      if (d2.v === 3) {
+        if (d2.base) curRev = structuredClone(d2.base);
+        continue;
+      }
+      if (d2.checkpoint) curRev = await decompressJsonPayload(d2.checkpoint);
+      else if (curRev === null) curRev = {};
+      hydratedById.set(snap.id, structuredClone(curRev));
+      if (d2.delta) curRev = applyReverseDelta(curRev, await decompressJsonPayload(d2.delta));
+    }
+  }
+
+  // Second pass (forward): resolve all v3 forward-delta chains with structural sharing
+  let curFwd = null;
+  for (let i = 0; i < asc.length; i++) {
+    const snap = asc[i], d = snap.deltaV2;
+    if (d.v !== 3) {
+      curFwd = hydratedById.get(snap.id) || curFwd;
+      continue;
+    }
+    if (d.kind === "base" && d.base) {
+      curFwd = structuredClone(d.base);
+    } else if (d.forward) {
+      curFwd = applyForwardDelta(curFwd || {}, d.forward);
+    } else if (!curFwd) {
+      curFwd = {};
+    }
+    hydratedById.set(snap.id, cloneHydratedCard(curFwd));
   }
   return hydratedById;
 }
 function measureDeltaSnapshotBytes(snap) {
   if (!snap?.deltaV2) return JSON.stringify(snap).length;
-  const d2 = snap.deltaV2;
-  const deltaBytes = d2.delta?.bytes?.byteLength || 0;
-  const cpBytes = d2.checkpoint?.bytes?.byteLength || 0;
+  const d = snap.deltaV2;
+  if (d.v === 3) {
+    if (typeof d.approxBytes === "number") return d.approxBytes;
+    return 96 + JSON.stringify(d.kind === "base" ? d.base : d.forward).length;
+  }
+  const deltaBytes = d.delta?.bytes?.byteLength || 0;
+  const cpBytes = d.checkpoint?.bytes?.byteLength || 0;
   return 96 + deltaBytes + cpBytes;
 }
 function diffCardStates(a = {}, b = {}) {
@@ -3924,7 +4035,7 @@ function diffCardStates(a = {}, b = {}) {
 
   return { same: deduped.length === 0, changedFields: deduped, wiChanged, rxChanged };
 }
-exports.DELTA_CHECKPOINT_EVERY = DELTA_CHECKPOINT_EVERY; exports.computeReverseDelta = computeReverseDelta; exports.applyReverseDelta = applyReverseDelta; exports.compressJsonPayload = compressJsonPayload; exports.decompressJsonPayload = decompressJsonPayload; exports.buildDeltaSnapshot = buildDeltaSnapshot; exports.sealDeltaSnapshot = sealDeltaSnapshot; exports.hydrateDeltaSnapshots = hydrateDeltaSnapshots; exports.measureDeltaSnapshotBytes = measureDeltaSnapshotBytes; exports.diffCardStates = diffCardStates;
+exports.DELTA_CHECKPOINT_EVERY = DELTA_CHECKPOINT_EVERY; exports.computeForwardDelta = computeForwardDelta; exports.applyForwardDelta = applyForwardDelta; exports.computeReverseDelta = computeReverseDelta; exports.applyReverseDelta = applyReverseDelta; exports.decompressJsonPayload = decompressJsonPayload; exports.buildForwardSnapshot = buildForwardSnapshot; exports.hydrateSingleDeltaSnapshot = hydrateSingleDeltaSnapshot; exports.hydrateDeltaSnapshots = hydrateDeltaSnapshots; exports.measureDeltaSnapshotBytes = measureDeltaSnapshotBytes; exports.diffCardStates = diffCardStates;
 },
 19: function(exports, __req) {
 /* src/kernel/search-index.js */
@@ -4469,18 +4580,23 @@ const { createEventBus } = __req(2);
 const { createScheduler } = __req(3);
 const { createSecretVault } = __req(4);
 const { exportRphubCard, normalizeRphubImport } = __req(5);
-const { TARGET_FIELDS, flexMatch, replaceFirst, extractBalancedJson, fixAndParse, diffText, compactDiffParts } = __req(11);
+const { normalizeWorldbookEntry } = __req(8);
+const { normalizeRegexScript, mergePreserveRegexScript } = __req(7);
+const { normalizeUiTemplate } = __req(9);
+const { TARGET_FIELDS, FIELD_LABELS, flexMatch, replaceFirst, extractBalancedJson, fixAndParse, diffText, compactDiffParts } = __req(11);
 const { esc } = __req(12);
 const { simulateCardWorldbook, verifyCardDomain, computeCardPatchDeltaCheck, simulateRegexPipeline, assembleCardPromptStack } = __req(13);
 const { createRphubSourceIndex } = __req(14);
 const { createWorkspaceNamespaceStore, createMarkdownSkillsStore } = __req(15);
 const { hydrateMerkleManifest, diffMerkleManifests } = __req(16);
-const { buildDeltaSnapshot, sealDeltaSnapshot, hydrateDeltaSnapshots, measureDeltaSnapshotBytes, diffCardStates } = __req(18);
+const { buildForwardSnapshot, hydrateSingleDeltaSnapshot, hydrateDeltaSnapshots, measureDeltaSnapshotBytes, diffCardStates } = __req(18);
 const { createIncrementalSearchIndex, tokenizeForIndex } = __req(19);
 const { resolveModelMeta, mergeModelMeta, enrichModelsFromRemoteCatalogs } = __req(20);
 const { createMemoryStorageHAL } = __req(17);
 
 const ALLOWED_CARD_PATCH_FIELDS = new Set(TARGET_FIELDS);
+const ALLOWED_SCALAR_MUTATE_FIELDS = new Set([...TARGET_FIELDS, "avatar_prompt", "talkativeness", "fav", "tags", "creator", "character_version"]);
+const UNSAFE_MUTATE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const AUTO_SNAPSHOT_REASONS = /^(ai-create|standalone-diff|patch|harness-agent|merge:|import|rphub-import|json-import|png-import|backup-import)/;
 
 const makeId = (prefix = "c") => globalThis.crypto?.randomUUID
@@ -4502,6 +4618,35 @@ function deepEqualCardData(a, b) {
   return ka.length === kb.length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqualCardData(a[k], b[k]));
 }
 
+const COMMIT_TRACKED_TEXT_FIELDS = [
+  ...TARGET_FIELDS, "avatar_prompt",
+];
+
+function computeCommitChanges(prev = {}, next = {}) {
+  const out = [];
+  for (const k of COMMIT_TRACKED_TEXT_FIELDS) {
+    const pv = String(prev?.[k] || ""), nv = String(next?.[k] || "");
+    if (pv !== nv) out.push({ field: k, label: FIELD_LABELS[k] || k, delta: nv.length - pv.length });
+  }
+  const pdp = prev?.depth_prompt?.prompt || "", ndp = next?.depth_prompt?.prompt || "";
+  if (pdp !== ndp || (prev?.depth_prompt?.depth ?? 4) !== (next?.depth_prompt?.depth ?? 4) || (prev?.depth_prompt?.role || "system") !== (next?.depth_prompt?.role || "system")) {
+    out.push({ field: "depth_prompt", label: "深度提示词", delta: String(ndp).length - String(pdp).length });
+  }
+  const pWi = Array.isArray(prev?.worldInfo) ? prev.worldInfo : [], nWi = Array.isArray(next?.worldInfo) ? next.worldInfo : [];
+  if (!Object.is(pWi, nWi) && !deepEqualCardData(pWi, nWi)) {
+    out.push({ field: "worldInfo", label: "世界书", delta: nWi.length - pWi.length });
+  }
+  const pRx = Array.isArray(prev?.regexScripts) ? prev.regexScripts : [], nRx = Array.isArray(next?.regexScripts) ? next.regexScripts : [];
+  if (!Object.is(pRx, nRx) && !deepEqualCardData(pRx, nRx)) {
+    out.push({ field: "regexScripts", label: "正则脚本", delta: nRx.length - pRx.length });
+  }
+  const pUi = Array.isArray(prev?.uiTemplates) ? prev.uiTemplates : [], nUi = Array.isArray(next?.uiTemplates) ? next.uiTemplates : [];
+  if (!Object.is(pUi, nUi) && !deepEqualCardData(pUi, nUi)) {
+    out.push({ field: "uiTemplates", label: "UI模板", delta: nUi.length - pUi.length });
+  }
+  return out;
+}
+
 function buildMeta(id, card, rev, avatarHash = "") {
   const contentLen = ["description", "personality", "scenario", "first_mes"].reduce((s, k) => s + (card[k]?.length || 0), 0);
   return {
@@ -4513,6 +4658,122 @@ function buildMeta(id, card, rev, avatarHash = "") {
     uiCount: Array.isArray(card.uiTemplates) ? card.uiTemplates.length : 0,
     updatedAt: Date.now(),
   };
+}
+function applyCanonicalMutations(baseData = {}, ops = []) {
+  const list = Array.isArray(ops) ? ops : [ops];
+  let next = { ...baseData };
+  let appliedCount = 0;
+
+  for (const op of list) {
+    if (!op || typeof op !== "object") continue;
+    const type = String(op.type || op.op || "").trim();
+
+    if (type === "field" || type === "set_field") {
+      const f = String(op.field || "").trim();
+      if (!f || UNSAFE_MUTATE_KEYS.has(f)) throw new Error(`Invalid mutate field: ${f}`);
+      if (f.startsWith("depth_prompt.")) {
+        const sub = f.slice(13);
+        if (UNSAFE_MUTATE_KEYS.has(sub)) throw new Error(`Invalid depth_prompt subfield: ${sub}`);
+        next.depth_prompt = {
+          depth: 4, role: "system", prompt: "", ...(next.depth_prompt || {}),
+          [sub]: sub === "depth" ? (Number(op.value) || 0) : String(op.value ?? ""),
+        };
+      } else if (f === "tags") {
+        next.tags = Array.isArray(op.value) ? op.value.map(String).filter(Boolean) : [];
+      } else if (f === "fav") {
+        next.fav = Boolean(op.value);
+      } else if (ALLOWED_SCALAR_MUTATE_FIELDS.has(f)) {
+        next[f] = String(op.value ?? "");
+      } else {
+        throw new Error(`Invalid mutate field: ${f}`);
+      }
+      appliedCount++;
+    } else if (type === "replace_text") {
+      const f = String(op.field || "").trim();
+      if (!f || !ALLOWED_CARD_PATCH_FIELDS.has(f)) throw new Error(`Invalid patch field: ${f}`);
+      const curVal = String(next[f] || ""), match = flexMatch(op.find, curVal);
+      if (!match.ok) throw new Error(`Patch match failed on field ${f}`);
+      next[f] = replaceFirst(curVal, match.matched, op.replace).value;
+      appliedCount++;
+    } else if (type === "depth_prompt") {
+      const cur = next.depth_prompt || { depth: 4, role: "system", prompt: "" };
+      next.depth_prompt = {
+        prompt: op.prompt !== undefined ? String(op.prompt ?? "") : String(cur.prompt || ""),
+        depth: op.depth !== undefined ? (Number(op.depth) || 0) : (cur.depth ?? 4),
+        role: op.role || cur.role || "system",
+      };
+      appliedCount++;
+    } else if (type === "worldbook") {
+      const act = String(op.action || "update");
+      const wi = Array.isArray(next.worldInfo) ? next.worldInfo.slice() : [];
+      if (act === "set_all") {
+        next.worldInfo = (Array.isArray(op.entries) ? op.entries : []).map(normalizeWorldbookEntry);
+      } else if (act === "add") {
+        const maxUid = wi.reduce((m, it) => Math.max(m, Number.isFinite(Number(it?.uid)) ? Number(it.uid) : -1), -1);
+        const rawEntry = op.entry || {};
+        const assignedUid = rawEntry.uid != null ? rawEntry.uid : maxUid + 1;
+        wi.push(normalizeWorldbookEntry({ ...rawEntry, uid: assignedUid }));
+        next.worldInfo = wi;
+      } else if (act === "reorder") {
+        const from = Number(op.fromIndex), to = Number(op.toIndex);
+        if (from >= 0 && from < wi.length && to >= 0 && to < wi.length && from !== to) {
+          wi.splice(to, 0, ...wi.splice(from, 1));
+          next.worldInfo = wi;
+        }
+      } else {
+        const idx = op.uid !== undefined && op.uid !== null
+          ? wi.findIndex((x) => x && String(x.uid ?? "") === String(op.uid))
+          : Number(op.index);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= wi.length) throw new Error(`Worldbook entry not found: ${op.uid ?? op.index}`);
+        if (act === "delete") wi.splice(idx, 1);
+        else wi[idx] = normalizeWorldbookEntry({ ...wi[idx], ...(op.entry || {}) });
+        next.worldInfo = wi;
+      }
+      appliedCount++;
+    } else if (type === "regex") {
+      const act = String(op.action || "update");
+      const rx = Array.isArray(next.regexScripts) ? next.regexScripts.slice() : [];
+      if (act === "set_all") {
+        next.regexScripts = (Array.isArray(op.scripts) ? op.scripts : []).map(normalizeRegexScript);
+      } else if (act === "add") {
+        const rawScript = op.script || {};
+        rx.push(normalizeRegexScript({ id: rawScript.id || makeId("rx"), ...rawScript }));
+        next.regexScripts = rx;
+      } else if (act === "reorder") {
+        const from = Number(op.fromIndex), to = Number(op.toIndex);
+        if (from >= 0 && from < rx.length && to >= 0 && to < rx.length && from !== to) {
+          rx.splice(to, 0, ...rx.splice(from, 1));
+          next.regexScripts = rx;
+        }
+      } else {
+        const idx = op.id ? rx.findIndex((x) => x && String(x.id || "") === String(op.id)) : Number(op.index);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= rx.length) throw new Error(`Regex script not found: ${op.id ?? op.index}`);
+        if (act === "delete") rx.splice(idx, 1);
+        else rx[idx] = mergePreserveRegexScript(rx[idx], op.script || {});
+        next.regexScripts = rx;
+      }
+      appliedCount++;
+    } else if (type === "ui_template") {
+      const act = String(op.action || "update");
+      const ui = Array.isArray(next.uiTemplates) ? next.uiTemplates.slice() : [];
+      if (act === "set_all") {
+        next.uiTemplates = (Array.isArray(op.templates) ? op.templates : []).map((t) => normalizeUiTemplate(t, () => makeId("ui")));
+      } else if (act === "add") {
+        ui.push(normalizeUiTemplate(op.template || {}, () => makeId("ui")));
+        next.uiTemplates = ui;
+      } else {
+        const idx = op.id ? ui.findIndex((x) => x && String(x.id || "") === String(op.id)) : Number(op.index);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= ui.length) throw new Error(`UI template not found: ${op.id ?? op.index}`);
+        if (act === "delete") ui.splice(idx, 1);
+        else ui[idx] = normalizeUiTemplate({ ...ui[idx], ...(op.template || {}) }, () => makeId("ui"));
+        next.uiTemplates = ui;
+      }
+      appliedCount++;
+    } else {
+      throw new Error(`Unsupported mutate op: ${type}`);
+    }
+  }
+  return { data: next, appliedCount };
 }
 function createKernel({ storage = createMemoryStorageHAL(), vault = createSecretVault(), scheduler = createScheduler(), aiDriver = null, aiConfig = null } = {}) {
   const bus = createEventBus(), cardLocks = new Map(), inHookCards = new Set();
@@ -4551,6 +4812,7 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
   }
 
   const deltaSeqByCard = new Map();
+  const lastSnapStateByCard = new Map();
 
   async function hydrateSnapshot(rawSnap, hydratedDeltaMap = null) {
     if (!rawSnap) return null;
@@ -4559,8 +4821,8 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
         return { ...rawSnap, data: hydratedDeltaMap.get(rawSnap.id) };
       }
       const [curShard, allRaw] = await Promise.all([storage.getShard(rawSnap.cardId), storage.listSnapshots(rawSnap.cardId)]);
-      const map = await hydrateDeltaSnapshots(curShard?.data || null, allRaw);
-      return { ...rawSnap, data: map.get(rawSnap.id) || null };
+      const single = await hydrateSingleDeltaSnapshot(curShard?.data || null, allRaw, rawSnap.id);
+      return { ...rawSnap, data: single };
     }
     if (rawSnap.merkle && !rawSnap.data && hasChunkStore) {
       const data = await hydrateMerkleManifest(storage, rawSnap.merkle);
@@ -4569,10 +4831,11 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     return rawSnap;
   }
 
-  async function nextDeltaSeq(cardId, prefetchedLatest = undefined) {
-    const latest = prefetchedLatest !== undefined
-      ? prefetchedLatest
-      : (storage.getLatestSnapshot ? await storage.getLatestSnapshot(cardId) : (await storage.listSnapshots(cardId))[0]);
+  async function resolveSnapshotTail(cardId, headFallbackData = null) {
+    const latest = storage.getLatestSnapshot
+      ? await storage.getLatestSnapshot(cardId)
+      : (await storage.listSnapshots(cardId))[0];
+    const cached = lastSnapStateByCard.get(cardId) || null;
     let maxSeq = deltaSeqByCard.has(cardId) ? deltaSeqByCard.get(cardId) - 1 : -1;
     if (latest?.deltaV2 && typeof latest.deltaV2.seq === "number") {
       if (latest.deltaV2.seq > maxSeq) maxSeq = latest.deltaV2.seq;
@@ -4582,21 +4845,40 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
         if (s?.deltaV2 && typeof s.deltaV2.seq === "number" && s.deltaV2.seq > maxSeq) maxSeq = s.deltaV2.seq;
       }
     }
-    const seq = maxSeq + 1;
-    deltaSeqByCard.set(cardId, seq + 1);
-    return seq;
+    const nextSeq = maxSeq + 1;
+    let prevSnapData = null;
+    if (cached && (!latest?.deltaV2 || cached.id === latest.id)) {
+      prevSnapData = cached.data;
+    } else if (latest?.deltaV2) {
+      const all = await storage.listSnapshots(cardId);
+      prevSnapData = await hydrateSingleDeltaSnapshot(headFallbackData, all, latest.id);
+    } else if (latest?.data) {
+      prevSnapData = latest.data;
+    }
+    deltaSeqByCard.set(cardId, nextSeq);
+    if (prevSnapData) lastSnapStateByCard.set(cardId, { id: latest?.id || "", data: prevSnapData });
+    return { nextSeq, prevSnapData };
   }
 
-  async function prepareDeltaSnapshot(cardId, rev, avatarHash, prevData, nextData, reason = "auto", forceCheckpoint = false, knownSeq = null, prefetchedLatest = undefined) {
-    const seq = knownSeq !== null ? (deltaSeqByCard.set(cardId, knownSeq + 1), knownSeq) : await nextDeltaSeq(cardId, prefetchedLatest);
-    return buildDeltaSnapshot({
+  async function prepareForwardSnapshot(cardId, rev, avatarHash, nextData, reason = "auto", forceBase = false, knownSeq = null, headFallbackData = null) {
+    let seq = knownSeq;
+    let prevSnapData = null;
+    if (seq === null) {
+      const tail = await resolveSnapshotTail(cardId, headFallbackData);
+      seq = tail.nextSeq;
+      prevSnapData = tail.prevSnapData;
+    }
+    deltaSeqByCard.set(cardId, seq + 1);
+    const snap = buildForwardSnapshot({
       id: makeId("snap"), cardId, rev, reason, avatarHash: avatarHash || "",
-      prevData, nextData, forceCheckpoint, seq,
+      prevSnapData, nextData, forceBase, seq,
     });
+    lastSnapStateByCard.set(cardId, { id: snap.id, data: nextData });
+    return snap;
   }
 
   async function createSnapshotFromState(cardId, rev, avatarHash, data, reason = "auto") {
-    const stored = await prepareDeltaSnapshot(cardId, rev, avatarHash, null, data, reason, true);
+    const stored = await prepareForwardSnapshot(cardId, rev, avatarHash, data, reason, true, null, data);
     await storage.putSnapshot(stored);
     return { ...stored, data: structuredClone(data) };
   }
@@ -4604,12 +4886,15 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
   async function finalizeCommit(id, res) {
     if (!res?.__committedEvent) return res;
     const ev = res.__committedEvent;
-    bus.emit("card:committed", { id, rev: ev.rev, reason: ev.reason, snapshotId: ev.snapshot?.id || null });
-    try { await bus.runHooks("afterCommit", { id, rev: ev.rev, reason: ev.reason, snapshot: ev.snapshot }); } catch {}
+    bus.emit("card:committed", {
+      id, rev: ev.rev, reason: ev.reason, actor: ev.actor || "host",
+      snapshotId: ev.snapshot?.id || null, changedFields: ev.changedFields || [],
+    });
+    try { await bus.runHooks("afterCommit", { id, rev: ev.rev, reason: ev.reason, actor: ev.actor || "host", snapshot: ev.snapshot }); } catch {}
     return res.card;
   }
 
-  async function commitInternalUnlocked(id, expectedRev, nextData, { reason = "edit", avatarHash, skipSnapshot } = {}) {
+  async function commitInternalUnlocked(id, expectedRev, nextData, { reason = "edit", actor = "host", avatarHash, skipSnapshot } = {}) {
     const [curMeta, curShard] = await Promise.all([storage.getMeta(id), storage.getShard(id)]);
     if (!curMeta || !curShard) throw new Error(`Card not found: ${id}`);
     if (expectedRev != null && curMeta.rev !== expectedRev) {
@@ -4617,41 +4902,46 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
       err.code = "REV_CONFLICT";
       throw err;
     }
-    let hookCtx;
-    hookCtx = await bus.runHooks(
-      "beforeCommit",
-      { id, prev: structuredClone(curShard.data), next: structuredClone(nextData), reason },
-      { onBeforeInvoke: () => inHookCards.add(id), onAfterInvoke: () => inHookCards.delete(id) }
-    );
+    let committedNext = nextData;
+    if (bus.hasHooks("beforeCommit")) {
+      const hookCtx = await bus.runHooks(
+        "beforeCommit",
+        { id, prev: structuredClone(curShard.data), next: structuredClone(nextData), reason },
+        { onBeforeInvoke: () => inHookCards.add(id), onAfterInvoke: () => inHookCards.delete(id) }
+      );
+      committedNext = hookCtx.next;
+    }
     const finalAvatarHash = avatarHash !== undefined ? avatarHash : (curMeta.avatarHash || "");
-    if (finalAvatarHash === (curMeta.avatarHash || "") && deepEqualCardData(curShard.data, hookCtx.next)) {
+    const changedFields = computeCommitChanges(curShard.data, committedNext);
+    if (finalAvatarHash === (curMeta.avatarHash || "") && !changedFields.length && deepEqualCardData(curShard.data, committedNext)) {
       return wrapCardRecord(id, curMeta, curShard.data);
     }
 
     const nextRev = curMeta.rev + 1;
-    const meta = buildMeta(id, hookCtx.next, nextRev, finalAvatarHash);
-    const shard = { id, data: hookCtx.next, updatedAt: meta.updatedAt };
+    const meta = buildMeta(id, committedNext, nextRev, finalAvatarHash);
+    const storedData = structuredClone(committedNext);
+    const shard = { id, data: storedData, updatedAt: meta.updatedAt };
     const wantSnapshot = skipSnapshot === false || (skipSnapshot === undefined && AUTO_SNAPSHOT_REASONS.test(String(reason)));
 
     let snapshot = null;
     let storedSnap = null;
     if (wantSnapshot) {
-      storedSnap = await prepareDeltaSnapshot(id, nextRev, finalAvatarHash, curShard.data, hookCtx.next, reason, false);
-      snapshot = { ...storedSnap, data: structuredClone(hookCtx.next) };
-    } else {
-      // Seal latest open reverse-delta snapshot on divergence so ordinary edits / rollbacks never corrupt history
-      const latest = storage.getLatestSnapshot ? await storage.getLatestSnapshot(id) : (await storage.listSnapshots(id))[0];
-      if (latest?.deltaV2 && !latest.deltaV2.checkpoint && latest.rev === curMeta.rev) {
-        storedSnap = await sealDeltaSnapshot(latest, curShard.data);
+      storedSnap = await prepareForwardSnapshot(id, nextRev, finalAvatarHash, storedData, reason, false, null, curShard.data);
+      snapshot = { ...storedSnap, data: structuredClone(storedData) };
+      if (typeof storage.putCardWithSnapshotAtomic === "function") {
+        await storage.putCardWithSnapshotAtomic(meta, shard, storedSnap);
+      } else {
+        await storage.putCardAtomic(meta, shard);
+        await storage.putSnapshot(storedSnap);
       }
-    }
-    if (typeof storage.putCardWithSnapshotAtomic === "function") {
-      await storage.putCardWithSnapshotAtomic(meta, shard, storedSnap);
     } else {
+      // Forward-delta v3 needs ZERO snapshot sealing when HEAD diverges on ordinary edits!
       await storage.putCardAtomic(meta, shard);
-      if (storedSnap) await storage.putSnapshot(storedSnap);
     }
-    return { card: wrapCardRecord(id, meta, hookCtx.next), __committedEvent: { rev: nextRev, reason, snapshot } };
+    return {
+      card: wrapCardRecord(id, meta, storedData),
+      __committedEvent: { rev: nextRev, reason, actor, snapshot, changedFields },
+    };
   }
 
   const commitInternal = async (id, expectedRev, nextData, opts = {}) =>
@@ -4660,11 +4950,11 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
   const cards = Object.freeze({
     listMeta: () => storage.listMeta(),
     read: readFullCard,
-    async create(initial = {}, { reason = "create" } = {}) {
+    async create(initial = {}, { reason = "create", actor = "host" } = {}) {
       const { card, report } = normalizeRphubImport(initial, reason);
       const id = makeId("card"), meta = buildMeta(id, card, 1, "");
       const shard = { id, data: card, updatedAt: meta.updatedAt };
-      const initSnap = await prepareDeltaSnapshot(id, 1, "", null, card, reason, true, 0);
+      const initSnap = await prepareForwardSnapshot(id, 1, "", card, reason, true, 0, card);
       if (typeof storage.putCardWithSnapshotAtomic === "function") {
         await storage.putCardWithSnapshotAtomic(meta, shard, initSnap);
       } else {
@@ -4674,10 +4964,26 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
       for (const q of report.quarantined || []) {
         await storage.putQuarantine({ id: makeId("q"), cardId: id, status: "pending", detail: q, createdAt: Date.now() });
       }
-      bus.emit("card:created", { id, rev: 1 });
+      bus.emit("card:created", { id, rev: 1, actor });
       return wrapCardRecord(id, meta, card);
     },
     commit: commitInternal,
+    async mutate(id, ops = [], { expectedRev = null, reason = "mutate", actor = "host", skipSnapshot } = {}) {
+      let appliedCount = 0;
+      const res = await withCardLock(id, async () => {
+        const [curMeta, curShard] = await Promise.all([storage.getMeta(id), storage.getShard(id)]);
+        if (!curMeta || !curShard) throw new Error(`Card not found: ${id}`);
+        if (expectedRev != null && curMeta.rev !== expectedRev) {
+          const err = new Error(`Revision conflict on ${id}: expected ${expectedRev}, actual ${curMeta.rev}`);
+          err.code = "REV_CONFLICT";
+          throw err;
+        }
+        const mutated = applyCanonicalMutations(curShard.data, ops);
+        appliedCount = mutated.appliedCount;
+        return commitInternalUnlocked(id, expectedRev, mutated.data, { reason, actor, skipSnapshot });
+      });
+      return { card: await finalizeCommit(id, res), appliedCount };
+    },
     async setAvatar(id, expectedRev, bytes, mime = "image/png") {
       let blobRes = null;
       const res = await withCardLock(id, async () => {
@@ -4696,6 +5002,7 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     async remove(id) {
       await withCardLock(id, () => storage.deleteCardAtomic(id));
       deltaSeqByCard.delete(id);
+      lastSnapStateByCard.delete(id);
       try { await workspaces.unbindCardAll?.(id); } catch {}
       bus.emit("card:deleted", { id });
     },
@@ -4706,7 +5013,7 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
   const patch = Object.freeze({
     async preview(id, ops = []) {
       const current = await requireCard(id);
-      const working = structuredClone(current.data), results = [];
+      const working = { ...current.data }, results = [];
       for (const op of ops) {
         const field = String(op?.field || "");
         if (!field || !ALLOWED_CARD_PATCH_FIELDS.has(field)) { results.push({ ...op, ok: false, error: "INVALID_FIELD" }); continue; }
@@ -4726,34 +5033,35 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
       }
       return { id, rev: current.rev, items: results };
     },
-    async apply(id, expectedRev, ops = [], { reason = "patch", skipSnapshot } = {}) {
-      let appliedCount = 0;
-      const res = await withCardLock(id, async () => {
-        const current = await readFullCardUnlocked(id);
-        if (!current) throw new Error(`Card not found: ${id}`);
-        if (expectedRev != null && current.rev !== expectedRev) {
-          const err = new Error(`Revision conflict on ${id}: expected ${expectedRev}, actual ${current.rev}`);
-          err.code = "REV_CONFLICT";
-          throw err;
-        }
-        const next = structuredClone(current.data);
-        for (const op of ops) {
-          const field = String(op?.field || "");
-          if (!field || !ALLOWED_CARD_PATCH_FIELDS.has(field)) throw new Error(`Invalid patch field: ${field}`);
-          if (op.op === "replace_text") {
-            const curVal = String(next[field] || ""), match = flexMatch(op.find, curVal);
-            if (!match.ok) throw new Error(`Patch match failed on field ${field}`);
-            next[field] = replaceFirst(curVal, match.matched, op.replace).value;
-          } else if (op.op === "set_field") {
-            next[field] = String(op.value ?? "");
-          } else {
-            throw new Error(`Unsupported patch op: ${op?.op}`);
+    async apply(id, expectedRev, ops = [], { reason = "patch", actor = "host", skipSnapshot } = {}) {
+      for (const op of ops) {
+        const field = String(op?.field || "");
+        if (!field || !ALLOWED_CARD_PATCH_FIELDS.has(field)) {
+          // Ensure REV_CONFLICT takes precedence if rev is stale (contract tested in Audit-M1)
+          if (expectedRev != null) {
+            const curMeta = await storage.getMeta(id);
+            if (!curMeta) throw new Error(`Card not found: ${id}`);
+            if (curMeta.rev !== expectedRev) {
+              const err = new Error(`Revision conflict on ${id}: expected ${expectedRev}, actual ${curMeta.rev}`);
+              err.code = "REV_CONFLICT";
+              throw err;
+            }
           }
-          appliedCount++;
+          throw new Error(`Invalid patch field: ${field}`);
         }
-        return commitInternalUnlocked(id, expectedRev, next, { reason, skipSnapshot });
-      });
-      return { card: await finalizeCommit(id, res), appliedCount };
+        if (op?.op !== "replace_text" && op?.op !== "set_field") {
+          if (expectedRev != null) {
+            const curMeta = await storage.getMeta(id);
+            if (curMeta && curMeta.rev !== expectedRev) {
+              const err = new Error(`Revision conflict on ${id}: expected ${expectedRev}, actual ${curMeta.rev}`);
+              err.code = "REV_CONFLICT";
+              throw err;
+            }
+          }
+          throw new Error(`Unsupported patch op: ${op?.op}`);
+        }
+      }
+      return cards.mutate(id, ops, { expectedRev, reason, actor, skipSnapshot });
     },
   });
 
@@ -4794,17 +5102,15 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
       const [a, b] = await Promise.all([storage.getSnapshot(snapIdA), storage.getSnapshot(snapIdB)]);
       if (!a || !b || a.cardId !== cardId || b.cardId !== cardId) throw new Error("Snapshot not found");
       if (a.merkle && b.merkle) return diffMerkleManifests(a.merkle, b.merkle);
-      const [curShard, raw] = await Promise.all([storage.getShard(cardId), storage.listSnapshots(cardId)]);
-      const deltaMap = await hydrateDeltaSnapshots(curShard?.data || null, raw);
-      const [ha, hb] = await Promise.all([hydrateSnapshot(a, deltaMap), hydrateSnapshot(b, deltaMap)]);
+      const [ha, hb] = await Promise.all([hydrateSnapshot(a), hydrateSnapshot(b)]);
       return diffCardStates(ha.data, hb.data);
     }),
-    async rollback(cardId, snapId) {
+    async rollback(cardId, snapId, { actor = "host" } = {}) {
       const res = await withCardLock(cardId, async () => {
         const [current, rawSnap] = await Promise.all([readFullCardUnlocked(cardId), storage.getSnapshot(snapId)]);
         const snap = await hydrateSnapshot(rawSnap);
         if (!current || !snap || snap.cardId !== cardId) throw new Error("Snapshot not found");
-        return commitInternalUnlocked(cardId, current.rev, snap.data, { reason: `rollback:${snapId}`, avatarHash: snap.avatarHash, skipSnapshot: true });
+        return commitInternalUnlocked(cardId, current.rev, snap.data, { reason: `rollback:${snapId}`, actor, avatarHash: snap.avatarHash, skipSnapshot: true });
       });
       return finalizeCommit(cardId, res);
     },
@@ -4935,7 +5241,7 @@ function createKernel({ storage = createMemoryStorageHAL(), vault = createSecret
     quarantine: Object.freeze({ list: (cardId) => storage.listQuarantine(cardId) }),
   });
 }
-exports.createKernel = createKernel;
+exports.applyCanonicalMutations = applyCanonicalMutations; exports.createKernel = createKernel;
 },
 21: function(exports, __req) {
 /* src/storage/browser-idb-hal.js */

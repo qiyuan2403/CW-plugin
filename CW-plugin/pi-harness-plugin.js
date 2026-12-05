@@ -817,7 +817,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
     agentsScope: "card", agentsGlobal: "", agentsNs: "", agentsCard: "",
     agentsDraftGlobal: "", agentsDraftNs: "", agentsDraftCard: "", inputDraft: "",
     lastIsDesktop: typeof window !== "undefined" ? window.innerWidth >= 860 : true,
-    aiMutating: false, lastKnownData: null, recentTools: [],
+    aiMutating: false, recentTools: [],
     approvalMode: "auto-edit", verifyProfile: "rphub", toolExecutionMode: "parallel", queueMode: "all",
     planSteps: [], planCollapsed: false, pendingAsk: null, askDraft: {}, pendingBranchSync: null,
     slashMenuOpen: false, slashMenuIdx: 0, atMenuOpen: false, atMenuIdx: 0, nativeToolsUnsupported: false,
@@ -846,7 +846,6 @@ function createProductionIdealCore(ctx, hooks = {}) {
     if (card && (!runCtx || targetCid === state.cardId)) {
       state.cardId = card.id;
       state.card = card;
-      state.lastKnownData = structuredClone(card.data);
     }
     return card;
   }
@@ -1184,9 +1183,9 @@ function createProductionIdealCore(ctx, hooks = {}) {
         state.lastSnapId = (await ctx.snapshots.create(card.id, "pi-before-stage-apply"))?.id || null;
         const appliedBatches = new Set(picked.map((p) => p.batchId).filter(Boolean));
         const nextData = applyPatchListToCardData(card.data, picked);
-        const updated = await ctx.cards.commit(card.id, card.rev, nextData, { reason: "harness-agent:stage-apply", skipSnapshot: true });
+        const updated = await ctx.cards.commit(card.id, card.rev, nextData, { reason: "harness-agent:stage-apply", actor: "plugin:pi-harness", skipSnapshot: true });
         runCtx?._stepReadCache?.clear();
-        if (card.id === state.cardId) { state.card = updated; state.lastKnownData = structuredClone(updated.data); }
+        if (card.id === state.cardId) state.card = updated;
         tokenTracker.invalidate();
         const appliedIds = new Set(picked.map((p) => p.id));
         setCardStaged(stagedList.filter((p) => !appliedIds.has(p.id)), card.id);
@@ -1277,9 +1276,9 @@ function createProductionIdealCore(ctx, hooks = {}) {
       if (!card || !target) return { ok: false, error: "NO_SNAPSHOT_AVAILABLE" };
       state.aiMutating = true;
       try {
-        const restored = await ctx.snapshots.rollback(card.id, target);
+        const restored = await ctx.snapshots.rollback(card.id, target, { actor: "plugin:pi-harness" });
         runCtx?._stepReadCache?.clear();
-        if (card.id === state.cardId) { state.card = restored; state.lastKnownData = structuredClone(restored.data); }
+        if (card.id === state.cardId) state.card = restored;
         tokenTracker.invalidate();
         recordToolActivity("card.rollback", `已回滚至 v${restored.rev}`);
         return { ok: true, rev: restored.rev, snapshotId: target };
@@ -2378,7 +2377,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
       state.planSteps = [];
       state.pendingAsk = null;
       state.askDraft = {};
-      if (resolvedCardId && resolvedCardId !== state.cardId) { state.cardId = resolvedCardId; state.card = await ctx.cards.read(resolvedCardId); if (state.card) state.lastKnownData = structuredClone(state.card.data); }
+      if (resolvedCardId && resolvedCardId !== state.cardId) { state.cardId = resolvedCardId; state.card = await ctx.cards.read(resolvedCardId); }
     }
     await store.flushHeadsNow();
     return meta;
@@ -2395,7 +2394,6 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     state.askDraft = {};
     if (meta.cardId && meta.cardId !== state.cardId) {
       state.cardId = meta.cardId; state.card = await ctx.cards.read(meta.cardId);
-      if (state.card) state.lastKnownData = structuredClone(state.card.data);
       const cardAgents = await ctx.kv.get(`agents_md:card:${meta.cardId}`);
       state.agentsCard = state.agentsDraftCard = typeof cardAgents === "string" ? cardAgents : "";
     }
@@ -2960,7 +2958,6 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     await syncModelFromHost();
     const targetId = ctx.ui?.getActiveCard?.()?.id || state.cardId || state.cardList[0]?.id || null, switched = targetId !== state.cardId;
     state.cardId = targetId; state.card = targetId ? await ctx.cards.read(targetId) : null;
-    if (state.card) state.lastKnownData = structuredClone(state.card.data);
     const activeNs = ctx.workspaces?.getActive ? await ctx.workspaces.getActive().catch(() => null) : null;
     const nextNsId = activeNs?.id || "default", nsChanged = nextNsId !== state.activeNsId;
     state.activeNsId = nextNsId; state.activeNsName = activeNs?.name || "默认工作区";
@@ -2986,16 +2983,17 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
   ctx.on("card:created", () => { syncFromKernel(false).catch(() => {}); });
   ctx.on("ai:config-changed", () => { syncModelFromHost().then(() => renderAll()).catch(() => {}); });
   ctx.on("card:deleted", ({ id }) => { if (id) { delete state.stagedByCard[id]; delete state.humanDeltasByCard[id]; } if (id === state.cardId) state.cardId = null; syncFromKernel(true).catch(() => {}); });
-  ctx.on("card:committed", async ({ id, reason }) => {
+  ctx.on("card:committed", async ({ id, reason, actor, changedFields }) => {
     if (id !== state.cardId) { state.cardList = await ctx.cards.listMeta(); return; }
-    const prev = state.lastKnownData, fresh = await ctx.cards.read(id);
+    const prevFallback = (!Array.isArray(changedFields) && state.card) ? state.card.data : null;
+    const fresh = await ctx.cards.read(id);
     if (!fresh) return;
     state.card = fresh; state.cardList = await ctx.cards.listMeta(); tokenTracker.invalidate();
-    if (!(state.aiMutating || /^harness-agent|^rollback:/.test(String(reason || ""))) && prev) {
+    if (actor !== "plugin:pi-harness" && !(state.aiMutating || /^harness-agent|^rollback:/.test(String(reason || "")))) {
+      const deltas = Array.isArray(changedFields) ? changedFields : (prevFallback ? summarizeDiffFields(prevFallback, fresh.data) : []);
       const bucket = getCardDeltas(id);
-      for (const d of summarizeDiffFields(prev, fresh.data)) { const idx = bucket.findIndex((x) => x.field === d.field); if (idx >= 0) bucket[idx] = d; else bucket.push(d); }
+      for (const d of deltas) { const idx = bucket.findIndex((x) => x.field === d.field); if (idx >= 0) bucket[idx] = d; else bucket.push(d); }
     }
-    state.lastKnownData = structuredClone(fresh.data);
     const ae = document.activeElement;
     if (!(ae && refs.root?.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) renderAll();
   });
