@@ -341,6 +341,17 @@ test("Primitives-8: 8 built-in roleplay craft skills seed non-destructively, res
     assert.ok(debugSkill.results[0].content.includes("wipedOut"));
     assert.ok(debugSkill.results[0].content.includes("<ui_template_updates>"));
 
+    // Simulate legacy v1 untouched built-in skill with outdated content and enabled=false -> must auto-upgrade content while preserving enabled=false!
+    const openingMeta = all.find((s) => s.name === "opening-and-pacing");
+    await kernel.skills.upsert({
+      id: openingMeta.id,
+      name: "opening-and-pacing",
+      description: "旧描述",
+      enabled: false,
+      content: "# 小说第一章质感开场白与草蛇灰线埋线指南\n旧版未升级内容",
+    });
+    await kernel.kv.set("plugin:pi-harness", "builtin_skills_seeded_v1", { v: 1, count: 8 });
+
     // Deleting a built-in skill must NOT be resurrected on next reload
     const target = all.find((s) => s.name === "world-gm-multichar");
     await kernel.skills.remove(target.id);
@@ -354,6 +365,13 @@ test("Primitives-8: 8 built-in roleplay craft skills seed non-destructively, res
     const afterReload = await kernel.skills.list();
     assert.equal(afterReload.length, 7, "deleted built-in skill must stay deleted across reloads");
     assert.equal(afterReload.some((s) => s.name === "world-gm-multichar"), false);
+
+    // Untouched legacy v1 skill upgraded seamlessly while keeping enabled=false!
+    const upgradedOpening = afterReload.find((s) => s.name === "opening-and-pacing");
+    assert.ok(upgradedOpening && !upgradedOpening.content.includes("旧版未升级内容") && upgradedOpening.content.includes("首行历法时间戳"));
+    assert.equal(upgradedOpening.enabled, false, "user disabled toggle must be preserved across built-in upgrade");
+    // User customized skill still untouched!
+    assert.equal((await kernel.skills.load("card-persona-voice")).content, "USER_CUSTOM_PERSONA_RULE");
 
     // Explicit restore brings back all 8 default built-in skills
     const restoredCount = await b2.pi.restoreBuiltinSkills();

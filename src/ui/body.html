@@ -676,6 +676,10 @@
             <input class="input mono" id="plugin-registry-url" style="flex:1;min-width:220px;" value="https://raw.githubusercontent.com/qiyuan2403/CW-plugin/main/CW-plugin/registry.json" placeholder="https://raw.githubusercontent.com/<user>/<repo>/main/CW-plugin/registry.json" />
             <button class="btn btn-p btn-sm" type="button" data-action="fetch-plugin-registry">拉取清单</button>
           </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+            <button class="btn btn-o btn-xs" type="button" data-action="use-main-plugin-registry">切换主线源 (main)</button>
+            <button class="btn btn-o btn-xs" type="button" data-action="use-beta-plugin-registry">切换灰测源 (author-craft-polish)</button>
+          </div>
           <div id="plugin-registry-list" style="margin-top:8px;"></div>
         </div>
         <div class="form-group">

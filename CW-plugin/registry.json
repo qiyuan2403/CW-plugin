@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
   "repository": "https://github.com/qiyuan2403/CW-plugin",
-  "updatedAt": "2026-12-02",
+  "updatedAt": "2026-12-06",
   "plugins": [
     {
       "id": "pi-harness",
       "name": "Pi × Codex 领域 Agent",
-      "version": "0.1.5.0",
+      "version": "0.1.5.1",
       "mode": "host",
-      "description": "原生 Function Calling 角色卡协作 Agent：全卡检索、世界书多轮递归仿真、正则 DOM 渲染探针（含 10 槽截图缓存）、Prompt 反汇编剖析、Diff 暂存审阅与树状分支。",
+      "description": "原生 Function Calling 角色卡协作 Agent：全卡检索、世界书多轮递归仿真、正则 DOM 渲染探针、RP-Hub 试聊沙盒与右上角联调浮窗、Diff 暂存审阅与树状分支。",
       "url": "https://raw.githubusercontent.com/qiyuan2403/CW-plugin/main/CW-plugin/pi-harness-plugin.js",
       "mirrorUrl": "https://cdn.jsdelivr.net/gh/qiyuan2403/CW-plugin@main/CW-plugin/pi-harness-plugin.js"
     },
     {
       "id": "vector-db",
       "name": "本地向量检索库",
-      "version": "0.1.5.0",
+      "version": "0.1.5.1",
       "mode": "host",
       "description": "离线本地文本切块、倒排 BM25 与 Int8 量化向量 RRF 混合检索扩展，用于世界书与长设定语料召回。",
       "url": "https://raw.githubusercontent.com/qiyuan2403/CW-plugin/main/CW-plugin/vector-db-plugin.js",
@@ -24,7 +24,7 @@
     {
       "id": "mobile-console",
       "name": "移动端调试控制台",
-      "version": "0.1.5.0",
+      "version": "0.1.5.1",
       "mode": "host",
       "description": "面向手机浏览器的轻量悬浮日志与报错抓取面板。",
       "url": "https://raw.githubusercontent.com/qiyuan2403/CW-plugin/main/CW-plugin/mobile-console-plugin.js",

@@ -259,3 +259,25 @@ test("CraftPolish-9: External-POV openings without () mind-reading brackets pass
   assert.ok(plSrc.includes('data-pd-tab="think"') && plSrc.includes("思考链回放"));
   assert.ok(srSrc.includes("store.lastAiTrace"));
 });
+
+test("CraftPolish-10: Zero rigid char-range anxiety in prompts/skills, zero truncation of >=12 author keys, and explicit preventRecursion=false preserved", () => {
+  const promptSrc = fs.readFileSync(path.join(root, "src/kernel/rphub-prompts.js"), "utf8");
+  const skillSrc = fs.readFileSync(path.join(root, "CW-plugin/src/pi-harness/builtin-skills.js"), "utf8");
+  assert.equal(/\d+\s*[-～~]\s*\d+\s*字/.test(promptSrc), false, "rphub-prompts.js must have 0 rigid numeric char-count ranges");
+  assert.equal(/\d+\s*[-～~]\s*\d+\s*字/.test(skillSrc), false, "builtin-skills.js must have 0 rigid numeric char-count ranges");
+  assert.ok(!promptSrc.includes("一律避开「林、苏、沈、顾"), "must not blanket-ban top 10 common Chinese surnames");
+  assert.ok(promptSrc.includes("纯日常 / 校园恋爱"), "must adapt structure for slice-of-life/romance without forcing faction conspiracies");
+
+  // 15 distinct author keys + intimacy expansion must NEVER truncate any of the 15 original keys!
+  const fifteenKeys = Array.from({ length: 14 }, (_, i) => `专属词根${i + 1}`).concat(["亲吻"]);
+  const out = sanitizeGeneratedWorldbookKeys([
+    { comment: "多关键词条目", keys: fifteenKeys, constant: false },
+    { comment: "显式二级联动", keys: ["把脉", "急诊室守则", "结账"], constant: false, preventRecursion: false },
+  ]);
+  for (const orig of fifteenKeys) {
+    assert.ok(out[0].keys.includes(orig), `Original key "${orig}" must never be silently truncated`);
+  }
+  assert.ok(out[0].keys.length > 15 && out[0].keys.includes("喘息"));
+  assert.equal(out[1].preventRecursion, false, "explicit preventRecursion:false must be respected for 2-stage lore chains");
+  assert.ok(out[1].keys.includes("把一脉") && out[1].keys.includes("守则") && out[1].keys.includes("结个账"));
+});

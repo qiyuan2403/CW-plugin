@@ -50,6 +50,32 @@ const FIELD_MAP = {
 const RX_FLAG_IDS = [["rx-fg", "g"], ["rx-fi", "i"], ["rx-fm", "m"], ["rx-fs", "s"], ["rx-fu", "u"], ["rx-fy", "y"]];
 const DEFAULT_PLUGIN_REGISTRY_URL = "https://raw.githubusercontent.com/qiyuan2403/CW-plugin/main/CW-plugin/registry.json";
 const DEFAULT_PLUGIN_REGISTRY_MIRROR = "https://cdn.jsdelivr.net/gh/qiyuan2403/CW-plugin@main/CW-plugin/registry.json";
+const BETA_PLUGIN_REGISTRY_URL = "https://raw.githubusercontent.com/qiyuan2403/CW-plugin/feat/author-craft-polish/CW-plugin/registry.json";
+const BETA_PLUGIN_REGISTRY_MIRROR = "https://cdn.jsdelivr.net/gh/qiyuan2403/CW-plugin@feat/author-craft-polish/CW-plugin/registry.json";
+
+export function remapPluginRegistryItemsForUrl(items = [], registryUrl = "") {
+  const list = Array.isArray(items) ? items : [];
+  const rawMatch = String(registryUrl || "").match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/(.+?)\/CW-plugin\/registry\.json$/i);
+  const cdnMatch = !rawMatch ? String(registryUrl || "").match(/^https:\/\/cdn\.jsdelivr\.net\/gh\/([^/]+)\/([^/@]+)@(.+?)\/CW-plugin\/registry\.json$/i) : null;
+  const m = rawMatch || cdnMatch;
+  if (!m) return list;
+  const [, owner, repo, branch] = m;
+  if (!branch || branch === "main") return list;
+  const rawMainPrefix = `https://raw.githubusercontent.com/${owner}/${repo}/main/`;
+  const rawBranchPrefix = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/`;
+  const cdnMainPrefix = `https://cdn.jsdelivr.net/gh/${owner}/${repo}@main/`;
+  const cdnBranchPrefix = `https://cdn.jsdelivr.net/gh/${owner}/${repo}@${branch}/`;
+  return list.map((it) => {
+    if (!it || typeof it !== "object") return it;
+    const nextUrl = String(it.url || "").startsWith(rawMainPrefix)
+      ? rawBranchPrefix + String(it.url).slice(rawMainPrefix.length)
+      : it.url;
+    const nextMirror = String(it.mirrorUrl || "").startsWith(cdnMainPrefix)
+      ? cdnBranchPrefix + String(it.mirrorUrl).slice(cdnMainPrefix.length)
+      : it.mirrorUrl;
+    return { ...it, url: nextUrl, mirrorUrl: nextMirror };
+  });
+}
 
 export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: externalStore = null }) {
   const store = externalStore || createWorkshopStore({ kernel, aiConfigSignal });
@@ -488,6 +514,8 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
   }
 
   const toJsDelivrFallback = (rawUrl) => {
+    const knownSuffix = String(rawUrl || "").match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/(.+?)\/(CW-plugin\/[^?#]+)$/i);
+    if (knownSuffix) return `https://cdn.jsdelivr.net/gh/${knownSuffix[1]}/${knownSuffix[2]}@${knownSuffix[3]}/${knownSuffix[4]}`;
     const m = String(rawUrl || "").match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/i);
     return m ? `https://cdn.jsdelivr.net/gh/${m[1]}/${m[2]}@${m[3]}/${m[4]}` : "";
   };
@@ -976,9 +1004,15 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
       const box = $("plugin-registry-list");
       if (box) box.innerHTML = '<div class="muted" style="font-size:12px;">正在拉取插件清单...</div>';
       try {
-        const { text, usedUrl } = await fetchTextWithFallback(url, url === DEFAULT_PLUGIN_REGISTRY_URL ? DEFAULT_PLUGIN_REGISTRY_MIRROR : toJsDelivrFallback(url));
+        const mirror = url === DEFAULT_PLUGIN_REGISTRY_URL
+          ? DEFAULT_PLUGIN_REGISTRY_MIRROR
+          : url === BETA_PLUGIN_REGISTRY_URL
+            ? BETA_PLUGIN_REGISTRY_MIRROR
+            : toJsDelivrFallback(url);
+        const { text, usedUrl } = await fetchTextWithFallback(url, mirror);
         const parsed = JSON.parse(text);
-        remoteRegistryItems = (Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.plugins) ? parsed.plugins : [])).filter((x) => x?.url);
+        const rawItems = (Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.plugins) ? parsed.plugins : [])).filter((x) => x?.url);
+        remoteRegistryItems = remapPluginRegistryItemsForUrl(rawItems, url);
         renderPluginList(); renderRemoteRegistryList();
         toast(`已加载 ${remoteRegistryItems.length} 个网络插件${usedUrl.includes("jsdelivr") ? "（已自动切换镜像）" : ""}`, "success");
       } catch (err) {
@@ -986,6 +1020,14 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
         if (box) box.innerHTML = `<div class="muted" style="font-size:12px;color:var(--err);">拉取失败：${esc(err.message)}</div>`;
         toast(`拉取插件清单失败: ${err.message}`, "error");
       }
+    },
+    "use-main-plugin-registry": async () => {
+      setV("plugin-registry-url", DEFAULT_PLUGIN_REGISTRY_URL);
+      await store.dispatchAction("fetch-plugin-registry");
+    },
+    "use-beta-plugin-registry": async () => {
+      setV("plugin-registry-url", BETA_PLUGIN_REGISTRY_URL);
+      await store.dispatchAction("fetch-plugin-registry");
     },
     "import-plugin-file": () => $("f-plugin-js")?.click(),
     "install-plugin-code": async () => {

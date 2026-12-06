@@ -1,6 +1,81 @@
 import { signal } from "../runtime/signal.js";
 import { getBuiltinPresetFrameworks } from "../kernel/rphub-prompts.js";
 
+function fnvHash(str = "") {
+  let h = 0x811c9dc5;
+  const s = String(str);
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}
+
+export function mergePersistedFrameworksWithBuiltins(savedFws, builtinFws, savedMeta = null) {
+  if (!Array.isArray(savedFws) || !savedFws.length) {
+    const hashes = {};
+    for (const fw of builtinFws) {
+      for (const it of fw.items || []) if (it?.id) hashes[`${fw.id}:${it.id}`] = fnvHash(it.content);
+    }
+    return { frameworks: structuredClone(builtinFws), changed: false, meta: { v: 1, hashes, seededIds: Object.keys(hashes) } };
+  }
+  const prevHashes = savedMeta?.hashes || null;
+  const prevSeeded = new Set(Array.isArray(savedMeta?.seededIds) ? savedMeta.seededIds : []);
+  const nextHashes = { ...(prevHashes || {}) };
+  const nextSeeded = new Set(prevSeeded);
+  let changed = false;
+  const merged = structuredClone(savedFws);
+
+  for (const bFw of builtinFws) {
+    let targetFw = merged.find((f) => f && f.id === bFw.id);
+    if (!targetFw) {
+      if (!prevSeeded.has(`fw:${bFw.id}`)) {
+        merged.push(structuredClone(bFw));
+        nextSeeded.add(`fw:${bFw.id}`);
+        for (const it of bFw.items || []) {
+          if (it?.id) {
+            nextHashes[`${bFw.id}:${it.id}`] = fnvHash(it.content);
+            nextSeeded.add(`${bFw.id}:${it.id}`);
+          }
+        }
+        changed = true;
+      }
+      continue;
+    }
+    nextSeeded.add(`fw:${bFw.id}`);
+    if (!Array.isArray(targetFw.items)) targetFw.items = [];
+    for (let idx = 0; idx < (bFw.items || []).length; idx++) {
+      const bItem = bFw.items[idx];
+      if (!bItem?.id) continue;
+      const hKey = `${bFw.id}:${bItem.id}`;
+      const newHash = fnvHash(bItem.content);
+      const existingItem = targetFw.items.find((x) => x && x.id === bItem.id);
+      if (!existingItem) {
+        if (!prevSeeded.has(hKey)) {
+          const insAt = Math.min(idx, targetFw.items.length);
+          targetFw.items.splice(insAt, 0, structuredClone(bItem));
+          nextHashes[hKey] = newHash;
+          nextSeeded.add(hKey);
+          changed = true;
+        }
+      } else {
+        nextSeeded.add(hKey);
+        const curHash = fnvHash(existingItem.content);
+        if (prevHashes && prevHashes[hKey] && curHash === prevHashes[hKey] && curHash !== newHash) {
+          existingItem.name = bItem.name;
+          existingItem.content = bItem.content;
+          existingItem.target = bItem.target;
+          nextHashes[hKey] = newHash;
+          changed = true;
+        } else if (!prevHashes && curHash === newHash) {
+          nextHashes[hKey] = newHash;
+        }
+      }
+    }
+  }
+  return { frameworks: merged, changed, meta: { v: 1, hashes: nextHashes, seededIds: [...nextSeeded] } };
+}
+
 export function createWorkshopStore({ kernel, aiConfigSignal }) {
   const metaList = signal([]);
   const activeId = signal(null);
@@ -46,7 +121,7 @@ export function createWorkshopStore({ kernel, aiConfigSignal }) {
   let toastFn = () => {};
 
   async function hydratePersistedStore() {
-    const [savedTheme, savedWiSize, savedRxSize, savedOrder, savedNaiMode, savedFws, savedFwId, savedExts, savedProfs] = await Promise.all([
+    const [savedTheme, savedWiSize, savedRxSize, savedOrder, savedNaiMode, savedFws, savedFwId, savedFwMeta, savedExts, savedProfs] = await Promise.all([
       kernel.kv.get("ui", "theme").catch(() => null),
       kernel.kv.get("ui", "wiPageSize").catch(() => null),
       kernel.kv.get("ui", "rxPageSize").catch(() => null),
@@ -54,6 +129,7 @@ export function createWorkshopStore({ kernel, aiConfigSignal }) {
       kernel.kv.get("image", "nai_mode").catch(() => null),
       kernel.kv.get("presets", "frameworks").catch(() => null),
       kernel.kv.get("presets", "active_fw_id").catch(() => null),
+      kernel.kv.get("presets", "builtin_fw_meta_v1").catch(() => null),
       kernel.kv.get("presets", "ext_prompts").catch(() => null),
       kernel.kv.get("profiles", "list").catch(() => null),
     ]);
@@ -62,10 +138,19 @@ export function createWorkshopStore({ kernel, aiConfigSignal }) {
     if (savedRxSize) customRxPageSize.set(String(savedRxSize));
     if (Array.isArray(savedOrder) && savedOrder.length) cardOrderSignal.set(savedOrder);
     if (savedNaiMode === "canary" || savedNaiMode === "rphub") naiMode.set(savedNaiMode);
+    const builtinFws = getBuiltinPresetFrameworks();
     if (Array.isArray(savedFws) && savedFws.length) {
-      frameworks.set(savedFws);
-      if (savedFwId && savedFws.some((f) => f.id === savedFwId)) activeFwId.set(savedFwId);
-      else activeFwId.set(savedFws[0].id);
+      const merged = mergePersistedFrameworksWithBuiltins(savedFws, builtinFws, savedFwMeta);
+      frameworks.set(merged.frameworks);
+      if (savedFwId && merged.frameworks.some((f) => f.id === savedFwId)) activeFwId.set(savedFwId);
+      else activeFwId.set(merged.frameworks[0].id);
+      if (merged.changed || !savedFwMeta) {
+        await kernel.kv.set("presets", "frameworks", merged.frameworks).catch(() => {});
+        await kernel.kv.set("presets", "builtin_fw_meta_v1", merged.meta).catch(() => {});
+      }
+    } else if (!savedFwMeta) {
+      const initMeta = mergePersistedFrameworksWithBuiltins(null, builtinFws, null).meta;
+      await kernel.kv.set("presets", "builtin_fw_meta_v1", initMeta).catch(() => {});
     }
     if (Array.isArray(savedExts) && savedExts.length) extPrompts.set(savedExts);
     if (Array.isArray(savedProfs) && savedProfs.length) profiles.set(savedProfs);

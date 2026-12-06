@@ -20,28 +20,42 @@ const VERIFY_GENERIC_STOPWORD_KEYS = new Set([
   "房间", "声音", "眼神", "身体", "自己", "我们", "你们", "他们", "商品", "饮料", "下雨",
 ]);
 
-// Safe, zero-false-positive Chinese separable V-O & synonym expansions for AI-generated worldbook keys
-const SAFE_COLLOQUIAL_KEY_EXPANSIONS = [
-  ["算卦", ["算一卦", "算命", "多少钱"]],
-  ["算命", ["算一卦", "算卦", "多少钱"]],
-  ["茶钱", ["铜钱", "多少钱", "赏钱"]],
-  ["赏钱", ["铜钱", "多少钱", "茶钱"]],
-  ["亲吻", ["喘息", "贴近", "衣领", "触碰", "脱下"]],
-  ["喘息", ["亲吻", "贴近", "触碰", "脱下"]],
-  ["床笫", ["亲吻", "喘息", "贴近", "脱下"]],
-  ["折射镜", ["望远镜", "星星", "观测"]],
-  ["望远镜", ["星星", "星空", "观测"]],
-  ["法器", ["桃木剑", "铜钱", "符纸"]],
-  ["桃木剑", ["法器", "兵器"]],
-  ["裱花", ["烘焙", "甜品", "手艺"]],
-  ["烘焙", ["甜品", "蛋糕", "手艺"]],
-  ["打盹", ["打瞌睡", "瞌睡", "犯困"]],
-  ["嗜睡", ["打瞌睡", "瞌睡", "犯困", "睡不醒"]],
-  ["夜班守则", ["守则", "店规"]],
-  ["上学", ["迟到", "什么课", "上课"]],
-  ["月考", ["迟到", "什么课", "考试"]],
-  ["青梅竹马", ["从小", "小时候"]],
+// Generic Chinese colloquial key derivation (morphology-based, zero test-case overfitting, zero truncation of author keys)
+const SEPARABLE_VO_ONE = new Set([
+  "算卦", "算命", "看相", "测字", "把脉", "问诊", "抽签", "求签", "打卦", "敬酒", "挡酒", "搜身", "验尸", "盘账", "对账",
+]);
+const SEPARABLE_VO_GE = new Set([
+  "结账", "退货", "赊账", "请假", "逃课", "补课", "挂号", "点单", "订房", "退房", "修车", "打盹", "报案",
+]);
+const GENERIC_COLLOQUIAL_CLUSTERS = [
+  [/^(?:茶钱|赏钱)$/, ["多少钱", "铜钱"]],
+  [/^(?:卦金|诊金|工钱|押金|赎金)$/, ["多少钱"]],
+  [/^(?:亲吻|喘息|床笫)$/, ["亲吻", "喘息", "贴近", "衣领", "触碰", "脱下"]],
 ];
+const COMPOUND_RULE_SUFFIX_RE = /^[\u4e00-\u9fa5]{2,4}(守则|规矩|店规|校规|门规|条例|禁忌|契约|档案|卷宗|账本|名册)$/;
+
+export function expandColloquialWorldbookKeys(baseKeys = [], maxExtras = 6) {
+  const clean = Array.isArray(baseKeys) ? baseKeys : [];
+  const seen = new Set(clean);
+  const extras = [];
+  const pushExtra = (w) => {
+    if (w && !seen.has(w) && extras.length < maxExtras) {
+      seen.add(w);
+      extras.push(w);
+    }
+  };
+  for (const k of clean) {
+    if (SEPARABLE_VO_ONE.has(k)) pushExtra(`${k[0]}一${k[1]}`);
+    if (SEPARABLE_VO_GE.has(k)) pushExtra(`${k[0]}个${k[1]}`);
+    const suf = k.match(COMPOUND_RULE_SUFFIX_RE);
+    if (suf && suf[1] !== k) pushExtra(suf[1]);
+    for (const [re, words] of GENERIC_COLLOQUIAL_CLUSTERS) {
+      if (re.test(k)) words.forEach(pushExtra);
+    }
+  }
+  // Never truncate original author/AI keys; append bounded colloquial variants after them
+  return [...clean, ...extras];
+}
 const VERIFY_AI_SLOP_PATTERNS = [
   ["翻案对比句(不是…而是…)", /不是[^，。！？\n（）『』]{1,22}[，。]\s*而是/],
   ["报告腔(生理性/几不可察/近乎虔诚)", /生理性[的地]?|几不可察|近乎虔诚|条件反射般/],
@@ -69,8 +83,12 @@ export function sanitizeGeneratedWorldbookKeys(worldInfo = []) {
   return worldInfo.map((entry) => {
     if (!entry || typeof entry !== "object") return entry;
     if (entry.constant) return { ...entry, preventRecursion: entry.preventRecursion ?? true };
-    // Prevent dynamic lore/foreshadowing entries from domino-triggering the entire worldbook unless delayUntilRecursion is explicitly used
-    const nextPrevent = entry.delayUntilRecursion ? Boolean(entry.preventRecursion) : true;
+    // Respect explicit boolean preventRecursion (for intentional 2-stage lore chains); default to true when omitted
+    const nextPrevent = typeof entry.preventRecursion === "boolean"
+      ? entry.preventRecursion
+      : typeof entry.prevent_recursion === "boolean"
+        ? entry.prevent_recursion
+        : !entry.delayUntilRecursion;
     if (entry.useRegex || entry.use_regex) return { ...entry, preventRecursion: nextPrevent };
     const rawKeys = Array.isArray(entry.keys) ? entry.keys : [];
     if (!rawKeys.length) return { ...entry, preventRecursion: nextPrevent };
@@ -82,14 +100,8 @@ export function sanitizeGeneratedWorldbookKeys(worldInfo = []) {
       if (rawKeys.length >= 2 && !hasSec && VERIFY_GENERIC_STOPWORD_KEYS.has(s.toLowerCase())) return false;
       return true;
     });
-    if (!clean.length) clean = rawKeys.filter((k) => !/\{\{.*?\}\}/.test(String(k || "")));
-    const expanded = new Set(clean);
-    for (const k of clean) {
-      for (const [trigger, extras] of SAFE_COLLOQUIAL_KEY_EXPANSIONS) {
-        if (k.includes(trigger)) extras.forEach((ex) => expanded.add(ex));
-      }
-    }
-    const finalKeys = [...expanded].slice(0, 12);
+    if (!clean.length) clean = rawKeys.map((k) => String(k || "").trim()).filter((s) => s && !/\{\{.*?\}\}/.test(s));
+    const finalKeys = expandColloquialWorldbookKeys(clean);
     return {
       ...entry,
       preventRecursion: nextPrevent,
