@@ -1,6 +1,7 @@
 import { esc } from "../kernel/esc.js";
 import { effect } from "../runtime/signal.js";
 import { resolveModelMeta } from "../runtime/model-catalog.js";
+import { normalizeApiBaseUrl, sanitizeApiKey } from "../runtime/ai-driver.js";
 
 function downloadSettingsJson(name, obj) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }));
@@ -48,11 +49,15 @@ export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, 
 
   function snapshotCurrentProvider(nameOverride) {
     const cfg = aiConfigSignal.peek();
+    const cleanUrl = normalizeApiBaseUrl(byId("s-url")?.value || cfg.baseUrl || "");
+    const cleanKey = sanitizeApiKey(byId("s-key")?.value || "", "API 密钥");
+    if (byId("s-url") && cleanUrl) byId("s-url").value = cleanUrl;
+    if (byId("s-key")) byId("s-key").value = cleanKey;
     return {
       id: providers[activeProviderIdx]?.id || `prov_${Date.now()}`,
       name: nameOverride || byId("s-api-provider-name")?.value?.trim() || providers[activeProviderIdx]?.name || `提供商 ${providers.length + 1}`,
-      baseUrl: byId("s-url")?.value?.trim() || cfg.baseUrl || "",
-      apiKey: byId("s-key")?.value?.trim() || "",
+      baseUrl: cleanUrl,
+      apiKey: cleanKey,
       model: cfg.model || "", models: Array.isArray(cfg.models) ? cfg.models.slice() : [],
       slot: cfg.slot || "balanced", slots: cfg.slots ? { ...cfg.slots } : { quality: cfg.model || "", balanced: cfg.model || "", fast: cfg.model || "" },
     };

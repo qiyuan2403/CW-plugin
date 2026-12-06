@@ -1,5 +1,6 @@
 import { esc } from "../kernel/esc.js";
 import { buildEndpointModelMetaMap } from "../runtime/model-catalog.js";
+import { normalizeApiBaseUrl, sanitizeApiKey } from "../runtime/ai-driver.js";
 import { buildCreateCardSystemPrompt, buildDiffCardSystemPrompt } from "../kernel/rphub-prompts.js";
 import { effect } from "../runtime/signal.js";
 import { fixAndParse, parseFindReplaceDiffs, diffText, compactDiffParts } from "../kernel/patch-engine.js";
@@ -150,7 +151,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
   }
   store.setToastHandler(toast);
 
-  const modelsEndpoint = (u) => { const s = String(u || "").trim().replace(/\/+$/, ""); return !s ? "" : s.endsWith("/models") ? s : `${s}/models`; };
+  const modelsEndpoint = (u) => { const s = normalizeApiBaseUrl(u); return !s ? "" : `${s}/models`; };
   const currentActiveModel = (cfg) => cfg.slots?.[cfg.slot || "balanced"] || cfg.model || "未选择模型";
   const openModal = (id) => $(id)?.classList.add("open");
   const closeModal = (id) => {
@@ -746,7 +747,16 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     sig.set(-1); closeModal(modalId);
   };
   const fetchApiModelsReq = () => {
-    const url = $("s-url")?.value?.trim() || aiConfigSignal.peek().baseUrl, key = $("s-key")?.value?.trim() || "";
+    const url = normalizeApiBaseUrl($("s-url")?.value || aiConfigSignal.peek().baseUrl);
+    if ($("s-url") && url && $("s-url").value !== url) $("s-url").value = url;
+    let key = "";
+    try {
+      key = sanitizeApiKey($("s-key")?.value || "", "API 密钥");
+      if ($("s-key") && $("s-key").value !== key) $("s-key").value = key;
+    } catch (err) {
+      toast(err.message, "error");
+      return null;
+    }
     if (key) kernel.vault.set("apiKey", key);
     if (!url) { toast("请先填写 API 地址", "error"); return null; }
     return { url, req: fetch(modelsEndpoint(url), { headers: key ? { Authorization: `Bearer ${key}` } : {} }) };
@@ -769,10 +779,25 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     },
     "close-settings": async (btn) => {
       const prevSecs = (await kernel.kv.get("secrets", "keys")) || {};
-      const nextSecs = { ...prevSecs, apiKey: $("s-key")?.value?.trim() || "", imgKey: $("s-img-key")?.value?.trim() || "", tavilyKey: $("s-tool-tavily-key")?.value?.trim() || "", extKey: $("s-ext-key")?.value?.trim() || "" };
+      let nextSecs;
+      try {
+        nextSecs = {
+          ...prevSecs,
+          apiKey: sanitizeApiKey($("s-key")?.value || "", "API 密钥"),
+          imgKey: sanitizeApiKey($("s-img-key")?.value || "", "生图密钥"),
+          tavilyKey: sanitizeApiKey($("s-tool-tavily-key")?.value || "", "Tavily 密钥"),
+          extKey: sanitizeApiKey($("s-ext-key")?.value || "", "提取模型密钥"),
+        };
+      } catch (err) {
+        return toast(err.message, "error");
+      }
+      for (const [id, k] of [["s-key", "apiKey"], ["s-img-key", "imgKey"], ["s-tool-tavily-key", "tavilyKey"], ["s-ext-key", "extKey"]]) {
+        if ($(id) && $(id).value !== nextSecs[k]) $(id).value = nextSecs[k];
+      }
       for (const [k, v] of Object.entries(nextSecs)) v ? kernel.vault.set(k, v) : kernel.vault.delete?.(k);
       await kernel.kv.set("secrets", "keys", nextSecs);
-      const prev = aiConfigSignal.peek(), urlVal = $("s-url")?.value?.trim(), modelVal = $("s-mb")?.value?.trim();
+      const prev = aiConfigSignal.peek(), rawUrlEl = $("s-url"), urlVal = rawUrlEl ? normalizeApiBaseUrl(rawUrlEl.value) : undefined, modelVal = $("s-mb")?.value?.trim();
+      if (rawUrlEl && urlVal !== undefined && rawUrlEl.value !== urlVal) rawUrlEl.value = urlVal;
       const webEnabled = $("s-tool-web-enabled") ? !!$("s-tool-web-enabled").checked : !!prev.webEnabled;
       const nextCfg = { ...prev, baseUrl: urlVal !== undefined ? urlVal : prev.baseUrl, model: modelVal || prev.model, webEnabled };
       aiConfigSignal.set(nextCfg); await kernel.kv.set("ai", "config", nextCfg);

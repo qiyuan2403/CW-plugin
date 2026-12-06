@@ -8,7 +8,7 @@
 - `CW-plugin/`：扩展模块源码与构建产物（`pi-harness` 领域 Agent 与 RP-Hub 试聊联调台、本地向量库、移动端日志面板）
 - `scripts/`：单文件构建、插件打包与 Cloudflare Pages 静态站构建脚本
 - `test/`：自动化回归与静态护栏测试套件（`npm test`）
-- `dist/`：单文件离线 HTML 产物（`角色卡工坊 Canary 0.1.5.0.html`）
+- `dist/`：单文件离线 HTML 产物（`角色卡工坊 Canary 0.1.5.1.html`）
 
 ## 构建与测试
 

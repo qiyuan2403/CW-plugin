@@ -103,7 +103,7 @@ function renderEditablePresetItems(presetItems, targetKind) {
 
 export function buildCreateCardSystemPrompt({ presetItems = null } = {}) {
   const body = renderEditablePresetItems(presetItems, "gen");
-  const protocol = `你是角色卡工坊 Canary 0.1.5.0 的小说级角色卡创作引擎。请直接输出单个合法 JSON 对象（不要输出多余解释或围栏外文字）：
+  const protocol = `你是角色卡工坊 Canary 0.1.5.1 的小说级角色卡创作引擎。请直接输出单个合法 JSON 对象（不要输出多余解释或围栏外文字）：
 {
   "name": "贴合题材且有辨识度的卡名（避开网文文青模板名与XX与YY公式）",
   "description": "百字左右小说导读引言（用你不用{{user}}，Markdown加粗重点）",

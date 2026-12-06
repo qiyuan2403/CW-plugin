@@ -122,7 +122,7 @@ ${body}
 </html>
 `;
 
-const outFile = path.join(outDir, "角色卡工坊 Canary 0.1.5.0.html");
+const outFile = path.join(outDir, "角色卡工坊 Canary 0.1.5.1.html");
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
   fs.writeFileSync(outFile, html, "utf-8");
   console.log(`Built scoped-module single-file HTML (guardrails PASS): ${outFile} (${Buffer.byteLength(html)} bytes, ${ordered.length} isolated modules)`);

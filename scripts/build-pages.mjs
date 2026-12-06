@@ -6,7 +6,7 @@ export function buildPagesBundle({
   root = process.cwd(),
   outDir = path.join(root, ".pages-dist"),
 } = {}) {
-  const singleFileName = "角色卡工坊 Canary 0.1.5.0.html";
+  const singleFileName = "角色卡工坊 Canary 0.1.5.1.html";
   const srcHtmlPath = path.join(root, "dist", singleFileName);
   const srcPluginDir = path.join(root, "CW-plugin");
   const srcRegistryPath = path.join(srcPluginDir, "registry.json");

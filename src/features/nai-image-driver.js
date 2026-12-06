@@ -1,6 +1,7 @@
 import { esc } from "../kernel/esc.js";
 import { effect } from "../runtime/signal.js";
 import { buildNaiTagExtractSystemPrompt } from "../kernel/rphub-prompts.js";
+import { sanitizeApiKey } from "../runtime/ai-driver.js";
 
 export const getNaiBaseUrl = (token) => (String(token || "").trim().toUpperCase().startsWith("STA1N") ? "https://nai.sta1n.cn" : "https://std.loliyc.com");
 const clampNaiSteps = (v) => { const n = Number(v); return !Number.isFinite(n) || n < 1 ? 28 : Math.min(28, Math.max(1, Math.round(n))); };
@@ -54,11 +55,15 @@ export function mountNaiImageDriver({ kernel, ui, naiCache, store }) {
   }
 
   async function getNaiToken() {
-    const domVal = byId("s-img-key")?.value?.trim();
-    if (domVal) return domVal;
+    const domVal = byId("s-img-key")?.value;
+    if (domVal && domVal.trim()) {
+      const cleaned = sanitizeApiKey(domVal, "生图密钥");
+      if (byId("s-img-key") && byId("s-img-key").value !== cleaned) byId("s-img-key").value = cleaned;
+      return cleaned;
+    }
     const secs = (await kernel.kv.get("secrets", "keys")) || {};
     const m = currentMode();
-    return String((m === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || secs.imgKeyRphub || "").trim();
+    return sanitizeApiKey((m === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || secs.imgKeyRphub || "", "生图密钥");
   }
 
   function readNaiParams(promptText) {

@@ -22,7 +22,9 @@ import {
   sanitizePlaytestHtml,
   renderRphubMessageHtml,
   renderPlaytestUiTemplateString,
+  createRphubPlaytestEngine,
 } from "../CW-plugin/src/pi-harness/rphub-playtest.js";
+import { normalizeApiBaseUrl, sanitizeApiKey, splitThinkOutput } from "../src/runtime/ai-driver.js";
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 
@@ -87,37 +89,42 @@ function runOfflineBenchmarks() {
 }
 
 async function runLiveEvalIfRequested() {
-  const apiKey = process.env.CW_EVAL_API_KEY || process.env.OPENAI_API_KEY || "";
-  const baseUrl = (process.env.CW_EVAL_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
+  const apiKey = sanitizeApiKey(process.env.CW_EVAL_API_KEY || process.env.OPENAI_API_KEY || "", "评测密钥");
+  const baseUrl = normalizeApiBaseUrl(process.env.CW_EVAL_BASE_URL || "https://api.openai.com/v1");
   const model = process.env.CW_EVAL_MODEL || "deepseek-chat";
   if (!apiKey) {
-    throw new Error("未检测到 CW_EVAL_API_KEY 或 OPENAI_API_KEY，无法运行 --live 实测");
+    throw new Error("未检测到 CW_EVAL_API_KEY 或 OPENAI_API_KEY，无法运行实测");
   }
+  const invokeLlm = async ({ messages, temperature = 0.75 }) => {
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ model, messages, temperature }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+    const payload = await res.json();
+    const msg = payload?.choices?.[0]?.message || {};
+    const sp = splitThinkOutput(String(msg.content || ""));
+    const think = [msg.reasoning_content || "", sp.think].filter(Boolean).join("\n\n").trim();
+    return { text: String(msg.content || ""), output: sp.output, think };
+  };
+
   const sys = buildCreateCardSystemPrompt();
   const prompt = process.env.CW_EVAL_PROMPT || "做一个在老城区开旧书店、说话慢吞吞但记性很好的学姐角色卡";
   const t0 = Date.now();
-  const res = await fetch(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: "system", content: sys },
-        { role: "user", content: prompt },
-      ],
-      temperature: 0.75,
-    }),
+  const gen = await invokeLlm({
+    messages: [
+      { role: "system", content: sys },
+      { role: "user", content: prompt },
+    ],
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
-  const payload = await res.json();
-  const msg = payload?.choices?.[0]?.message || {};
-  const raw = String(msg.content || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
+  const raw = String(gen.output || gen.text || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
   const cardData = JSON.parse(raw);
   cardData.worldInfo = sanitizeGeneratedWorldbookKeys(cardData.worldInfo || []);
   const report = verifyCardDomain(cardData, { profile: "rphub" });
-  const thinkLen = String(msg.reasoning_content || "").length;
+  const thinkLen = String(gen.think || "").length;
   const proseLen = String(cardData.first_mes || "").length;
-  return {
+  const summary = {
     elapsedSec: Number(((Date.now() - t0) / 1000).toFixed(1)),
     model,
     name: cardData.name,
@@ -130,12 +137,70 @@ async function runLiveEvalIfRequested() {
     slopHits: report.slopAudit.count,
     alwaysActiveTokens: report.budget.approxAlwaysActiveTokens,
   };
+
+  if (process.argv.includes("--playtest")) {
+    const turnsArg = process.argv.find((a) => a.startsWith("--turns="));
+    const totalTurns = Math.min(16, Math.max(2, Number(turnsArg?.split("=")[1]) || 8));
+    const defaultProbes = [
+      "我推门进来避雨，顺手拍了拍伞上的水，随便往最里排书架看了一眼。",
+      "今天街上好像比平时冷清，你一直守在这儿没出去过？",
+      "柜台底下压着的那本旧册子看着年头不浅，也是卖的吗？",
+      "别敷衍我啊，刚才有人路过门口的时候你明显停了一下，到底藏了什么事？",
+      "行吧你不说我不逼你，先帮我找本消磨时间的闲书，顺便借杯热水。",
+      "外头雨停了，要不关门陪我去巷口吃碗热面？",
+      "刚才吃面的时候听隔壁桌提起前两天的动静，这事跟你有关吧？",
+      "天色不早了，我明天再来，钥匙和东西你可别乱放。",
+      "第二天一早我拎着早点敲门，看看你昨晚有没有熬夜。",
+      "把昨晚没说完的半句话接上吧，现在店里没外人。",
+    ];
+    const memKv = new Map();
+    const cardObj = { id: "eval_card", rev: 1, data: cardData };
+    const engine = createRphubPlaytestEngine({
+      ctx: {
+        kv: {
+          get: async (k) => memKv.get(k) ?? null,
+          set: async (k, v) => { memKv.set(k, v); },
+        },
+        ai: { invoke: ({ messages }) => invokeLlm({ messages, temperature: 0.8 }) },
+      },
+      getCard: () => cardObj,
+      onUpdate: () => {},
+    });
+    await engine.resetSession(cardObj);
+    const turnMetrics = [];
+    for (let i = 0; i < totalTurns; i++) {
+      const userLine = defaultProbes[i % defaultProbes.length];
+      await engine.sendUserMessage(userLine);
+      const lastFloor = engine.state.floors[engine.state.floors.length - 1];
+      const ver = lastFloor?.versions?.[lastFloor.activeIdx || 0] || {};
+      const txt = String(ver.text || "");
+      const bracketCount = (txt.match(/（[^）]{4,}）/g) || []).length;
+      const turnAudit = verifyCardDomain({ ...cardData, first_mes: txt }, { profile: "rphub" });
+      turnMetrics.push({
+        turn: i + 1,
+        chars: txt.length,
+        thinkChars: String(ver.think || "").length,
+        mindReadBrackets: bracketCount,
+        dynamicHits: (ver.hitEntries || []).filter((h) => !h.constant).length,
+        slopCount: turnAudit.slopAudit.count,
+      });
+    }
+    summary.playtest = {
+      turns: totalTurns,
+      maxMindReadBrackets: Math.max(...turnMetrics.map((t) => t.mindReadBrackets)),
+      totalSlopHits: turnMetrics.reduce((s, t) => s + t.slopCount, 0),
+      maxDynamicHitsInSingleTurn: Math.max(...turnMetrics.map((t) => t.dynamicHits)),
+      turnMetrics,
+    };
+  }
+
+  return summary;
 }
 
 const offline = runOfflineBenchmarks();
 for (const r of offline) console.log(`[PASS] ${r.name}`);
 
-if (process.argv.includes("--live")) {
+if (process.argv.includes("--live") || process.argv.includes("--playtest")) {
   runLiveEvalIfRequested()
     .then((summary) => console.log("[LIVE SUMMARY]", JSON.stringify(summary, null, 2)))
     .catch((err) => { console.error("[LIVE ERROR]", err.message); process.exit(1); });

@@ -78,11 +78,29 @@ function applySlidingCacheControl(messages, tools) {
   return { messages: outMsgs, tools: outTools };
 }
 
+export function normalizeApiBaseUrl(rawUrl) {
+  let s = String(rawUrl ?? "").replace(/[\u200B-\u200D\uFEFF\u00AD\u2060\r\n]/g, "").trim();
+  if (!s) return "";
+  s = s.replace(/\/+$/, "");
+  s = s.replace(/\/(?:chat\/completions|completions|models|responses|messages)$/i, "");
+  return s.replace(/\/+$/, "");
+}
+
+export function sanitizeApiKey(rawKey, label = "API 密钥") {
+  let s = String(rawKey ?? "").replace(/[\u200B-\u200D\uFEFF\u00AD\u2060\r\n]/g, "").trim();
+  if (!s) return "";
+  s = s.replace(/^Bearer\s+/i, "").trim();
+  if (/[^\x21-\x7E]/.test(s)) {
+    throw new Error(`${label}包含中文、空格或全角符号，请检查并重新粘贴纯英文数字密钥`);
+  }
+  return s;
+}
+
 export function createOpenAiDriver({ getConfig }) {
   const unsupportedCacheControlHosts = new Set();
   const unsupportedCacheKeyHosts = new Set();
   return async function aiDriver(req, { getSecret }) {
-    const cfg = getConfig(), baseUrl = String(cfg.baseUrl || "").replace(/\/+$/, ""), apiKey = getSecret("apiKey"), model = req.model || cfg.model;
+    const cfg = getConfig(), baseUrl = normalizeApiBaseUrl(cfg.baseUrl), apiKey = sanitizeApiKey(getSecret("apiKey"), "API 密钥"), model = req.model || cfg.model;
     if (!baseUrl || !apiKey || !model) throw new Error("请先在设置中配置 API 地址、密钥与默认模型");
     const buildBody = ({ withCacheControl, withCacheKey }) => {
       let reqMessages = req.messages, reqTools = req.tools;

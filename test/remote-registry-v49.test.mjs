@@ -6,6 +6,7 @@ import { remapPluginRegistryItemsForUrl } from "../src/ui/signal-renderer.js";
 import { mergePersistedFrameworksWithBuiltins } from "../src/ui/workshop-store.js";
 import { getBuiltinPresetFrameworks } from "../src/kernel/rphub-prompts.js";
 import { bootWorkshop, restorePersistedPlugins, bootstrapHostedWorkspace } from "../src/app.js";
+import { normalizeApiBaseUrl, sanitizeApiKey } from "../src/runtime/ai-driver.js";
 import { createMemoryStorageHAL } from "../src/storage/dexie-schema.js";
 import { buildPagesBundle } from "../scripts/build-pages.mjs";
 import os from "node:os";
@@ -171,4 +172,16 @@ test("v49-pages: buildPagesBundle outputs same-origin registry & bootstrapHosted
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true });
   }
+});
+
+test("v49-input-hygiene: normalizeApiBaseUrl strips endpoint suffixes & sanitizeApiKey strips zero-width/Bearer and blocks full-width chars", () => {
+  assert.equal(normalizeApiBaseUrl("https://api.deepseek.com/v1/chat/completions/"), "https://api.deepseek.com/v1");
+  assert.equal(normalizeApiBaseUrl("\u200Bhttps://example.com/v1/models\r\n"), "https://example.com/v1");
+  assert.equal(normalizeApiBaseUrl("https://api.anthropic.com/v1/messages"), "https://api.anthropic.com/v1");
+  assert.equal(normalizeApiBaseUrl("https://sta1n.ai/v1///"), "https://sta1n.ai/v1");
+
+  assert.equal(sanitizeApiKey(" \u200BBearer sk-abc_123-XYZ\uFEFF\r\n "), "sk-abc_123-XYZ");
+  assert.equal(sanitizeApiKey(""), "");
+  assert.throws(() => sanitizeApiKey("sk-中文密钥123"), /纯英文数字密钥/);
+  assert.throws(() => sanitizeApiKey("sk-abc 123"), /纯英文数字密钥/);
 });

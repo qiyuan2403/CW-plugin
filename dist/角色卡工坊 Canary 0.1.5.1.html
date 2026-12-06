@@ -6133,11 +6133,27 @@ function applySlidingCacheControl(messages, tools) {
   }
   return { messages: outMsgs, tools: outTools };
 }
+function normalizeApiBaseUrl(rawUrl) {
+  let s = String(rawUrl ?? "").replace(/[\u200B-\u200D\uFEFF\u00AD\u2060\r\n]/g, "").trim();
+  if (!s) return "";
+  s = s.replace(/\/+$/, "");
+  s = s.replace(/\/(?:chat\/completions|completions|models|responses|messages)$/i, "");
+  return s.replace(/\/+$/, "");
+}
+function sanitizeApiKey(rawKey, label = "API 密钥") {
+  let s = String(rawKey ?? "").replace(/[\u200B-\u200D\uFEFF\u00AD\u2060\r\n]/g, "").trim();
+  if (!s) return "";
+  s = s.replace(/^Bearer\s+/i, "").trim();
+  if (/[^\x21-\x7E]/.test(s)) {
+    throw new Error(`${label}包含中文、空格或全角符号，请检查并重新粘贴纯英文数字密钥`);
+  }
+  return s;
+}
 function createOpenAiDriver({ getConfig }) {
   const unsupportedCacheControlHosts = new Set();
   const unsupportedCacheKeyHosts = new Set();
   return async function aiDriver(req, { getSecret }) {
-    const cfg = getConfig(), baseUrl = String(cfg.baseUrl || "").replace(/\/+$/, ""), apiKey = getSecret("apiKey"), model = req.model || cfg.model;
+    const cfg = getConfig(), baseUrl = normalizeApiBaseUrl(cfg.baseUrl), apiKey = sanitizeApiKey(getSecret("apiKey"), "API 密钥"), model = req.model || cfg.model;
     if (!baseUrl || !apiKey || !model) throw new Error("请先在设置中配置 API 地址、密钥与默认模型");
     const buildBody = ({ withCacheControl, withCacheKey }) => {
       let reqMessages = req.messages, reqTools = req.tools;
@@ -6288,7 +6304,7 @@ function createOpenAiDriver({ getConfig }) {
     return res;
   };
 }
-exports.splitThinkOutput = splitThinkOutput; exports.createOpenAiDriver = createOpenAiDriver;
+exports.splitThinkOutput = splitThinkOutput; exports.normalizeApiBaseUrl = normalizeApiBaseUrl; exports.sanitizeApiKey = sanitizeApiKey; exports.createOpenAiDriver = createOpenAiDriver;
 },
 24: function(exports, __req) {
 /* src/runtime/signal.js */
@@ -6548,7 +6564,7 @@ function renderEditablePresetItems(presetItems, targetKind) {
 }
 function buildCreateCardSystemPrompt({ presetItems = null } = {}) {
   const body = renderEditablePresetItems(presetItems, "gen");
-  const protocol = `你是角色卡工坊 Canary 0.1.5.0 的小说级角色卡创作引擎。请直接输出单个合法 JSON 对象（不要输出多余解释或围栏外文字）：
+  const protocol = `你是角色卡工坊 Canary 0.1.5.1 的小说级角色卡创作引擎。请直接输出单个合法 JSON 对象（不要输出多余解释或围栏外文字）：
 {
   "name": "贴合题材且有辨识度的卡名（避开网文文青模板名与XX与YY公式）",
   "description": "百字左右小说导读引言（用你不用{{user}}，Markdown加粗重点）",
@@ -7462,6 +7478,7 @@ exports.canUseBlobWorker = canUseBlobWorker; exports.runInComputeWorker = runInC
 /* src/ui/signal-renderer.js */
 const { esc } = __req(12);
 const { buildEndpointModelMetaMap } = __req(20);
+const { normalizeApiBaseUrl, sanitizeApiKey } = __req(23);
 const { buildCreateCardSystemPrompt, buildDiffCardSystemPrompt } = __req(26);
 const { effect } = __req(24);
 const { fixAndParse, parseFindReplaceDiffs, diffText, compactDiffParts } = __req(11);
@@ -7610,7 +7627,7 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: ext
   }
   store.setToastHandler(toast);
 
-  const modelsEndpoint = (u) => { const s = String(u || "").trim().replace(/\/+$/, ""); return !s ? "" : s.endsWith("/models") ? s : `${s}/models`; };
+  const modelsEndpoint = (u) => { const s = normalizeApiBaseUrl(u); return !s ? "" : `${s}/models`; };
   const currentActiveModel = (cfg) => cfg.slots?.[cfg.slot || "balanced"] || cfg.model || "未选择模型";
   const openModal = (id) => $(id)?.classList.add("open");
   const closeModal = (id) => {
@@ -8206,7 +8223,16 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: ext
     sig.set(-1); closeModal(modalId);
   };
   const fetchApiModelsReq = () => {
-    const url = $("s-url")?.value?.trim() || aiConfigSignal.peek().baseUrl, key = $("s-key")?.value?.trim() || "";
+    const url = normalizeApiBaseUrl($("s-url")?.value || aiConfigSignal.peek().baseUrl);
+    if ($("s-url") && url && $("s-url").value !== url) $("s-url").value = url;
+    let key = "";
+    try {
+      key = sanitizeApiKey($("s-key")?.value || "", "API 密钥");
+      if ($("s-key") && $("s-key").value !== key) $("s-key").value = key;
+    } catch (err) {
+      toast(err.message, "error");
+      return null;
+    }
     if (key) kernel.vault.set("apiKey", key);
     if (!url) { toast("请先填写 API 地址", "error"); return null; }
     return { url, req: fetch(modelsEndpoint(url), { headers: key ? { Authorization: `Bearer ${key}` } : {} }) };
@@ -8229,10 +8255,25 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: ext
     },
     "close-settings": async (btn) => {
       const prevSecs = (await kernel.kv.get("secrets", "keys")) || {};
-      const nextSecs = { ...prevSecs, apiKey: $("s-key")?.value?.trim() || "", imgKey: $("s-img-key")?.value?.trim() || "", tavilyKey: $("s-tool-tavily-key")?.value?.trim() || "", extKey: $("s-ext-key")?.value?.trim() || "" };
+      let nextSecs;
+      try {
+        nextSecs = {
+          ...prevSecs,
+          apiKey: sanitizeApiKey($("s-key")?.value || "", "API 密钥"),
+          imgKey: sanitizeApiKey($("s-img-key")?.value || "", "生图密钥"),
+          tavilyKey: sanitizeApiKey($("s-tool-tavily-key")?.value || "", "Tavily 密钥"),
+          extKey: sanitizeApiKey($("s-ext-key")?.value || "", "提取模型密钥"),
+        };
+      } catch (err) {
+        return toast(err.message, "error");
+      }
+      for (const [id, k] of [["s-key", "apiKey"], ["s-img-key", "imgKey"], ["s-tool-tavily-key", "tavilyKey"], ["s-ext-key", "extKey"]]) {
+        if ($(id) && $(id).value !== nextSecs[k]) $(id).value = nextSecs[k];
+      }
       for (const [k, v] of Object.entries(nextSecs)) v ? kernel.vault.set(k, v) : kernel.vault.delete?.(k);
       await kernel.kv.set("secrets", "keys", nextSecs);
-      const prev = aiConfigSignal.peek(), urlVal = $("s-url")?.value?.trim(), modelVal = $("s-mb")?.value?.trim();
+      const prev = aiConfigSignal.peek(), rawUrlEl = $("s-url"), urlVal = rawUrlEl ? normalizeApiBaseUrl(rawUrlEl.value) : undefined, modelVal = $("s-mb")?.value?.trim();
+      if (rawUrlEl && urlVal !== undefined && rawUrlEl.value !== urlVal) rawUrlEl.value = urlVal;
       const webEnabled = $("s-tool-web-enabled") ? !!$("s-tool-web-enabled").checked : !!prev.webEnabled;
       const nextCfg = { ...prev, baseUrl: urlVal !== undefined ? urlVal : prev.baseUrl, model: modelVal || prev.model, webEnabled };
       aiConfigSignal.set(nextCfg); await kernel.kv.set("ai", "config", nextCfg);
@@ -10368,6 +10409,7 @@ exports.mountAvatarSeedGallery = mountAvatarSeedGallery;
 const { esc } = __req(12);
 const { effect } = __req(24);
 const { resolveModelMeta } = __req(20);
+const { normalizeApiBaseUrl, sanitizeApiKey } = __req(23);
 
 function downloadSettingsJson(name, obj) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }));
@@ -10414,11 +10456,15 @@ function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, store }
 
   function snapshotCurrentProvider(nameOverride) {
     const cfg = aiConfigSignal.peek();
+    const cleanUrl = normalizeApiBaseUrl(byId("s-url")?.value || cfg.baseUrl || "");
+    const cleanKey = sanitizeApiKey(byId("s-key")?.value || "", "API 密钥");
+    if (byId("s-url") && cleanUrl) byId("s-url").value = cleanUrl;
+    if (byId("s-key")) byId("s-key").value = cleanKey;
     return {
       id: providers[activeProviderIdx]?.id || `prov_${Date.now()}`,
       name: nameOverride || byId("s-api-provider-name")?.value?.trim() || providers[activeProviderIdx]?.name || `提供商 ${providers.length + 1}`,
-      baseUrl: byId("s-url")?.value?.trim() || cfg.baseUrl || "",
-      apiKey: byId("s-key")?.value?.trim() || "",
+      baseUrl: cleanUrl,
+      apiKey: cleanKey,
       model: cfg.model || "", models: Array.isArray(cfg.models) ? cfg.models.slice() : [],
       slot: cfg.slot || "balanced", slots: cfg.slots ? { ...cfg.slots } : { quality: cfg.model || "", balanced: cfg.model || "", fast: cfg.model || "" },
     };
@@ -10860,6 +10906,7 @@ exports.mountSettingsProvidersAndUiBridge = mountSettingsProvidersAndUiBridge;
 const { esc } = __req(12);
 const { effect } = __req(24);
 const { buildNaiTagExtractSystemPrompt } = __req(26);
+const { sanitizeApiKey } = __req(23);
 const getNaiBaseUrl = (token) => (String(token || "").trim().toUpperCase().startsWith("STA1N") ? "https://nai.sta1n.cn" : "https://std.loliyc.com");
 const clampNaiSteps = (v) => { const n = Number(v); return !Number.isFinite(n) || n < 1 ? 28 : Math.min(28, Math.max(1, Math.round(n))); };
 
@@ -10911,11 +10958,15 @@ function mountNaiImageDriver({ kernel, ui, naiCache, store }) {
   }
 
   async function getNaiToken() {
-    const domVal = byId("s-img-key")?.value?.trim();
-    if (domVal) return domVal;
+    const domVal = byId("s-img-key")?.value;
+    if (domVal && domVal.trim()) {
+      const cleaned = sanitizeApiKey(domVal, "生图密钥");
+      if (byId("s-img-key") && byId("s-img-key").value !== cleaned) byId("s-img-key").value = cleaned;
+      return cleaned;
+    }
     const secs = (await kernel.kv.get("secrets", "keys")) || {};
     const m = currentMode();
-    return String((m === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || secs.imgKeyRphub || "").trim();
+    return sanitizeApiKey((m === "rphub" ? secs.imgKeyRphub : secs.imgKey) || secs.imgKey || secs.imgKeyRphub || "", "生图密钥");
   }
 
   function readNaiParams(promptText) {
