@@ -11,7 +11,7 @@ import {
   DAILY_CHATTER_PROBES,
   sanitizeGeneratedWorldbookKeys,
 } from "../src/kernel/card-verifier.js";
-import { getBuiltinPresetFrameworks, buildCreateCardSystemPrompt } from "../src/kernel/rphub-prompts.js";
+import { getBuiltinPresetFrameworks, buildCreateCardSystemPrompt, getDefaultRphubPresetItems } from "../src/kernel/rphub-prompts.js";
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 
