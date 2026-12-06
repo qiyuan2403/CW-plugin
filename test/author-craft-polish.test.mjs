@@ -174,18 +174,25 @@ test("CraftPolish-4: Built-in preset frameworks expose both RP-Hub refined & Sil
   assert.ok(sys.includes("禁止套用含「与」「和」字"));
 });
 
-test("CraftPolish-5: Verifier slopAudit flags cross-model structural/lexical slop and key sanitizer expands Chinese V-O inflections", async () => {
+test("CraftPolish-5: Verifier slopAudit flags cross-model structural/lexical/trailer slop and key sanitizer expands Chinese V-O inflections", async () => {
   const kernel = createKernel({ storage: createMemoryStorageHAL() });
   const sloppy = await kernel.cards.create({
     name: "测试八股卡",
-    first_mes: "『{{user}}来了。』他喉结滚动，眼角渗出生理性的泪水，这句话像石子投入湖中泛起层层涟漪。这不是巧合，而是宿命。",
+    first_mes: "『{{user}}来了。』他喉结滚动，眼角渗出生理性的泪水，这句话像石子投入湖中泛起层层涟漪。这不是巧合，而是宿命。他不知道的是，命运的齿轮已经开始转动。",
   });
   const rep = verifyCardDomain(sloppy.data, { profile: "rphub" });
-  assert.ok(rep.slopAudit.count >= 3, `expected >=3 slop families flagged, got ${rep.slopAudit.count}`);
+  assert.ok(rep.slopAudit.count >= 5, `expected >=5 slop families flagged, got ${rep.slopAudit.count}`);
 
   const expanded = sanitizeGeneratedWorldbookKeys([
-    { comment: "卦摊", keys: ["算卦", "铜板", "下雨"], constant: false },
+    { comment: "卦摊", keys: ["算卦", "茶钱", "下雨"], constant: false },
   ]);
   assert.ok(!expanded[0].keys.includes("下雨"), "weather small-talk stopword '下雨' must be stripped");
   assert.ok(expanded[0].keys.includes("算一卦"), "separable V-O '算卦' must expand to colloquial '算一卦'");
+  assert.ok(expanded[0].keys.includes("铜钱"), "'茶钱' must expand to colloquial '铜钱'");
+});
+
+test("CraftPolish-6: Pre-AI human novel benchmarks (<=2022 light novels & human web novels) and onion-layered macro/foreshadowing architecture are wired", () => {
+  const sys = buildCreateCardSystemPrompt();
+  assert.ok(sys.includes("米泽穗信《冰菓》") && sys.includes("三秋缒《三日间的幸福》") && sys.includes("远瞳《深海余烬》"));
+  assert.ok(sys.includes("大局暗流与时间推进") && sys.includes("表层日常伪装") && sys.includes("水下真实因果") && sys.includes("阶梯回收火候"));
 });
