@@ -386,24 +386,18 @@ function createProductionIdealCore(ctx, hooks = {}) {
     "客人", "人类", "世界", "设定", "角色", "剧情", "内容", "秘密", "记忆", "时间",
     "房间", "声音", "眼神", "身体", "自己", "我们", "你们", "他们", "商品", "饮料", "下雨",
   ]);
-  const PI_SAFE_KEY_EXPANSIONS = [
-    ["算卦", ["算一卦", "算命", "多少钱"]],
-    ["算命", ["算一卦", "算卦", "多少钱"]],
-    ["茶钱", ["铜钱", "多少钱", "赏钱"]],
-    ["赏钱", ["铜钱", "多少钱", "茶钱"]],
-    ["亲吻", ["喘息", "贴近", "衣领", "触碰", "脱下"]],
-    ["喘息", ["亲吻", "贴近", "触碰", "脱下"]],
-    ["床笫", ["亲吻", "喘息", "贴近", "脱下"]],
-    ["折射镜", ["望远镜", "星星", "观测"]],
-    ["望远镜", ["星星", "星空", "观测"]],
-    ["法器", ["桃木剑", "铜钱", "符纸"]],
-    ["桃木剑", ["法器", "兵器"]],
-    ["铜钱", ["法器", "铜板"]],
-    ["裱花", ["烘焙", "甜品", "手艺"]],
-    ["打盹", ["打瞌睡", "瞌睡", "犯困"]],
-    ["上学", ["迟到", "什么课", "上课"]],
-    ["青梅", ["从小", "小时候"]],
+  const PI_SEPARABLE_VO_ONE = new Set([
+    "算卦", "算命", "看相", "测字", "把脉", "问诊", "抽签", "求签", "打卦", "敬酒", "挡酒", "搜身", "验尸", "盘账", "对账",
+  ]);
+  const PI_SEPARABLE_VO_GE = new Set([
+    "结账", "退货", "赊账", "请假", "逃课", "补课", "挂号", "点单", "订房", "退房", "修车", "打盹", "报案",
+  ]);
+  const PI_COLLOQUIAL_CLUSTERS = [
+    [/^(?:茶钱|赏钱)$/, ["多少钱", "铜钱"]],
+    [/^(?:卦金|诊金|工钱|押金|赎金)$/, ["多少钱"]],
+    [/^(?:亲吻|喘息|床笫)$/, ["亲吻", "喘息", "贴近", "衣领", "触碰", "脱下"]],
   ];
+  const PI_RULE_SUFFIX_RE = /^[\u4e00-\u9fa5]{2,4}(守则|规矩|店规|校规|门规|条例|禁忌|契约|档案|卷宗|账本|名册)$/;
 
   function normalizePatchedWorldbook(prev = {}, src = {}, fallbackOrder = 10, fallbackUid = null, sanitizeStopwords = false) {
     const posMap = { 0: "before_char", "0": "before_char", 1: "after_char", "1": "after_char", 4: "at_depth", "4": "at_depth" };
@@ -432,13 +426,24 @@ function createProductionIdealCore(ctx, hooks = {}) {
         ? noMacros.filter((k) => [...k].length >= 2 && (keysecondary.length > 0 || !PI_GENERIC_STOPWORDS.has(k.toLowerCase())))
         : noMacros;
       const baseKeys = filtered.length > 0 ? filtered : noMacros;
-      const expanded = new Set(baseKeys);
-      for (const k of baseKeys) {
-        for (const [trig, extras] of PI_SAFE_KEY_EXPANSIONS) {
-          if (k.includes(trig)) extras.forEach((ex) => expanded.add(ex));
+      // Preserve 100% of original keys; only append bounded generic morphological variants on new entry creation (action === "add")
+      if (!Array.isArray(prev.keys) || !prev.keys.length) {
+        const seen = new Set(baseKeys);
+        const extras = [];
+        const pushEx = (w) => { if (w && !seen.has(w) && extras.length < 6) { seen.add(w); extras.push(w); } };
+        for (const k of baseKeys) {
+          if (PI_SEPARABLE_VO_ONE.has(k)) pushEx(`${k[0]}一${k[1]}`);
+          if (PI_SEPARABLE_VO_GE.has(k)) pushEx(`${k[0]}个${k[1]}`);
+          const suf = k.match(PI_RULE_SUFFIX_RE);
+          if (suf && suf[1] !== k) pushEx(suf[1]);
+          for (const [re, words] of PI_COLLOQUIAL_CLUSTERS) {
+            if (re.test(k)) words.forEach(pushEx);
+          }
         }
+        keys = [...baseKeys, ...extras];
+      } else {
+        keys = baseKeys;
       }
-      keys = [...expanded].slice(0, 12);
     }
     const numOr = (v, fb) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : fb);
     const order = numOr(src.order ?? src.insertion_order, numOr(prev.order ?? prev.insertion_order, fallbackOrder));
@@ -689,7 +694,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
       return { ok: added.length > 0 || !errors.length, batchId, stagedCount: added.length, totalPending: stagedList.length, preApplyCheck, stagedItems: added.map((p) => ({ id: p.id, label: p.label, diff: p.diff, before: p.before, after: p.after })), errors, summary: added.length ? `已暂存 ${added.length} 项修改（当前共 ${stagedList.length} 项待确认）${checkSuffix}` : `未暂存任何修改：${errors.map((e) => `${e.field}:${e.reason}`).join("；") || "内容无变化"}` };
     }, { bypassCache: true }),
 
-    apply_staged_patches: withScopedCard(async (card, { batchId } = {}, runCtx = null) => {
+    apply_staged_patches: withScopedCard(async (card, { batchId, triggerAutoReplay = false } = {}, runCtx = null) => {
       const stagedList = getCardStaged(card.id), picked = stagedList.filter((p) => p.selected && (!batchId || p.batchId === batchId));
       if (!picked.length) return { ok: false, error: "NO_SELECTED_PATCHES" };
       state.aiMutating = true;
@@ -717,7 +722,24 @@ function createProductionIdealCore(ctx, hooks = {}) {
         const patchedKinds = picked.map((p) => p.field || p.type);
         await playtest.onCardCommitted(updated, patchedKinds).catch(() => {});
         hooks.onNodesPatched?.(updatedNodes, sysNode);
-        return { ok: true, appliedCount: picked.length, rev: updated.rev, patchedKinds, snapshotId: state.lastSnapId, updatedNodes, sysNode };
+        let autoReplay = null;
+        if (
+          triggerAutoReplay &&
+          !state.running &&
+          playtest.state.config.autoReplayOnPatch &&
+          playtest.state.floors.length >= 2 &&
+          patchedKinds.some((k) => k !== "regex" && k !== "regexScripts" && k !== "creator_notes" && k !== "avatar_prompt")
+        ) {
+          autoReplay = await playtest.replayFloor(-1, { reasonLabel: "修后对比" }).catch(() => null);
+          if (autoReplay?.ok) {
+            const tipNode = store.appendNode(targetSid, {
+              role: "system",
+              text: `已自动将新卡片 (v${autoReplay.version.cardRev}) 热重载至试聊第 #${autoReplay.floor} 楼，生成「${autoReplay.version.label}」（共 ${autoReplay.versionCount} 版可左右切换对比）。`,
+            });
+            hooks.onNodesPatched?.([], tipNode);
+          }
+        }
+        return { ok: true, appliedCount: picked.length, rev: updated.rev, patchedKinds, autoReplay, snapshotId: state.lastSnapId, updatedNodes, sysNode };
       } finally { state.aiMutating = false; }
     }, { bypassCache: true }),
 
@@ -1139,6 +1161,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
       } else if (kind === "play") {
         // Lightweight pointer ONLY — NEVER auto-dump playtest prose or thinking!
         const flArg = target && target !== "latest" ? Number(target) : -1;
+        if (Number.isFinite(flArg) && flArg >= 0) playtest.setReferencedFloor(flArg);
         const label = flArg >= 0 ? `@play:${flArg}` : "@play";
         mentions.push({ kind: "play", target: String(flArg), label });
         blocks.push(`[试聊楼层指针 ${label}：当前试聊台共 ${playtest.state.floors.length} 楼（卡片 v${playtest.state.lastSyncedRev}）。正文与思考链未预塞入上下文，请主动调用 batch_read({ ops: [{ op: "playtest", target: "floor", index: ${Number.isFinite(flArg) ? flArg : -1}, field: "prose" }] }) 读取正文与命中世界书；排查推理冲突或泄底原因时再传 field: "think" 读取思考链]`);

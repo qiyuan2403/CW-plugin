@@ -142,26 +142,97 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
   const getCurrentBranchLabel = (path) => { for (let i = path.length - 1; i >= 0; i--) if (path[i].label) return path[i].label; return "main"; };
   const computeContextBreakdown = () => tokenTracker.compute(buildSystemPrompt(), state.card, store.getActivePath(), state.contextWindow, core.getContextMessagesFromPath);
 
+  const fnvSkillHash = (str = "") => {
+    let h = 0x811c9dc5;
+    const s = String(str);
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(36);
+  };
+
   async function ensureBuiltinSkillsSeeded({ forceReset = false } = {}) {
     if (!ctx.skills?.list || !ctx.skills?.upsert) return 0;
-    const seededFlag = await ctx.kv.get("builtin_skills_seeded_v1").catch(() => null);
-    if (!forceReset && seededFlag) return 0;
+    const seededMeta = await ctx.kv.get("builtin_skills_seeded_v1").catch(() => null);
     const existing = await ctx.skills.list().catch(() => []);
-    const existingNames = new Set(existing.map((s) => String(s?.name || "").trim().toLowerCase()));
+    const byName = new Map(existing.map((s) => [String(s?.name || "").trim().toLowerCase(), s]));
+    const prevHashes = (seededMeta && typeof seededMeta === "object" && seededMeta.hashes) ? seededMeta.hashes : null;
+    const prevSeededSet = new Set(
+      Array.isArray(seededMeta?.seededNames)
+        ? seededMeta.seededNames
+        : (seededMeta ? BUILTIN_PI_SKILLS.map((s) => s.name.toLowerCase()) : [])
+    );
+    const nextHashes = { ...(prevHashes || {}) };
+    const nextSeeded = new Set(prevSeededSet);
     let written = 0;
+
     for (const sk of BUILTIN_PI_SKILLS) {
       const key = sk.name.toLowerCase();
-      if (!forceReset && existingNames.has(key)) continue;
-      await ctx.skills.upsert({
-        name: sk.name,
-        description: sk.description,
-        stages: sk.stages || ["all"],
-        enabled: true,
-        content: sk.content,
-      });
-      written++;
+      const targetHash = fnvSkillHash(sk.content);
+      const curMeta = byName.get(key);
+
+      if (forceReset) {
+        await ctx.skills.upsert({
+          name: sk.name,
+          description: sk.description,
+          stages: sk.stages || ["all"],
+          enabled: true,
+          content: sk.content,
+        });
+        nextHashes[key] = targetHash;
+        nextSeeded.add(key);
+        written++;
+        continue;
+      }
+
+      if (!curMeta) {
+        // Respect user deletions: only seed if this built-in skill was NEVER seeded before
+        if (!prevSeededSet.has(key)) {
+          await ctx.skills.upsert({
+            name: sk.name,
+            description: sk.description,
+            stages: sk.stages || ["all"],
+            enabled: true,
+            content: sk.content,
+          });
+          nextHashes[key] = targetHash;
+          nextSeeded.add(key);
+          written++;
+        }
+        continue;
+      }
+
+      nextSeeded.add(key);
+      if (!seededMeta) {
+        // Pre-existing user skill before first seed -> keep user's version untouched!
+        continue;
+      }
+
+      // Already seeded before -> curMeta from skills.list() already carries full content even when enabled===false
+      const curContent = String(curMeta.content ?? "");
+      const curHash = fnvSkillHash(curContent);
+      const isUntouchedLegacyV1 = !prevHashes && /^#\s+(角色立体塑造|小说第一章|小说级大局|角色卡 HTML|HTML \/ 正则|多角色卡|RP-Hub 生态|角色卡四视角)/.test(curContent.trim());
+      if (curHash !== targetHash && ((prevHashes && prevHashes[key] && curHash === prevHashes[key]) || isUntouchedLegacyV1)) {
+        await ctx.skills.upsert({
+          id: curMeta.id,
+          name: sk.name,
+          description: sk.description,
+          stages: sk.stages || ["all"],
+          enabled: curMeta.enabled !== false,
+          content: sk.content,
+        });
+        nextHashes[key] = targetHash;
+        written++;
+      } else if (!prevHashes && curHash === targetHash) {
+        nextHashes[key] = targetHash;
+      }
     }
-    await ctx.kv.set("builtin_skills_seeded_v1", { v: 1, count: BUILTIN_PI_SKILLS.length, at: Date.now() }).catch(() => {});
+
+    await ctx.kv.set("builtin_skills_seeded_v1", {
+      v: 2,
+      count: BUILTIN_PI_SKILLS.length,
+      seededNames: [...nextSeeded],
+      hashes: nextHashes,
+      at: Date.now(),
+    }).catch(() => {});
     return written;
   }
 
@@ -409,10 +480,10 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     .pi2-body{flex:1;min-height:0;display:flex;overflow:hidden}.pi2-primary,.pi2-secondary{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.pi2-secondary{display:none;border-left:1px solid var(--bd);background:var(--bg)}
     @media(min-width:860px){.pi2-primary{flex:1.25}.pi2-secondary{display:flex;flex:1}}
     .pi2-play-stage{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;overflow:hidden;background:var(--bg)}
-    .pi2-hud-anchor{position:absolute;top:52px;right:10px;z-index:34;pointer-events:none;max-width:calc(100% - 20px);display:flex;flex-direction:column;align-items:flex-end}
-    .pi2-hud-pill{pointer-events:auto;display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--bg-card);color:var(--tx);border:1px solid var(--accent);box-shadow:0 6px 20px rgba(0,0,0,.22);font-size:12px;font-weight:650;cursor:pointer}
-    .pi2-hud-box{pointer-events:auto;width:min(366px,calc(100vw - 20px));max-height:42dvh;background:var(--bg-card);border:1px solid var(--bd2);border-radius:14px;box-shadow:0 12px 34px rgba(0,0,0,.28);display:flex;flex-direction:column;overflow:hidden}
-    @media(min-width:860px){.pi2-hud-box{width:380px;max-height:62dvh}}
+    .pi2-hud-anchor{position:absolute;top:5px;right:10px;z-index:34;pointer-events:none;max-width:calc(100% - 20px);max-height:calc(100% - 10px);display:flex;flex-direction:column;align-items:flex-end}
+    .pi2-hud-pill{pointer-events:auto;display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:var(--bg-card);color:var(--tx);border:1px solid var(--accent);box-shadow:0 6px 20px rgba(0,0,0,.22);font-size:12px;font-weight:650;cursor:pointer}
+    .pi2-hud-box{pointer-events:auto;width:min(366px,calc(100vw - 20px));max-height:min(340px,calc(100% - 10px));background:var(--bg-card);border:1px solid var(--bd2);border-radius:14px;box-shadow:0 12px 34px rgba(0,0,0,.28);display:flex;flex-direction:column;overflow:hidden}
+    @media(min-width:860px){.pi2-hud-box{width:380px;max-height:min(520px,calc(100% - 16px))}}
     .pi2-clean-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--bd);background:var(--bg-card);flex-shrink:0;position:relative;z-index:20}
     .pi2-icon-btn{width:34px;height:34px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
     .pi2-center-stack{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:3px}
@@ -478,7 +549,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     if (tab === "play") {
       state.mobileTab = "play";
       if (!playtest.state.floors.length || playtest.state.cardId !== state.cardId) {
-        playtest.resetSession(state.card).catch(() => {});
+        playtest.ensureCardLoaded(state.card).catch(() => {});
       }
       return renderAll();
     }
@@ -686,7 +757,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
           <button type="button" class="pi2-mini" data-pi-act="toggle-agent-hud" style="padding:2px 7px;font-size:11px;">收起</button>
         </div>
       </div>
-      <div id="pi2-hud-feed" style="flex:1;min-height:84px;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:6px;">${renderHudFeedInnerHtml()}</div>
+      <div id="pi2-hud-feed" style="flex:1;min-height:0;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:6px;">${renderHudFeedInnerHtml()}</div>
       <div style="padding:6px 8px;border-top:1px solid var(--bd);background:var(--bg-card);display:flex;gap:6px;align-items:flex-end;flex-shrink:0;">
         <textarea id="pi-hud-input" rows="2" placeholder="直接说哪句不对（Agent按需自取正文/思考链并热重载）..." style="flex:1;resize:none;padding:5px 8px;border-radius:9px;border:1px solid var(--bd2);background:var(--bg);color:var(--tx);font-size:12px;line-height:1.4;outline:none;">${esc(state.inputDraft)}</textarea>
         <div style="display:flex;flex-direction:column;gap:4px;">
@@ -715,6 +786,8 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
       const verSwitchHtml = verTotal > 1
         ? `<span class="pi2-pill accent" style="padding:1px 6px;gap:5px;"><button type="button" data-pi-play-ver="${fIdx}:-1" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;font-weight:700;">‹</button><span>${vIdx + 1}/${verTotal} ${esc(ver.label || "")}</span><button type="button" data-pi-play-ver="${fIdx}:1" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;font-weight:700;">›</button></span>`
         : `<span class="mono" style="font-size:10.5px;color:var(--tx3);">v${ver.cardRev || state.card?.rev || 1}</span>`;
+      const topTplHtml = Array.isArray(ver.uiTemplateBlocks?.top) && ver.uiTemplateBlocks.top.length ? ver.uiTemplateBlocks.top.join("") : "";
+      const botTplHtml = Array.isArray(ver.uiTemplateBlocks?.bottom) && ver.uiTemplateBlocks.bottom.length ? ver.uiTemplateBlocks.bottom.join("") : "";
       return `<div class="pi2-card" data-play-floor="${fl.floor}" style="gap:8px;">
         <div class="pi2-meta" style="flex-wrap:wrap;">
           <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="pi2-tag">#${fl.floor}</span><strong>${esc(charName)}</strong>${verSwitchHtml}${greetSwitchHtml}</span>
@@ -723,7 +796,9 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
             <button type="button" class="pi2-mini" data-pi-play-ask="${fl.floor}" style="padding:2px 7px;font-size:11px;color:var(--accent);font-weight:600;">@此楼找Agent改</button>
           </div>
         </div>
+        ${topTplHtml}
         <div class="pi2-play-rendered" style="font-size:14px;line-height:1.72;word-break:break-word;">${ver.renderedHtml || esc(ver.text || "")}</div>
+        ${botTplHtml}
         ${(ver.think || (ver.hitEntries && ver.hitEntries.length) || ver.uiDiff) ? `<div style="display:flex;gap:6px;flex-wrap:wrap;padding-top:4px;border-top:1px dashed var(--bd);">
           ${ver.think ? `<button type="button" class="pi2-pill ${showTh ? "accent" : ""}" data-pi-play-think="${esc(thinkKey)}" style="cursor:pointer;">思考链 ${ver.think.length}字 ${showTh ? "▴" : "▾"}</button>` : ""}
           ${(ver.hitEntries && ver.hitEntries.length) ? `<button type="button" class="pi2-pill ${nonConstHits.length ? "ok" : ""}" data-pi-play-hits="${esc(thinkKey)}" style="cursor:pointer;">触发 ${nonConstHits.length}条动态${constHits.length ? `+${constHits.length}常驻` : ""} ${showHi ? "▴" : "▾"}</button>` : ""}
@@ -759,7 +834,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
 
   function renderPlaytestStageHtml() {
     if ((!playtest.state.floors.length || playtest.state.cardId !== state.cardId) && state.card) {
-      playtest.resetSession(state.card).catch(() => {});
+      playtest.ensureCardLoaded(state.card).catch(() => {});
     }
     const cfg = playtest.state.config, onCnt = RPHUB_PLAYTEST_PRESET_META.filter((m) => cfg.presets?.[m.key]).length;
     const povLabel = cfg.pov === "second" ? "二人称(你)" : cfg.pov === "third" ? "三人称" : "随原卡";
@@ -960,7 +1035,11 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     state.activeNsId = nextNsId; state.activeNsName = activeNs?.name || "默认工作区";
     state.activeProjectGrants = activeNs?.globalGrants ? { ...activeNs.globalGrants } : { read: false, write: false };
     if (nsChanged || reloadTree) { const nsAgents = await ctx.kv.get(`agents_md:ns:${state.activeNsId}`); state.agentsNs = state.agentsDraftNs = typeof nsAgents === "string" ? nsAgents : ""; }
-    if (state.card) { const cardAgents = await ctx.kv.get(`agents_md:card:${state.card.id}`); state.agentsCard = state.agentsDraftCard = typeof cardAgents === "string" ? cardAgents : ""; }
+    if (state.card) {
+      const cardAgents = await ctx.kv.get(`agents_md:card:${state.card.id}`);
+      state.agentsCard = state.agentsDraftCard = typeof cardAgents === "string" ? cardAgents : "";
+      await playtest.ensureCardLoaded(state.card).catch(() => {});
+    }
     else state.agentsCard = state.agentsDraftCard = "";
     if (reloadTree || !store.getTree()) {
       const savedIdx = await ctx.kv.get(SESS_IDX_KEY);
@@ -994,6 +1073,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     } else {
       await playtest.onCardCommitted(fresh, changedFields || []).catch(() => {});
     }
+    if (disposed || typeof document === "undefined") return;
     const ae = document.activeElement;
     if (!(ae && refs.root?.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) renderAll();
   });
@@ -1082,7 +1162,13 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     "close-sheet": () => { state.stagedSheetOpen = false; renderPatchSheet(); },
     "open-settings": () => { state.piSettingsOpen = state.contextSheetOpen = state.stagedSheetOpen = false; renderContextSheet(); renderPatchSheet(); refs.settingsSheet?.classList.remove("open"); ctx.ui?.openModal?.("modal-settings"); },
     "discard-staged": () => { setCardStaged([], state.cardId); state.stagedSheetOpen = false; renderAll(); },
-    "apply-staged": async () => { const res = await tools.apply_staged_patches(); state.stagedSheetOpen = false; ctx.ui?.toast?.(res.ok ? `已写入 ${res.appliedCount} 项修改` : `写入失败：${res.error}`); renderPatchSheet(); },
+    "apply-staged": async () => {
+      const res = await tools.apply_staged_patches({ triggerAutoReplay: true });
+      state.stagedSheetOpen = false;
+      ctx.ui?.toast?.(res.ok ? `已写入 ${res.appliedCount} 项修改${res.autoReplay?.ok ? `（已自动生成试聊 #${res.autoReplay.floor} 楼对比版）` : ""}` : `写入失败：${res.error}`);
+      renderPatchSheet();
+      renderAll();
+    },
     send: async () => { const inp = refs.container?.querySelector("#pi-input"), val = (inp?.value ?? state.inputDraft).trim(); if (val) { state.inputDraft = ""; if (inp) inp.value = ""; await runTurn(val); } },
     abort: abortCurrentRun,
     "toggle-compact": async () => { state.autoCompact = !state.autoCompact; await ctx.kv.set("auto_compact", state.autoCompact); renderContextSheet(); },
@@ -1235,6 +1321,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     }
     if ((el = cl("[data-pi-play-ask]"))) {
       const flNum = el.getAttribute("data-pi-play-ask");
+      playtest.setReferencedFloor(Number(flNum));
       const token = `@play:${flNum}`;
       if (!state.inputDraft.includes(token)) state.inputDraft = `${token} ${state.inputDraft}`.trim() + " ";
       state.agentHudOpen = true;
@@ -1295,7 +1382,11 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     }
     if ((el = cl("[data-pi-ui-toggle]"))) { const i = Number(el.dataset.piUiToggle); return commitCardEdit("ui-toggle", (n) => n.uiTemplates?.[i] ? ((n.uiTemplates[i].enabled = n.uiTemplates[i].enabled === false), true) : false); }
     if ((el = cl("[data-pi-rx-toggle]"))) { const i = Number(el.dataset.piRxToggle); return commitCardEdit("rx-toggle", (n) => n.regexScripts?.[i] ? ((n.regexScripts[i].disabled = !n.regexScripts[i].disabled), true) : false); }
-    if ((el = cl("[data-pi-apply-batch]"))) { await tools.apply_staged_patches({ batchId: el.getAttribute("data-pi-apply-batch") }); return; }
+    if ((el = cl("[data-pi-apply-batch]"))) {
+      await tools.apply_staged_patches({ batchId: el.getAttribute("data-pi-apply-batch"), triggerAutoReplay: true });
+      renderAll();
+      return;
+    }
     if ((el = cl("[data-pi-discard-batch]"))) { const bid = el.getAttribute("data-pi-discard-batch"); setCardStaged(getCardStaged(state.cardId).filter((p) => p.batchId !== bid), state.cardId); return renderAll(); }
     if ((el = cl("[data-pi-patch-check]"))) { const p = getCardStaged(state.cardId).find((x) => x.id === el.dataset.piPatchCheck); if (p) p.selected = el.checked; return; }
     if ((el = cl("[data-pi-wi-page]"))) { state.wiPage = Number(el.dataset.piWiPage) || 1; state.editingWiUid = null; const l = refs.container?.querySelector("#pi2-wi-list"); return l ? (l.innerHTML = renderWorldbookListHtml(state.card?.data?.worldInfo || [])) : renderAll(); }
@@ -1385,15 +1476,36 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
 
   const onResize = () => { if (wsCtrl.isActive() && isDesktop() !== state.lastIsDesktop) { state.lastIsDesktop = isDesktop(); renderAll(); } };
   const onPageHide = () => { store.flushHeadsNow().catch(() => {}); };
+  const onFrameMessage = (ev) => {
+    const d = ev?.data;
+    if (!d || d.type !== "cw-rphub-frame" || typeof d.frameId !== "string") return;
+    const frames = refs.container?.querySelectorAll?.("iframe.pi2-rph-iframe") || [];
+    let matchedFrame = null;
+    for (const f of frames) {
+      if (f.getAttribute("data-rph-frame-id") === d.frameId && (!ev.source || f.contentWindow === ev.source)) {
+        matchedFrame = f;
+        break;
+      }
+    }
+    if (!matchedFrame) return;
+    if (Number.isFinite(d.height) && d.height > 0) {
+      matchedFrame.style.height = `${Math.min(2400, Math.max(32, Math.ceil(d.height)))}px`;
+    }
+    if (typeof d.slash === "string" && d.slash.trim() && !playtest.state.running) {
+      state.playInputDraft = d.slash.trim();
+      const inp = refs.container?.querySelector("#pi2-play-input");
+      if (inp) { inp.value = state.playInputDraft; inp.focus(); }
+    }
+  };
 
   let disposed = false;
   document.addEventListener("click", onClick); document.addEventListener("input", onInput); document.addEventListener("change", onChange);
-  document.addEventListener("keydown", onKeyDown, true); window.addEventListener("resize", onResize); window.addEventListener("pagehide", onPageHide);
+  document.addEventListener("keydown", onKeyDown, true); window.addEventListener("resize", onResize); window.addEventListener("pagehide", onPageHide); window.addEventListener("message", onFrameMessage);
   ctx.registerDisposable(() => {
     disposed = true;
     if (rafStreamHandle && typeof cancelAnimationFrame === "function") { cancelAnimationFrame(rafStreamHandle); rafStreamHandle = null; }
     document.removeEventListener("click", onClick); document.removeEventListener("input", onInput); document.removeEventListener("change", onChange);
-    document.removeEventListener("keydown", onKeyDown, true); window.removeEventListener("resize", onResize); window.removeEventListener("pagehide", onPageHide);
+    document.removeEventListener("keydown", onKeyDown, true); window.removeEventListener("resize", onResize); window.removeEventListener("pagehide", onPageHide); window.removeEventListener("message", onFrameMessage);
     state.abortCtrl?.abort(); clearTimeout(state.wiSearchTimer); store.dispose();
   });
 

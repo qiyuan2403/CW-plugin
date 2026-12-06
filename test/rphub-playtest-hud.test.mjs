@@ -184,9 +184,124 @@ test("Playtest-2: @play pointer stays lightweight (zero prose/think pre-dump) & 
     assert.ok(fl2.versions[1].text.includes("几件旧衣裳罢了"));
     assert.equal(fl2.versions[1].cardRev, 2);
 
-    // Verify non-modal HUD CSS contract in plugin source
+    // Verify non-modal HUD CSS contract in plugin source (aligned at top:5px inside .pi2-play-stage toolbar slot, keyboard-safe min-height:0)
     const uiSrc = fs.readFileSync(path.join(root, "CW-plugin/src/pi-harness/ui.js"), "utf8");
-    assert.ok(uiSrc.includes(".pi2-hud-anchor{position:absolute;top:52px;right:10px;z-index:34;pointer-events:none;"), "top-right HUD wrapper must be non-modal pointer-events:none");
+    assert.ok(uiSrc.includes(".pi2-hud-anchor{position:absolute;top:5px;right:10px;z-index:34;pointer-events:none;"), "top-right HUD wrapper must align to playtest toolbar slot with pointer-events:none");
+    assert.ok(!uiSrc.includes('id="pi2-hud-feed" style="flex:1;min-height:84px;'), "HUD feed must use min-height:0 so 390px virtual keyboard never clips send button");
+
+    host.deactivate("pi-harness");
+  } finally {
+    cleanupEnv();
+  }
+});
+
+test("Playtest-3: Spaceless XSS/SVG/entity vectors blocked, mixed prose+panel preserves line breaks, uiTemplates render in opaque-origin sandbox, suggest-mode & @play:2 targeted replay + KV persistence work", async () => {
+  let playGenCount = 0;
+  const mockAiDriver = async (req) => {
+    if (Array.isArray(req.tools) && req.tools.length) {
+      return {
+        output: "",
+        toolCalls: [{
+          id: "tc_stage_suggest",
+          name: "stage_patch",
+          args: { patches: [{ type: "field", field: "personality", value: "口风极严的掌柜" }] },
+        }],
+      };
+    }
+    playGenCount++;
+    if (playGenCount === 1) {
+      return {
+        think: "第2楼初版思考",
+        output: [
+          "【1995年11月03日 18时】",
+          "",
+          "『第一段台词。』<img src=\"x\"onerror=\"window.__pwn=1\"><svg/onload=alert(1)><a href=\"&#106;avascript:alert(2)\">点我</a>",
+          "",
+          "<div style=\"padding:8px;position:fixed;background:url(javascript:evil)\">旧粮票存根</div>",
+          "",
+          "第二段平实叙述继续换行。",
+          "<ui_template_updates>\n```json\n{\"trust\":25,\"items\":[\"铜钥匙\",\"旧粮票\"]}\n```\n</ui_template_updates>",
+        ].join("\n"),
+      };
+    }
+    if (playGenCount === 2) {
+      return { think: "第4楼思考", output: "『这是第四楼的回复。』" };
+    }
+    return { think: "第2楼修后思考", output: "『这是针对第2楼精准重演的修后版。』" };
+  };
+
+  const storage = createMemoryStorageHAL();
+  const kernel = createKernel({ storage, aiDriver: mockAiDriver });
+  const card = await kernel.cards.create({
+    name: "孟春苗",
+    personality: "初版掌柜",
+    first_mes: "『欢迎光临。』",
+    uiTemplates: [
+      {
+        id: "tpl_top",
+        name: "顶部状态",
+        placement: "top",
+        enabled: true,
+        htmlTemplate: "<div class='hud'>信任：{{trust}} | {{#each items as it}}[{{@number}}:{{it}}]{{/each}}</div>",
+        initialVariableState: { trust: 5, items: [] },
+      },
+    ],
+    regexScripts: [
+      { id: "rx_q", scriptName: "对白高亮", findRegex: "/『([^』]*?)』/g", replaceString: "<span class='q-hl'>『$1』</span>", placement: [2], disabled: false, markdownOnly: true, promptOnly: false },
+    ],
+  });
+
+  const host = createPluginHost(kernel);
+  host.attachUI({ getActiveCard: () => card, selectCard: async () => card, toast: () => {} });
+  const cleanupEnv = createMockBrowserEnv(host, 390);
+  try {
+    new Function(fs.readFileSync(path.join(root, "CW-plugin/pi-harness-plugin.js"), "utf8"))();
+    let pi = await host.activate("pi-harness");
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Turn 1 -> creates Floor #1 (user) & Floor #2 (assistant)
+    await pi.playtest.sendUserMessage("看看粮票存根");
+    const vFloor2 = pi.playtest.state.floors[2].versions[0];
+
+    // 1. Spaceless onerror, <svg/onload>, HTML-entity javascript: URI, and CSS url() must all be neutralized even when <span> regex is active!
+    assert.ok(!/onerror|onload|javascript:|url\(/i.test(vFloor2.renderedHtml), `XSS vector leaked: ${vFloor2.renderedHtml}`);
+    assert.ok(vFloor2.renderedHtml.includes("position:relative"), "position:fixed must downgrade to relative");
+    // 2. Mixed prose + mid-turn <div> panel must preserve paragraph wrappers (<p class="pi2-play-p">) instead of collapsing newlines!
+    assert.ok(vFloor2.renderedHtml.includes('class="pi2-play-p"'), "mixed prose around <div> panel must preserve paragraph line breaks");
+    assert.ok(vFloor2.renderedHtml.includes("旧粮票存根") && vFloor2.renderedHtml.includes("第二段平实叙述继续换行"));
+    // 3. Fenced ```json inside <ui_template_updates> parsed & uiTemplateBlocks rendered inside opaque-origin sandbox (NO allow-same-origin!)
+    assert.equal(pi.playtest.state.uiVars.tpl_top.trust, 25);
+    assert.equal(vFloor2.uiTemplateBlocks?.top?.length, 1);
+    const topFrame = vFloor2.uiTemplateBlocks.top[0];
+    assert.ok(topFrame.includes('sandbox="allow-scripts"') && !topFrame.includes("allow-same-origin"), "UI template iframe must NOT include allow-same-origin");
+    assert.ok(topFrame.includes("信任：25") && topFrame.includes("[1:铜钥匙]") && topFrame.includes("[2:旧粮票]"));
+
+    // Turn 2 -> creates Floor #3 (user) & Floor #4 (assistant)
+    await pi.playtest.sendUserMessage("再打二两酒");
+    assert.equal(pi.playtest.state.floors.length, 5);
+
+    // Switch to 'suggest' mode and point @play:2 (earlier floor, NOT latest Floor #4!)
+    await pi.handleSlashCommand("/mode suggest");
+    await pi.runTurn("@play:2 第2楼需要收紧人设");
+    // Suggest mode staged the patch without auto-applying yet
+    assert.equal(pi.playtest.state.floors[2].versions.length, 1);
+    assert.equal(pi.playtest.state.floors[4].versions.length, 1);
+
+    // Confirming staged patches in suggest mode must auto-replay Floor #2 (NOT Floor #4!)
+    const applied = await pi.tools.apply_staged_patches({ triggerAutoReplay: true });
+    assert.equal(applied.ok, true);
+    assert.equal(applied.autoReplay?.floor, 2, "must replay referenced @play:2 floor rather than latest #4 floor");
+    assert.equal(pi.playtest.state.floors[2].versions.length, 2);
+    assert.equal(pi.playtest.state.floors[4].versions.length, 1);
+    assert.ok(pi.playtest.state.floors[2].versions[1].text.includes("针对第2楼精准重演"));
+
+    // 4. Reload plugin -> persisted playtest floors & uiVars must restore from KV automatically!
+    host.deactivate("pi-harness");
+    pi = await host.activate("pi-harness");
+    await new Promise((r) => setTimeout(r, 40));
+    await pi.playtest.ensureCardLoaded(await kernel.cards.read(card.id));
+    assert.equal(pi.playtest.state.floors.length, 5, "persisted playtest floors must survive reload");
+    assert.equal(pi.playtest.state.floors[2].versions.length, 2, "persisted <2/2> comparison versions must survive reload");
 
     host.deactivate("pi-harness");
   } finally {
