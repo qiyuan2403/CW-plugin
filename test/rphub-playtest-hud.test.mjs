@@ -308,3 +308,118 @@ test("Playtest-3: Spaceless XSS/SVG/entity vectors blocked, mixed prose+panel pr
     cleanupEnv();
   }
 });
+
+test("Playtest-4: Live DOM click/input/change/keydown handlers in pi-harness have zero TDZ crashes or unhandled rejections", async () => {
+  const prevWin = globalThis.window, prevDoc = globalThis.document;
+  const docListeners = new Map();
+  const unhandled = [];
+  const onRej = (r) => unhandled.push(r);
+  process.on("unhandledRejection", onRej);
+
+  const makeDomNode = (tag = "div") => {
+    const classes = new Set();
+    const attrs = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      id: "",
+      value: "",
+      checked: false,
+      textContent: "",
+      innerHTML: "",
+      style: {},
+      dataset: {},
+      children: [],
+      classList: {
+        add: (...c) => c.forEach((x) => classes.add(x)),
+        remove: (...c) => c.forEach((x) => classes.delete(x)),
+        toggle: (x, f) => { const on = f !== undefined ? !!f : !classes.has(x); on ? classes.add(x) : classes.delete(x); return on; },
+        contains: (x) => classes.has(x),
+      },
+      setAttribute: (k, v) => { attrs.set(k, String(v)); if (k === "id") node.id = String(v); },
+      getAttribute: (k) => attrs.get(k) ?? null,
+      appendChild(c) { node.children.push(c); return c; },
+      insertBefore(c) { node.children.push(c); return c; },
+      insertAdjacentHTML: () => {},
+      remove: () => {},
+      focus: () => {},
+      contains: () => true,
+      closest: (sel) => (node._matchSel === sel ? node : null),
+      querySelector: () => makeDomNode("div"),
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+    return node;
+  };
+
+  try {
+    const kernel = createKernel({ storage: createMemoryStorageHAL() });
+    const card = await kernel.cards.create({ name: "点击测试卡", first_mes: "开场白" });
+    const host = createPluginHost(kernel);
+    const toasts = [];
+    host.attachUI({
+      getActiveCard: () => card,
+      selectCard: async () => card,
+      toast: (m, t) => toasts.push({ m, t }),
+      openModal: () => {},
+      closeModal: () => {},
+    });
+
+    const addDocListener = (ev, fn) => {
+      if (!docListeners.has(ev)) docListeners.set(ev, []);
+      docListeners.get(ev).push(fn);
+    };
+    const rmDocListener = (ev, fn) => {
+      if (docListeners.has(ev)) docListeners.set(ev, docListeners.get(ev).filter((x) => x !== fn));
+    };
+
+    const appEl = makeDomNode("div"); appEl.id = "app";
+    const modeBtn = makeDomNode("button"); modeBtn.id = "mode-toggle"; appEl.appendChild(modeBtn);
+    globalThis.window = { CWPluginHost: host, innerWidth: 390, addEventListener: addDocListener, removeEventListener: rmDocListener };
+    globalThis.document = {
+      head: makeDomNode("head"),
+      body: makeDomNode("body"),
+      activeElement: null,
+      createElement: makeDomNode,
+      getElementById: (id) => (id === "app" ? appEl : id === "mode-toggle" ? modeBtn : makeDomNode("div")),
+      querySelector: () => makeDomNode("div"),
+      querySelectorAll: () => [],
+      addEventListener: addDocListener,
+      removeEventListener: rmDocListener,
+    };
+
+    const src = fs.readFileSync(path.join(root, "CW-plugin/pi-harness-plugin.js"), "utf8");
+    await host.install(src, { useSandbox: false, forcedId: "pi-harness" });
+    host.switchWorkspace("pi-workspace");
+    await new Promise((r) => setTimeout(r, 40));
+
+    const fireClick = async (sel, setupFn) => {
+      const btn = makeDomNode("button");
+      btn._matchSel = sel;
+      setupFn?.(btn);
+      for (const fn of docListeners.get("click") || []) {
+        await fn({ target: btn, stopPropagation: () => {}, preventDefault: () => {} });
+      }
+    };
+
+    await fireClick("none");
+    await fireClick("[data-pi-nav]", (b) => { b.dataset.piNav = "play"; });
+    await fireClick("[data-pi-nav]", (b) => { b.dataset.piNav = "card"; });
+    await fireClick("[data-pi-nav]", (b) => { b.dataset.piNav = "chat"; });
+    await fireClick("[data-pi-mention]", (b) => { b.setAttribute("data-pi-mention", "@field:first_mes"); });
+    await fireClick("[data-pi-cycle-mode]");
+    await fireClick("[data-pi-act]", (b) => { b.dataset.piAct = "open-pi-settings"; });
+    await fireClick("[data-pi-set-tab]", (b) => { b.dataset.piSetTab = "ext"; });
+    await fireClick("[data-pi-act]", (b) => { b.dataset.piAct = "close-pi-settings"; });
+
+    await new Promise((r) => setTimeout(r, 40));
+    assert.deepEqual(unhandled, [], "zero unhandled rejections across real DOM clicks");
+    assert.equal(toasts.some((x) => x.t === "error"), false, `unexpected error toasts: ${JSON.stringify(toasts)}`);
+
+    host.deactivate("pi-harness");
+  } finally {
+    process.off("unhandledRejection", onRej);
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+  }
+});

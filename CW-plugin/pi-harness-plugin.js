@@ -4855,7 +4855,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     if (cs) cs.scrollTop = cs.scrollHeight;
     const hs = refs.container?.querySelector("#pi2-hud-feed");
     if (hs) hs.scrollTop = hs.scrollHeight;
-    renderPatchSheet(); renderContextSheet(); renderSessionsDrawer();
+    renderPatchSheet(); renderContextSheet(); renderSessionsDrawer().catch(() => {});
     if (state.piSettingsOpen) renderPiSettingsSheet().catch(() => {});
   }
 
@@ -5070,10 +5070,11 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     "play-preset-bare": async () => { for (const m of RPHUB_PLAYTEST_PRESET_META) playtest.state.config.presets[m.key] = false; await ctx.kv.set("rphub_play_cfg", playtest.state.config).catch(() => {}); renderAll(); },
   };
 
-  const onClick = async (e) => {
+  const onClickInner = async (e) => {
     const t = e.target;
     if (!t) return;
     const cl = (sel) => t.closest?.(sel);
+    let el;
     if (cl("[data-pi-slash-pick]")) return pickSlashCommand(Number(cl("[data-pi-slash-pick]").dataset.piSlashPick));
     if (cl("[data-pi-at-pick]")) return pickAtSuggestion(Number(cl("[data-pi-at-pick]").dataset.piAtPick));
     if (cl("[data-pi-slash-toggle]")) { const inp = refs.container?.querySelector("#pi-input"); if (inp) { inp.value = state.inputDraft = (state.slashMenuOpen && inp.value === "/") ? "" : "/"; state.slashMenuIdx = 0; inp.focus(); renderSlashMenu(); } return; }
@@ -5125,7 +5126,6 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     if (t === refs.sheet) { state.stagedSheetOpen = false; return renderPatchSheet(); }
     if (t === refs.contextSheet) { state.contextSheetOpen = false; return renderContextSheet(); }
     if (t === refs.settingsSheet) { state.piSettingsOpen = false; return refs.settingsSheet.classList.remove("open"); }
-    let el;
     if ((el = cl("[data-pi-play-preset]"))) {
       const k = el.getAttribute("data-pi-play-preset");
       if (k && playtest.state.config.presets) {
@@ -5240,7 +5240,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     else if (id === "pi-hud-input") { state.inputDraft = val; }
     else if (id === "pi2-play-input") { state.playInputDraft = val; }
     else if (id === "pi2-play-username") { playtest.state.config.userName = val || "旅行者"; ctx.kv.set("rphub_play_cfg", playtest.state.config).catch(() => {}); }
-    else if (id === "pi2-sess-search") { state.sessionQuery = val; renderSessionsListOnly(); }
+    else if (id === "pi2-sess-search") { state.sessionQuery = val; renderSessionsListOnly().catch(() => {}); }
     else if (id === "pi2-pstack-sample") state.promptStackSample = val;
     else if (id === "pi2-agents-md" || id === "pi2-chat-agents-md") {
       if (state.agentsScope === "global") state.agentsDraftGlobal = val; else if (state.agentsScope === "ns") state.agentsDraftNs = val; else state.agentsDraftCard = val;
@@ -5252,7 +5252,15 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     }
   };
 
-  const onChange = async (e) => {
+  const reportPiUiError = (err) => {
+    if (err?.name === "AbortError") return;
+    ctx.ui?.toast?.(String(err?.message || err || "操作失败").slice(0, 140), "error");
+  };
+  const onClick = (e) => onClickInner(e).catch(reportPiUiError);
+  const onChange = (e) => onChangeInner(e).catch(reportPiUiError);
+  const onKeyDown = (e) => onKeyDownInner(e).catch(reportPiUiError);
+
+  async function onChangeInner(e) {
     const id = e.target?.id;
     if (id === "pi2-drawer-card-select") {
       const nextCid = e.target.value || null, cur = store.getActiveSessionMeta();
@@ -5273,9 +5281,9 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
       else if (id === "pi2-f-sess-import") { const imported = await store.importSessionJson(text); await loadSession(imported.id); ctx.ui?.toast?.(`已导入会话「${imported.title}」`, "success"); renderAll(); }
       await renderPiSettingsSheet();
     }
-  };
+  }
 
-  const onKeyDown = async (e) => {
+  async function onKeyDownInner(e) {
     if (e.target?.id === "pi-input" && state.atMenuOpen) {
       const res = getFilteredAtSuggestions(e.target.value);
       if (res?.list?.length) {
@@ -5306,7 +5314,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     if (e.altKey && e.key === "ArrowUp") { const pulled = state.followupQueue.pop() || state.steeringQueue.pop(); if (pulled) { e.preventDefault(); state.inputDraft = e.target.value = pulled; renderAll(); } }
     else if (e.key === "Enter" && e.altKey) { e.preventDefault(); const val = e.target.value.trim(); if (!val) return; state.inputDraft = e.target.value = ""; if (state.running) { state.followupQueue.push(val); updateChatChrome(); } else await runTurn(val); }
     else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); const val = e.target.value.trim(); if (!val) return; state.inputDraft = e.target.value = ""; await runTurn(val); }
-  };
+  }
 
   const onResize = () => { if (wsCtrl.isActive() && isDesktop() !== state.lastIsDesktop) { state.lastIsDesktop = isDesktop(); renderAll(); } };
   const onPageHide = () => { store.flushHeadsNow().catch(() => {}); };

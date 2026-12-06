@@ -1130,7 +1130,10 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     if (cl("#rx-test-clear")) { setV("rx-test-input", ""); setT("rx-test-result", ""); setT("rx-test-count", ""); if ($("rx-test-error")) $("rx-test-error").style.display = "none"; return; }
     if (cl("#confirm-ok")) { closeModal("modal-confirm"); const fn = confirmCallback; confirmCallback = null; if (fn) await fn(); return; }
     const actBtn = cl("[data-action]");
-    if (actBtn) await store.dispatchAction(actBtn.dataset.action, actBtn, e);
+    if (actBtn) {
+      try { await store.dispatchAction(actBtn.dataset.action, actBtn, e); }
+      catch (err) { toast(err?.message || String(err), "error"); }
+    }
   });
 
   document.addEventListener("input", (e) => {
