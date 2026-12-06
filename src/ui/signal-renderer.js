@@ -631,6 +631,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     if (pWrap) { pWrap.classList.remove("hidden"); pWrap.classList.add("show"); }
     if (pText) pText.textContent = "AI 生成中...";
     setProgressBar(8);
+    const tGenStart = Date.now();
     try {
       const selectedDiffFields = isDiff && diffTargets.peek().size > 0 ? [...diffTargets.peek()] : DIFF_FIELDS.map(([k]) => k);
       const scopedCardObj = Object.fromEntries([["name", cur.data.name], ...selectedDiffFields.map((f) => [f, cur.data[f]])]);
@@ -660,6 +661,15 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
         res = await kernel.ai.invoke({ messages: [{ role: "system", content: sys }, { role: "user", content: userMsg }], stream: false, signal: aiAbort.signal });
         rawOut = res.output || res.text || ""; parsed = safeParseOut(rawOut);
       }
+      store.lastAiTrace = {
+        ts: Date.now(),
+        elapsedMs: Date.now() - tGenStart,
+        mode: isDiff ? "Diff修改" : "一键做卡",
+        model: aiConfigSignal.peek().model || "",
+        think: String(res?.think || ""),
+        output: String(rawOut || ""),
+        usage: res?.usage || null,
+      };
       const allowedDiffFields = new Set(selectedDiffFields);
       const isOpInSelectedFields = (d) => { const f = String(d?.field || (typeof d?.path === "string" ? d.path.split(".")[0] : "")).trim(); return !f || allowedDiffFields.has(f); };
       if (isDiff && (!Array.isArray(parsed) || !parsed.length)) { const frOps = parseFindReplaceDiffs(rawOut, cur.data).filter(isOpInSelectedFields); if (frOps.length) parsed = frOps; }

@@ -100,7 +100,7 @@ export function mountPromptLab({ kernel, ui, store }) {
     modal.className = "modal-backdrop";
     modal.id = "modal-pd";
     modal.setAttribute("role", "dialog");
-    modal.innerHTML = `<div class="modal-box" style="max-width:640px;max-height:88vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">Prompt 调试器 · 分段与宏解析</div><button class="btn btn-o btn-sm" id="pd-close" type="button" data-action="close-modal">关闭</button></div><div class="modal-body" id="pd-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div id="pd-tabs" style="display:flex;gap:6px;padding:4px;border-radius:var(--r-md);background:var(--bg-inset);border:1px solid var(--bd);"><button class="btn btn-sm pd-tab" data-pd-tab="segs" type="button" style="flex:1;">分段组装编辑</button><button class="btn btn-sm pd-tab" data-pd-tab="prev" type="button" style="flex:1;">宏解析与 Token 预览</button></div><div id="pd-p-segs" style="display:flex;flex-direction:column;gap:8px;"></div><div id="pd-p-prev" style="display:none;flex-direction:column;gap:8px;"></div></div></div>`;
+    modal.innerHTML = `<div class="modal-box" style="max-width:640px;max-height:88vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">Prompt 调试器 · 分段与思考链</div><button class="btn btn-o btn-sm" id="pd-close" type="button" data-action="close-modal">关闭</button></div><div class="modal-body" id="pd-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div id="pd-tabs" style="display:flex;gap:6px;padding:4px;border-radius:var(--r-md);background:var(--bg-inset);border:1px solid var(--bd);flex-wrap:wrap;"><button class="btn btn-sm pd-tab" data-pd-tab="segs" type="button" style="flex:1;">分段组装</button><button class="btn btn-sm pd-tab" data-pd-tab="prev" type="button" style="flex:1;">宏与Token预览</button><button class="btn btn-sm pd-tab" data-pd-tab="think" type="button" style="flex:1;">思考链回放</button></div><div id="pd-p-segs" style="display:flex;flex-direction:column;gap:8px;"></div><div id="pd-p-prev" style="display:none;flex-direction:column;gap:8px;"></div><div id="pd-p-think" style="display:none;flex-direction:column;gap:8px;"></div></div></div>`;
     document.body.appendChild(modal);
     modal.addEventListener("click", async (e) => {
       const tabBtn = e.target.closest("[data-pd-tab]");
@@ -117,6 +117,11 @@ export function mountPromptLab({ kernel, ui, store }) {
       } else if (e.target.id === "pd-copy-all") {
         await navigator.clipboard?.writeText(resolveMacros(assemblePrompt(), ui.getActiveCard(), modal.querySelector("#pd-user")?.value || "旅行者")).catch(() => {});
         ui.toast("已复制解析后的完整 Prompt");
+      } else if (e.target.id === "pd-copy-think") {
+        const th = store?.lastAiTrace?.think || "";
+        if (!th) return ui.toast("暂无可复制的思考链记录", "info");
+        await navigator.clipboard?.writeText(th).catch(() => {});
+        ui.toast("已复制最近一次完整思考链");
       }
     });
     modal.addEventListener("change", async (e) => {
@@ -141,11 +146,26 @@ export function mountPromptLab({ kernel, ui, store }) {
     pane.querySelector("#pd-sys-content").textContent = resolved;
   }
 
+  function renderThink() {
+    const pane = modal.querySelector("#pd-p-think");
+    const tr = store?.lastAiTrace || null;
+    if (!tr) {
+      pane.innerHTML = '<div style="padding:14px;border:1px dashed var(--bd);border-radius:var(--r-md);font-size:12.5px;color:var(--tx2);line-height:1.6;">尚未捕获本轮会话的生成记录。使用支持思考链的模型（如 DeepSeek Reasoner、Gemini、Claude Thinking 或开启 &lt;cot&gt;）执行一次「一键做卡」或「Diff修改」后，可在此完整回看模型的构思推理过程，定位指令冲突或凑字数痕迹。</div>';
+      return;
+    }
+    const u = tr.usage ? ` · 输入 ${tr.usage.input || 0} / 输出 ${tr.usage.output || 0} tok` : "";
+    const meta = `${tr.mode || "生成"} · 模型 ${tr.model || "默认"} · 耗时 ${(Number(tr.elapsedMs || 0) / 1000).toFixed(1)}s · 思考 ${(tr.think || "").length} 字 / 正文 ${(tr.output || "").length} 字${u}`;
+    pane.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><span class="mono" style="font-size:11.5px;color:var(--accent);">${esc(meta)}</span><button class="btn btn-o btn-sm" id="pd-copy-think" type="button">复制思考链</button></div><pre id="pd-think-content" style="margin:0;padding:10px;border:1px solid var(--bd);border-radius:var(--r-md);background:var(--bg-inset);white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:50vh;overflow:auto;line-height:1.55;">${esc(tr.think || "（本次调用的模型未返回 reasoning_content 或 <think>/<cot> 思考链内容）")}</pre>`;
+  }
+
   function render() {
     modal.querySelectorAll(".pd-tab").forEach((b) => { const on = b.dataset.pdTab === activeTab; b.classList.toggle("btn-p", on); b.classList.toggle("btn-o", !on); });
     modal.querySelector("#pd-p-segs").style.display = activeTab === "segs" ? "flex" : "none";
     modal.querySelector("#pd-p-prev").style.display = activeTab === "prev" ? "flex" : "none";
-    activeTab === "segs" ? renderSegs() : renderPrev();
+    modal.querySelector("#pd-p-think").style.display = activeTab === "think" ? "flex" : "none";
+    if (activeTab === "segs") renderSegs();
+    else if (activeTab === "prev") renderPrev();
+    else renderThink();
   }
 
   const openFn = async () => { ui.closeDrawer?.(); ensureModal(); await loadSegs(); modal.classList.add("open"); render(); };

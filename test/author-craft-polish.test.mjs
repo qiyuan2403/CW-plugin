@@ -240,3 +240,22 @@ test("CraftPolish-8: Dynamic preventRecursion=true isolates onion layers (1 prob
   assert.ok(rep.slopAudit.hits.some((h) => h.pattern.includes("用力副词与读秒八股")), "must flag 死死/猛地/漏了一拍");
   assert.equal(rep.issues.some((i) => i.message.includes("样式规范")), false, "样式规范 prefix title must be recognized");
 });
+
+test("CraftPolish-9: External-POV openings without () mind-reading brackets pass cleanly & Prompt Lab exposes Thinking trace replay", async () => {
+  const kernel = createKernel({ storage: createMemoryStorageHAL() });
+  const cleanExternal = await kernel.cards.create({
+    name: "柴春桃",
+    first_mes: "【1996年11月17日 18时】\n\n" + "她把登记本往回一合，笔插在页缝里，拿脚背把塑料布往上挑了挑盖住旧彩电后壳。『老规矩，押金二十，{{user}}今儿想挑哪盘带子？』\n\n".repeat(6),
+    creator_notes: "#年代 #悬疑",
+    regexScripts: [{ scriptName: "正文阅读面板", findRegex: "/^([\\s\\S]+)$/g", replaceString: "<div>$1</div>", markdownOnly: true }],
+    worldInfo: [{ comment: "样式规范", keys: ["样式规范"], content: "规范", constant: true, preventRecursion: true, position: "after_char" }],
+  });
+  const rep = verifyCardDomain(cleanExternal.data, { profile: "rphub" });
+  assert.equal(rep.coreErrorCount, 0);
+  assert.equal(rep.profileIssueCount, 0, "external POV without () must emit 0 profile warnings");
+
+  const plSrc = fs.readFileSync(path.join(root, "src/features/prompt-lab.js"), "utf8");
+  const srSrc = fs.readFileSync(path.join(root, "src/ui/signal-renderer.js"), "utf8");
+  assert.ok(plSrc.includes('data-pd-tab="think"') && plSrc.includes("思考链回放"));
+  assert.ok(srSrc.includes("store.lastAiTrace"));
+});

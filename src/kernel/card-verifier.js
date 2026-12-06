@@ -199,9 +199,6 @@ export function verifyCardDomain(cardData = {}, { profile = "rphub" } = {}) {
       }
     }
     if (isRphub && firstMes.length >= 260) {
-      if (!/（[^）]+）/.test(firstMes)) {
-        add("warning", "first_mes", "RP-Hub 开场白缺少全角（）当下心理闪念，心理独白正则将无法渲染", "profile");
-      }
       if (!Array.isArray(cardData?.regexScripts) || cardData.regexScripts.length === 0) {
         add("warning", "regexScripts", "RP-Hub 角色卡尚未配置阅读排版美化正则（建议包含正文面板、心理独白卡、对白引语）", "profile");
       }
