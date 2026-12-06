@@ -91,7 +91,7 @@ export function mountFulltextSearch({ kernel, ui, store }) {
     const hits = res.hits;
     resBox.innerHTML = !hits.length
       ? '<div style="padding:14px;text-align:center;color:var(--tx3);font-size:12px;">未找到匹配内容</div>'
-      : `<div style="font-size:12px;color:var(--tx3);">共命中 ${hits.length} 处（扫描候选 ${res.scannedDocs}/${res.totalIndexedDocs} 段 · 点击直达编辑）</div>`
+      : `<div style="font-size:12px;color:var(--tx3);">共找到 ${hits.length} 处匹配（点击条目直达编辑）</div>`
         + hits.map((h) => `<div data-fs-jump="1" data-card-id="${esc(h.cardId)}" data-kind="${esc(h.kind)}" data-idx="${h.idx}" style="border:1px solid var(--bd);border-radius:var(--r-md);padding:8px 10px;background:var(--bg-card);cursor:pointer;"><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;"><strong>${esc(h.label)}</strong><span style="color:var(--tx3);">${esc(h.cardName)}</span></div><div style="font-size:12px;color:var(--tx2);margin-top:4px;word-break:break-word;">${highlightSearchSnippet(h.snippet, res.re)}</div></div>`).join("");
   }
 

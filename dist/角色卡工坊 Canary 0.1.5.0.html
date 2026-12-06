@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>角色卡工坊 Canary 0.1.5.0 (Production Ideal)</title>
+  <title>角色卡工坊 Canary 0.1.5.1</title>
   <style>:root, [data-theme="light"] {
   --bg: #F7F8FC; --bg-card: #FFFFFF; --bg-inset: #EEF0F6; --bg-hover: rgba(74,101,114,0.04); --accent: #4A6572; --accent-h: #3A525E;
   --accent-soft: rgba(74,101,114,0.07); --accent-mid: rgba(74,101,114,0.14); --accent-str: rgba(74,101,114,0.22); --accent-fg: #FFFFFF;
@@ -204,10 +204,6 @@ button { cursor: pointer; }
 .modal-body { padding: 16px 24px; }
 .modal-foot { padding: 12px 24px 20px; display: flex; justify-content: flex-end; gap: 8px; }
 .modal-box-full { max-width: calc(100vw - 32px); height: calc(100vh - 32px); height: calc(100svh - 32px); }
-.maintainer-notice-head { align-items: flex-start; gap: 10px; }
-.maintainer-notice-logo { width: 44px; height: 44px; flex-shrink: 0; margin-top: -4px; }
-.maintainer-notice-logo .header-logo-svg { width: 100%; height: 100%; }
-.maintainer-notice-title { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .dropdown { position: relative; display: inline-flex; }
 .dropdown-menu {
   position: absolute; top: calc(100% + 6px); right: 0; min-width: 180px; background: var(--bg-card); border: 1px solid var(--bd);
@@ -652,7 +648,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
       </button>
     </div>
   </header>
-  <div class="warning-bar hidden" id="storage-warn"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0zM12 9v4m0 4h.01"/></svg><span>本地存储已满，请删除旧角色或导出备份。</span></div>
+  <div class="warning-bar hidden" id="storage-warn"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0zM12 9v4m0 4h.01"/></svg><span>浏览器本地存储空间已满，请先导出备份并清理不再需要的旧角色。</span></div>
   <div tabindex="0" role="button" class="drawer-overlay" id="drawer-overlay" data-action="close-drawer"></div>
   <div class="sidebar-mobile" id="sidebar-m">
     <div class="sidebar-head">
@@ -668,7 +664,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
       </button>
       <button aria-label="新建角色" class="btn btn-p btn-icon btn-sm btn-circle" data-action="new-char" type="button" title="新建角色"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
     </div>
-    <div class="core2-sidebar-filter-wrap"><input id="core2-sidebar-filter-m" class="input form-input" data-core2-sidebar-filter="mobile" type="search" placeholder="搜索角色" aria-label="搜索角色" autocomplete="off"></div><div class="sidebar-list" id="char-list-m"></div>
+    <div class="core2-sidebar-filter-wrap"><input id="core2-sidebar-filter-m" class="input form-input" data-core2-sidebar-filter="mobile" type="search" placeholder="按角色名筛选..." aria-label="按角色名筛选" autocomplete="off"></div><div class="sidebar-list" id="char-list-m"></div>
     <div class="sidebar-foot">
       <div class="flex gap-6">
         <button aria-label="导出备份" class="btn btn-g btn-sm flex-1" data-action="backup-export" type="button">导出备份</button>
@@ -697,7 +693,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
         </button>
         <button aria-label="新建角色" class="btn btn-p btn-icon btn-sm btn-circle" data-action="new-char" type="button" title="新建角色"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
-      <div class="core2-sidebar-filter-wrap"><input id="core2-sidebar-filter-d" class="input form-input" data-core2-sidebar-filter="desktop" type="search" placeholder="搜索角色" aria-label="搜索角色" autocomplete="off"></div><div class="sidebar-list" id="char-list-d"></div>
+      <div class="core2-sidebar-filter-wrap"><input id="core2-sidebar-filter-d" class="input form-input" data-core2-sidebar-filter="desktop" type="search" placeholder="按角色名筛选..." aria-label="按角色名筛选" autocomplete="off"></div><div class="sidebar-list" id="char-list-d"></div>
       <div class="sidebar-foot">
         <div class="flex gap-6">
           <button aria-label="导出备份" class="btn btn-g btn-sm flex-1" data-action="backup-export" type="button">导出备份</button>
@@ -738,18 +734,17 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
                       <span id="avatar-letter" style="font-size:56px"></span>
                       <div id="avatar-loading" class="hidden" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;background:rgba(0,0,0,.38);border-radius:inherit;padding:12px;text-align:center">
                         <svg class="spinner-svg" viewBox="0 0 50 50"><circle class="spinner-path" cx="25" cy="25" r="20"></circle></svg>
-                      <div id="avatar-queue-status" style="font-size:11px;font-weight:800;color:white;line-height:1.35;text-shadow:0 1px 3px rgba(0,0,0,.45)">准备生图...</div>
+                      <div id="avatar-queue-status" style="font-size:11px;font-weight:800;color:white;line-height:1.35;text-shadow:0 1px 3px rgba(0,0,0,.45)">准备生成头像...</div>
                     </div>
                   </div>
                   <div id="char-title" style="font-size:20px;font-weight:800;text-align:center;word-break:break-word">未命名角色</div>
                   <div class="key-stats" id="char-key-stats" aria-label="角色卡关键信息">
-                    <div class="key-stat"><span>内容字符</span><strong id="ks-total-chars">0</strong></div>
-                    <div class="key-stat"><span>头像</span><strong id="ks-avatar-size">无</strong></div>
-                    <div class="key-stat"><span>JSON</span><strong id="ks-json-size">0 B</strong></div>
-                    <div class="key-stat"><span>PNG预计</span><strong id="ks-png-size">需头像</strong></div>
+                    <div class="key-stat"><span>总字数</span><strong id="ks-total-chars">0</strong></div>
+                    <div class="key-stat"><span>头像</span><strong id="ks-avatar-size">未上传</strong></div>
+                    <div class="key-stat"><span>数据体积</span><strong id="ks-json-size">0 B</strong></div>
+                    <div class="key-stat"><span>导出 PNG</span><strong id="ks-png-size">需传头像</strong></div>
                     <div class="key-stat"><span>世界书</span><strong id="ks-world-info">0 条</strong></div>
-                    <div class="key-stat"><span>正则/UI</span><strong id="ks-rx-ui-info">0 / 0</strong></div>
-                    <div class="key-stat"><span>向量索引</span><strong id="ks-vector-info">未配置</strong></div>
+                    <div class="key-stat"><span>正则 / 界面</span><strong id="ks-rx-ui-info">0 / 0</strong></div>
                   </div>
                   <div class="flex gap-8 w-full"><button aria-label="JSON" class="btn btn-o btn-sm flex-1" data-action="export-json" type="button">JSON</button><button aria-label="PNG" class="btn btn-p btn-sm flex-1" data-action="export-png" type="button">PNG</button></div>
                   <div class="flex gap-6 w-full items-c">
@@ -770,15 +765,15 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
             <div>
               <div class="card">
                 <div class="card-body flex flex-col" style="gap:20px">
-                  <div class="form-row"><label class="lbl" data-field="name">角色卡名称 NAME</label><input aria-label="角色卡的名字" class="input" id="c-name" type="text" placeholder="角色卡的名字" data-bind="name"></div>
-                  <div class="form-row"><label class="lbl" data-field="description">简短描述 DESCRIPTION</label><textarea aria-label="角色卡的简要描述..." class="textarea" id="c-desc" placeholder="角色卡的简要描述..." style="height:200px" data-bind="description"></textarea></div>
-                  <div class="form-row"><label class="lbl" data-field="personality">设定 PERSONALITY</label><textarea aria-label="角色卡的设定..." class="textarea" id="c-personality" placeholder="角色卡的设定..." style="height:200px" data-bind="personality"></textarea></div>
+                  <div class="form-row"><label class="lbl" data-field="name">角色名称</label><input aria-label="角色姓名或称呼" class="input" id="c-name" type="text" placeholder="输入角色姓名或称呼" data-bind="name"></div>
+                  <div class="form-row"><label class="lbl" data-field="description">角色设定与外貌</label><textarea aria-label="角色的身份、外貌与背景设定" class="textarea" id="c-desc" placeholder="写清角色的身份、外貌特征、核心经历与世界背景..." style="height:200px" data-bind="description"></textarea></div>
+                  <div class="form-row"><label class="lbl" data-field="personality">性格与行事风格</label><textarea aria-label="角色的性格与处事习惯" class="textarea" id="c-personality" placeholder="概括说话口吻、处事习惯、表面态度与内在反差..." style="height:200px" data-bind="personality"></textarea></div>
                   <div class="form-row">
                     <div class="flex items-c justify-b">
-                      <label class="lbl" data-field="first_mes" style="margin-bottom:0">开场白 FIRST MESSAGE</label>
+                      <label class="lbl" data-field="first_mes" style="margin-bottom:0">首条开场白</label>
                       <button aria-label="预览" class="btn btn-g btn-xs" data-action="preview-ui" type="button"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>预览</button>
                     </div>
-                    <textarea aria-label="角色卡的首次对话开场白..." class="textarea mono" id="c-first-mes" placeholder="角色卡的首次对话开场白..." style="height:200px;margin-top:6px;font-size:13px" data-bind="first_mes"></textarea>
+                    <textarea aria-label="开局第一幕的场景与角色出场台词" class="textarea mono" id="c-first-mes" placeholder="写下开局第一幕的时间、现场环境与角色出场动作台词..." style="height:200px;margin-top:6px;font-size:13px" data-bind="first_mes"></textarea>
                   </div>
                 </div>
               </div>
@@ -792,14 +787,14 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
           </div>
           <div class="card">
             <div class="card-body flex flex-col" style="gap:20px">
-              <div class="form-row"><label class="lbl" data-field="scenario">场景 SCENARIO</label><textarea aria-label="当前的背景故事或环境设置..." class="textarea" id="c-scenario" placeholder="当前的背景故事或环境设置..." style="height:160px" data-bind="scenario"></textarea></div>
+              <div class="form-row"><label class="lbl" data-field="scenario">开局背景与关系</label><textarea aria-label="开局场景与双方初始关系" class="textarea" id="c-scenario" placeholder="交代故事发生地、当前局势，以及角色与 {{user}} 的初始关系..." style="height:160px" data-bind="scenario"></textarea></div>
               <div class="form-row">
-                <label class="lbl" data-field="mes_example">对话范例 MES EXAMPLE</label>
-                <textarea aria-label="对话示例" class="textarea mono" id="c-mes-example" placeholder="<START>&#10;{{user}}: 你好啊&#10;{{char}}: 你好！有什么我可以帮你的吗？" style="height:180px;font-size:12px" data-bind="mes_example"></textarea>
+                <label class="lbl" data-field="mes_example">台词与语气示例</label>
+                <textarea aria-label="对话示例" class="textarea mono" id="c-mes-example" placeholder="<START>&#10;{{user}}: 这么晚还不关店？&#10;{{char}}: 账没平，关什么门。要买什么自己拿。" style="height:180px;font-size:12px" data-bind="mes_example"></textarea>
               </div>
-              <div class="form-row"><label class="lbl" data-field="system_prompt">系统提示 SYSTEM PROMPT</label><textarea aria-label="角色卡的系统级提示词..." class="textarea mono" id="c-system-prompt" placeholder="角色卡的系统级提示词..." style="height:140px;font-size:12px" data-bind="system_prompt"></textarea></div>
-              <div class="form-row"><label class="lbl" data-field="post_history_instructions">后续指令 POST HISTORY INSTRUCTIONS</label><textarea aria-label="插入到聊天历史之后的指令..." class="textarea mono" id="c-post-history" placeholder="插入到聊天历史之后的指令..." style="height:120px;font-size:12px" data-bind="post_history_instructions"></textarea></div>
-              <div class="form-row"><label class="lbl" data-field="creator_notes">作者注释 CREATOR NOTES</label><textarea aria-label="给使用者的使用说明..." class="textarea" id="c-creator-notes" placeholder="给使用者的使用说明..." style="height:160px" data-bind="creator_notes"></textarea></div>
+              <div class="form-row"><label class="lbl" data-field="system_prompt">角色专属系统指令</label><textarea aria-label="角色专属系统指令" class="textarea mono" id="c-system-prompt" placeholder="选填：需要覆盖默认扮演规则时的专属叙事或文风要求..." style="height:140px;font-size:12px" data-bind="system_prompt"></textarea></div>
+              <div class="form-row"><label class="lbl" data-field="post_history_instructions">对话末尾追加指令</label><textarea aria-label="紧贴最新消息之后的指令" class="textarea mono" id="c-post-history" placeholder="选填：每轮紧贴最新消息之后注入的防走偏或格式提醒..." style="height:120px;font-size:12px" data-bind="post_history_instructions"></textarea></div>
+              <div class="form-row"><label class="lbl" data-field="creator_notes">作者说明</label><textarea aria-label="写给玩家的说明" class="textarea" id="c-creator-notes" placeholder="写给玩家的背景导读、推荐开局方式或注意事项..." style="height:160px" data-bind="creator_notes"></textarea></div>
               <div class="card-flat" style="padding:12px 14px">
                 <div tabindex="0" role="button" class="collapse-trigger" data-action="toggle-collapse" data-target="s-adv-char">
                   <span style="font-weight:700;font-size:13px">高级设置</span>
@@ -808,24 +803,24 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
                 <div class="collapse-body" id="s-adv-char">
                   <div class="flex flex-col" style="gap:14px;padding-top:10px">
                     <div class="form-row">
-                      <div class="flex items-c justify-b" style="margin-bottom:6px"><label class="lbl" data-field="depth_prompt" style="margin-bottom:0">深度提示词 DEPTH PROMPT</label></div>
-                      <textarea aria-label="按深度插入的提示词..." class="textarea mono" id="c-depth-prompt" placeholder="按深度插入的提示词..." style="height:100px;font-size:12px"></textarea>
+                      <div class="flex items-c justify-b" style="margin-bottom:6px"><label class="lbl" data-field="depth_prompt" style="margin-bottom:0">按楼层深度插入提示</label></div>
+                      <textarea aria-label="按楼层深度插入的提示词" class="textarea mono" id="c-depth-prompt" placeholder="选填：固定插在倒数第 N 条消息处的隐蔽设定或阶段目标..." style="height:100px;font-size:12px"></textarea>
                       <div class="form-grid-2" style="margin-top:6px;gap:8px">
-                        <div><label class="lbl">深度</label><input aria-label="0" class="input input-sm" id="c-depth-val" type="number" min="0" value="0" placeholder="0"></div>
-                        <div><label class="lbl">角色</label><select aria-label="角色深度" class="select select-sm" id="c-depth-role"><option value="system">System</option><option value="user">User</option><option value="assistant">Assistant</option></select></div>
+                        <div><label class="lbl">插入深度</label><input aria-label="0" class="input input-sm" id="c-depth-val" type="number" min="0" value="0" placeholder="0"></div>
+                        <div><label class="lbl">消息身份</label><select aria-label="角色深度" class="select select-sm" id="c-depth-role"><option value="system">System</option><option value="user">User</option><option value="assistant">Assistant</option></select></div>
                       </div>
                     </div>
                     <div class="form-row">
-                      <label class="lbl" data-field="tags">标签 TAGS</label>
-                      <div class="tags-wrap" id="c-tags-wrap"><input aria-label="输入标签后按回车..." class="tags-input" id="c-tags-input" type="text" placeholder="输入标签后按回车..."></div>
+                      <label class="lbl" data-field="tags">分类标签</label>
+                      <div class="tags-wrap" id="c-tags-wrap"><input aria-label="输入标签后按回车或逗号添加" class="tags-input" id="c-tags-input" type="text" placeholder="输入标签后按回车或逗号添加..."></div>
                     </div>
                     <div class="form-grid-2" style="margin-top:8px">
                       <div class="card-flat">
-                        <div class="flex items-c justify-b" style="margin-bottom:8px"><span class="lbl" style="margin-bottom:0">活跃度 TALKATIVENESS</span><span class="badge badge-sm mono" id="c-talk-val">0.5</span></div>
+                        <div class="flex items-c justify-b" style="margin-bottom:8px"><span class="lbl" style="margin-bottom:0">群聊插话倾向</span><span class="badge badge-sm mono" id="c-talk-val">0.5</span></div>
                         <input aria-label="C Talkativeness" class="range-input" id="c-talkativeness" type="range" min="0" max="1" step="0.1" value="0.5" data-bind="talkativeness">
                       </div>
                       <div class="card-flat">
-                        <div class="flex items-c justify-b" style="height:100%"><span class="lbl" style="margin-bottom:0">收藏 FAV</span><input aria-label="C Fav" class="checkbox" id="c-fav" type="checkbox" data-bind="fav"></div>
+                        <div class="flex items-c justify-b" style="height:100%"><span class="lbl" style="margin-bottom:0">星标收藏</span><input aria-label="C Fav" class="checkbox" id="c-fav" type="checkbox" data-bind="fav"></div>
                       </div>
                     </div>
                   </div>
@@ -868,15 +863,15 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
                 <div id="wi-list"></div>
                 <div class="empty-state" id="wi-empty">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10A15.3 15.3 0 0112 2z"/></svg>
-                  <span>暂无世界书条目</span>
+                  <span>当前角色还没有世界书词条</span>
                 </div>
-                <div class="empty-state hidden" id="wi-filter-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg><span>没有符合过滤条件的条目</span></div></div>
+                <div class="empty-state hidden" id="wi-filter-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg><span>没有符合筛选条件的词条</span></div></div>
               <div class="core2-pagination" id="wi-pagination" aria-label="世界书分页"></div>
             </div>
             <div class="wi-detail" id="wi-detail">
               <div class="wi-detail-empty" id="wi-detail-empty">
                 <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="var(--tx3)" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10A15.3 15.3 0 0112 2z"/></svg>
-                <span style="color:var(--tx3);font-size:13px">点击左侧条目查看详情</span>
+                <span style="color:var(--tx3);font-size:13px">在左侧点选词条即可展开编辑</span>
               </div>
               <div class="wi-detail-editor hidden" id="wi-detail-editor"></div>
             </div>
@@ -910,17 +905,17 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
             <div id="rx-list"></div>
             <div class="empty-state" id="rx-empty">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/></svg>
-              <span>暂无正则脚本</span>
+              <span>当前角色还没有正则脚本</span>
             </div>
-            <div class="empty-state hidden" id="rx-filter-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg><span>没有符合过滤条件的脚本</span></div></div>
+            <div class="empty-state hidden" id="rx-filter-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg><span>没有符合筛选条件的正则脚本</span></div></div>
           <div class="core2-pagination" id="rx-pagination" aria-label="正则分页"></div>
         </div>
         <div class="tab-pane" id="pane-uitemplate">
           <div style="margin-bottom:10px;padding:0 2px">
             <div class="flex items-c justify-b gap-8" style="margin-bottom:8px;align-items:flex-start">
               <div>
-                <span style="font-size:16px;font-weight:800" data-field="uiTemplates">HTML UI 模板</span>
-                <div style="font-size:11px;color:var(--tx3);line-height:1.45;margin-top:3px">基于 RP-Hub 的 HTML 模板系统：生成、改造、变量状态和角色卡导入导出。</div>
+                <span style="font-size:16px;font-weight:800" data-field="uiTemplates">界面状态栏模板</span>
+                <div style="font-size:11px;color:var(--tx3);line-height:1.45;margin-top:3px">制作随剧情自动更新的状态栏、手机界面或档案面板，导出角色卡时自动附带。</div>
               </div>
             </div>
             <div class="card-flat" style="margin-bottom:10px;padding:10px 12px">
@@ -935,7 +930,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
               </div>
               <div class="form-row hidden" id="ui-source-wrap" style="margin-top:8px"><label class="lbl">原始 HTML</label><textarea aria-label="粘贴已有HTML，AI会尽量保留结构、视觉与交互，只接入变量系统。" class="textarea mono" id="ui-source-html" style="height:120px;font-size:11px;line-height:1.45" placeholder="粘贴已有HTML，AI会尽量保留结构、视觉与交互，只接入变量系统。"></textarea></div>
               <div class="flex items-c justify-b gap-8 flex-wrap" style="margin-top:9px">
-                <span style="font-size:11px;color:var(--tx3)" id="ui-gen-hint">模板会随当前角色卡一起导出。</span>
+                <span style="font-size:11px;color:var(--tx3)" id="ui-gen-hint">生成的面板会绑定到当前角色卡并随卡导出。</span>
                 <div class="flex gap-6 flex-wrap">
                   <button aria-label="导入" class="btn btn-o btn-sm" data-action="import-ui" type="button">导入</button>
                   <button aria-label="导出" class="btn btn-o btn-sm" data-action="export-ui" type="button">导出</button>
@@ -947,8 +942,8 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
             <div class="card-flat" style="margin-bottom:10px;padding:10px 12px">
               <div class="flex items-c justify-b gap-8 flex-wrap">
                 <div style="min-width:0">
-                  <div style="font-size:13px;font-weight:800">UI 变量分析环境</div>
-                  <div style="font-size:11px;color:var(--tx3);line-height:1.45;margin-top:2px">不依赖聊天区；可用当前角色设定作为上下文，手动刷新已启用模板的当前变量。</div>
+                  <div style="font-size:13px;font-weight:800">初始变量试算与预览</div>
+                  <div style="font-size:11px;color:var(--tx3);line-height:1.45;margin-top:2px">无需开启对话，直接根据当前人设与开场白填入状态栏初始数值并查看效果。</div>
                 </div>
                 <div class="flex items-c gap-8 flex-wrap">
                   <label class="flex items-c gap-6" style="font-size:12px;color:var(--tx2);font-weight:700"><input aria-label="Ui Analyze Enabled" class="toggle toggle-sm" id="ui-analyze-enabled" type="checkbox"> 启用</label>
@@ -964,7 +959,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
             <div id="ui-list"></div>
             <div class="empty-state" id="ui-empty">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
-              <span>暂无 UI 模板</span>
+              <span>当前角色还没有界面模板</span>
             </div>
           </div>
         </div>
@@ -972,7 +967,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
     </div>
     <div class="bottom-bar">
       <div id="diff-target-bar" class="hidden" style="display:none;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 12px 2px;font-size:11px;">
-        <span style="color:var(--tx3);font-weight:600;margin-right:2px;">定向Diff范围:</span>
+        <span style="color:var(--tx3);font-weight:600;margin-right:2px;">仅改选中项：</span>
         <button type="button" class="btn btn-g btn-xs" data-diff-target="description" style="height:22px;padding:0 8px;font-size:11px;">角色描述</button>
         <button type="button" class="btn btn-g btn-xs" data-diff-target="personality" style="height:22px;padding:0 8px;font-size:11px;">性格</button>
         <button type="button" class="btn btn-g btn-xs" data-diff-target="scenario" style="height:22px;padding:0 8px;font-size:11px;">场景</button>
@@ -1010,8 +1005,8 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
         </div>
       </div>
       <div class="bottom-inner">
-        <textarea aria-label="用大白话写下你想做的角色..." class="bottom-input" id="prompt-create" placeholder="随便用大白话写想法就行，例如：表面很凶其实怕黑爱吃甜食的校医姐姐，我逃课装病去医务室撞见她..." rows="1"></textarea>
-        <textarea aria-label="用大白话写下你想改哪里..." class="bottom-input hidden" id="prompt-diff" placeholder="直接说想怎么改，例如：把开场白改短一点，语气更毒舌一点..." rows="1"></textarea>
+        <textarea aria-label="用大白话写下你想做的角色..." class="bottom-input" id="prompt-create" placeholder="直接用大白话写想法即可，例如：表面冷脸记仇、背地里怕黑护短的校医姐姐，逃课装病去医务室撞见她..." rows="1"></textarea>
+        <textarea aria-label="用大白话写下你想改哪里..." class="bottom-input hidden" id="prompt-diff" placeholder="直接说想改哪里，例如：把开场白改紧凑一点，说话别那么客气，删掉内心独白括号..." rows="1"></textarea>
         <div id="create-tools" class="flex gap-8 shrink-0" style="height:48px">
           <button aria-label="导入角色卡" class="btn btn-g btn-icon" style="height:48px;width:48px;border-radius:var(--r-lg);font-size:15px;font-weight:900;color:var(--accent)" id="btn-ku" data-action="ku" type="button" title="导入角色卡">导</button>
         </div>
@@ -1043,12 +1038,12 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
       <div class="s-pane active" id="sp-api">
         <div class="flex flex-col" style="gap:12px">
           <div class="summary-card">
-            <div class="summary-title">API 摘要</div>
+            <div class="summary-title">连接状态</div>
             <div class="summary-grid">
               <div class="summary-kv"><b>状态</b><span id="ss-status">未测试</span></div>
               <div class="summary-kv"><b>流式</b><span id="ss-stream">开启</span></div>
               <div class="summary-kv"><b>模型数</b><span id="ss-mcount">0</span></div>
-              <div class="summary-kv"><b>当前槽位</b><span id="ss-slot">balanced</span></div>
+              <div class="summary-kv"><b>当前档位</b><span id="ss-slot">balanced</span></div>
             </div>
           </div>
           <div class="form-row">
@@ -1070,7 +1065,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
               <span style="font-size:12px;font-weight:600">模型能力与自动补齐</span>
               <button aria-label="联网补齐模型参数" class="btn btn-o btn-xs" data-action="enrich-models" type="button" id="s-enrich-models">联网补齐参数</button>
             </div>
-            <div style="font-size:11px;color:var(--tx3)" id="s-model-cap-hint">当前模型参数将按端点/规则自动推断</div>
+            <div style="font-size:11px;color:var(--tx3)" id="s-model-cap-hint">自动识别当前模型的上下文容量与识图支持，也可手动指定</div>
             <div class="flex gap-8">
               <input aria-label="上下文窗口" class="input input-sm mono flex-1" id="s-mcap-ctx" type="number" min="1024" step="1024" placeholder="上下文窗口">
               <input aria-label="最大输出" class="input input-sm mono flex-1" id="s-mcap-out" type="number" min="0" step="512" placeholder="最大输出(0=默认)">
@@ -1081,9 +1076,9 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
               <button aria-label="保存当前模型参数" class="btn btn-p btn-xs" data-action="save-model-cap" type="button">保存参数</button>
             </div>
           </div>
-          <div class="divider-label">主动工具 Beta</div>
+          <div class="divider-label">联网资料检索</div>
           <div class="card-flat">
-            <div class="form-row-h" style="margin-bottom:8px"><span style="font-size:13px;font-weight:600">Diff 联网搜索工具</span><input aria-label="S Tool Web Enabled" class="toggle toggle-sm" id="s-tool-web-enabled" type="checkbox"></div>
+            <div class="form-row-h" style="margin-bottom:8px"><span style="font-size:13px;font-weight:600">生成与改卡时允许联网查资料</span><input aria-label="S Tool Web Enabled" class="toggle toggle-sm" id="s-tool-web-enabled" type="checkbox"></div>
             <div class="form-row"><label class="lbl">Tavily API Key</label><input aria-label="tvly-..." class="input input-sm mono" id="s-tool-tavily-key" type="password" autocomplete="off" placeholder="tvly-..."></div>
           </div>
           <div class="divider-label">默认模型</div>
@@ -1120,7 +1115,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
       <div class="s-pane" id="sp-preset">
         <div class="flex flex-col" style="gap:12px">
           <div class="summary-card">
-            <div class="summary-title">预设摘要</div>
+            <div class="summary-title">当前预设概览</div>
             <div class="summary-grid" id="ss-preset-grid"></div>
           </div>
           <div class="sub-tabs hidden">
@@ -1135,7 +1130,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
               <button aria-label="导入" class="btn btn-g btn-xs" data-action="import-fw" type="button">导入</button>
             </div>
           </div>
-          <div class="divider-label" style="display:flex;align-items:center;justify-content:space-between"><span>预设提示词条目</span><span style="font-size:10px;color:var(--tx3);font-weight:400">勾选启用 · 点击编辑修改</span></div>
+          <div class="divider-label" style="display:flex;align-items:center;justify-content:space-between"><span>预设提示词条目</span><span style="font-size:10px;color:var(--tx3);font-weight:400">勾选即生效 · 点右侧编辑细则</span></div>
           <div id="s-preset-items"></div>
           <button aria-label="+ 添加提示词条目" class="btn btn-o btn-sm w-full" data-action="add-preset" type="button" style="margin-top:6px">+ 添加提示词条目</button>
         </div>
@@ -1143,11 +1138,11 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
       <div class="s-pane" id="sp-image">
         <div class="flex flex-col" style="gap:12px">
           <div class="summary-card">
-            <div class="summary-title">生图摘要</div>
+            <div class="summary-title">当前生图配置</div>
             <div class="summary-grid" id="ss-image-grid"></div>
           </div>
           <div class="card-flat form-row-h" style="margin-bottom:12px">
-            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">NAI 调用模式</span><span style="font-size:10px;color:var(--tx3)">RP-Hub 支持 STA1N 渠道自动切换和备用 Token</span></div>
+            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">NAI 调用模式</span><span style="font-size:10px;color:var(--tx3)">兼容 STA1N 与 STD 生图通道自动识别</span></div>
             <div class="flex gap-4">
               <button aria-label="Canary" class="btn btn-xs" id="s-nai-mode-canary" data-action="set-nai-mode" data-val="canary" type="button">Canary</button>
               <button aria-label="RP-Hub" class="btn btn-xs" id="s-nai-mode-rphub" data-action="set-nai-mode" data-val="rphub" type="button">RP-Hub</button>
@@ -1163,13 +1158,13 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
             <div id="s-merge-body" class="hidden" style="padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px">
               <div class="form-row"><label class="lbl">保留额度密钥</label><input aria-label="STA1N-... 或 STD 密钥" class="input input-sm mono" id="s-merge-target" type="text" placeholder="STA1N-... 或 STD 密钥"></div>
               <div class="form-row"><label class="lbl">被融合密钥</label><input aria-label="STA1N-... 或 STD 密钥" class="input input-sm mono" id="s-merge-source" type="text" placeholder="STA1N-... 或 STD 密钥"></div>
-              <div style="font-size:10px;color:var(--tx3)">融合不可逆，请确认被融合密钥没有正在生成的任务。</div>
+              <div style="font-size:10px;color:var(--tx3)">合并后原密钥剩余额度将全部转入目标密钥且不可撤回，请先确认无正在进行的生图任务。</div>
               <button aria-label="确认融合" class="btn btn-p btn-sm" data-action="merge-confirm" type="button" id="s-merge-btn">确认融合</button>
               <div class="hidden" id="s-merge-result" style="font-size:12px;padding:8px;border-radius:var(--r-sm);background:var(--accent-soft);color:var(--tx)"></div>
             </div>
           </div>
           <div class="card-flat form-row-h" style="margin-top:8px">
-            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">同Prompt生图模式</span><span style="font-size:10px;color:var(--tx3)">开启后主页面按钮变为「重新生成头像」（随机交换tag重绘），关闭则为「提取关键词生图」</span></div>
+            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">固定标签重绘模式</span><span style="font-size:10px;color:var(--tx3)">开启后重绘时保留上一轮英文标签微调词序；关闭则每次根据最新人设重新提取标签</span></div>
             <input aria-label="S Reroll Btn Top" class="toggle toggle-sm" id="s-reroll-btn-top" type="checkbox">
           </div>
           <label class="lbl">配置</label>
@@ -1224,15 +1219,15 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
           <div class="card-flat">
             <div class="flex items-c justify-b gap-8" style="margin-bottom:8px">
               <div>
-                <div style="font-size:13px;font-weight:800">生图调试</div>
-                <div style="font-size:10px;color:var(--tx3)">控制台搜索 [CW-IMG]，复制内容已自动脱敏 Token</div>
+                <div style="font-size:13px;font-weight:800">生图请求记录</div>
+                <div style="font-size:10px;color:var(--tx3)">记录最近生图请求状态，复制排障记录时会自动隐去密钥</div>
               </div>
-              <div class="flex gap-4 shrink-0"><span class="badge mono" id="s-img-dbg-stage">idle</span><button aria-label="复制" class="btn btn-o btn-xs" data-action="copy-img-debug" type="button">复制</button></div>
+              <div class="flex gap-4 shrink-0"><span class="badge mono" id="s-img-dbg-stage">就绪</span><button aria-label="复制" class="btn btn-o btn-xs" data-action="copy-img-debug" type="button">复制</button></div>
             </div>
-            <pre class="mono" id="s-img-dbg-body" style="max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:10px;line-height:1.5;color:var(--tx2);background:var(--bg-inset);border:1px solid var(--bd);border-radius:var(--r-sm);padding:10px">暂无生图调试记录</pre>
+            <pre class="mono" id="s-img-dbg-body" style="max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:10px;line-height:1.5;color:var(--tx2);background:var(--bg-inset);border:1px solid var(--bd);border-radius:var(--r-sm);padding:10px">暂无生图请求记录</pre>
           </div>
           <div class="card-flat form-row-h">
-            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">备用图片代理</span><span style="font-size:10px;color:var(--tx3)"></span></div>
+            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">备用图片代理</span><span style="font-size:10px;color:var(--tx3)">直连拉取成图缓慢或失败时开启</span></div>
             <input aria-label="S Img Proxy" class="toggle toggle-sm" id="s-img-proxy" type="checkbox">
           </div>
         </div>
@@ -1240,7 +1235,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
       <div class="s-pane" id="sp-settings"><div class="card-flat core2-pagination-settings"><div class="form-grid-2"><label class="form-row"><span class="lbl">世界书每页数量</span><input id="core2-wi-page-size" class="input input-sm" type="text" inputmode="numeric" placeholder="auto" aria-label="世界书每页数量，auto 或 1 到 500"></label><label class="form-row"><span class="lbl">正则每页数量</span><input id="core2-rx-page-size" class="input input-sm" type="text" inputmode="numeric" placeholder="auto" aria-label="正则每页数量，auto 或 1 到 500"></label></div></div>
         <div class="flex flex-col" style="gap:12px">
           <div class="card-flat form-row-h">
-            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">文件上传入口</span><span style="font-size:10px;color:var(--tx3)">开启后主输入栏旁的 Prompt 工具按钮替换为角色卡文件上传。</span></div>
+            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">底栏导入角色卡快捷口</span><span style="font-size:10px;color:var(--tx3)">开启后底栏左侧按钮用于导入角色卡文件；关闭则用于打开提示词调试器。</span></div>
             <input aria-label="S File Upload Button" class="toggle toggle-sm" id="s-file-upload-button" type="checkbox" data-canary-settings-field="fileUploadButtonEnabled" checked>
           </div>
           <details class="card-flat hidden" style="padding:0;overflow:hidden">
@@ -1272,8 +1267,8 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
             </div>
           </details>
           <div id="legacy-migrate-card" class="card-flat" style="margin-top:10px;padding:12px;display:flex;flex-direction:column;gap:8px;">
-            <div style="font-size:13px;font-weight:700;">旧版 1.x 数据只读迁移</div>
-            <div style="font-size:12px;color:var(--tx2);">检测同源旧版 CharacterWorkshopDB 中的角色卡与快照并安全导入 Canary（绝不修改或删除旧库）。</div>
+            <div style="font-size:13px;font-weight:700;">旧版 1.x 数据无损导入</div>
+            <div style="font-size:12px;color:var(--tx2);">扫描当前浏览器保存的旧版工坊角色卡与历史存档并导入新版，不会改动或清空原有旧数据。</div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
               <button class="btn btn-p btn-sm" id="btn-legacy-migrate" data-action="run-legacy-migrate" type="button">检测并迁移旧版数据</button>
               <span id="legacy-migrate-stat" style="font-size:12px;color:var(--tx3);"></span>
@@ -1283,7 +1278,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
       </div>
       <div class="s-pane" id="sp-plugins">
         <div class="form-group">
-          <label class="form-label">网络插件源（GitHub / 自定义 registry.json）</label>
+          <label class="form-label">在线扩展源（支持同源清单与自定义仓库）</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <input class="input mono" id="plugin-registry-url" style="flex:1;min-width:220px;" value="https://raw.githubusercontent.com/qiyuan2403/CW-plugin/main/CW-plugin/registry.json" placeholder="https://raw.githubusercontent.com/<user>/<repo>/main/CW-plugin/registry.json" />
             <button class="btn btn-p btn-sm" type="button" data-action="fetch-plugin-registry">拉取清单</button>
@@ -1295,12 +1290,12 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
           <div id="plugin-registry-list" style="margin-top:8px;"></div>
         </div>
         <div class="form-group">
-          <label class="form-label">本地安装外部 JS 插件</label>
-          <textarea class="textarea mono" id="plugin-code-input" style="min-height:110px" placeholder="粘贴命令式插件代码，例如：&#10;window.CWPluginHost.register('my-plugin', (ctx) => { ... })"></textarea>
+          <label class="form-label">手动导入扩展脚本</label>
+          <textarea class="textarea mono" id="plugin-code-input" style="min-height:110px" placeholder="粘贴扩展脚本源码，或从本地选择 .js 文件导入..."></textarea>
           <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
             <button class="btn btn-p btn-sm" type="button" data-action="install-plugin-code">安装并启用</button>
             <button class="btn btn-o btn-sm" type="button" data-action="import-plugin-file">从 .js 文件导入</button>
-            <label class="flex items-c gap-6" style="font-size:12px;color:var(--tx2);cursor:pointer;"><input type="checkbox" id="plugin-sandbox-mode" checked /> 沙箱隔离执行（推荐第三方插件）</label>
+            <label class="flex items-c gap-6" style="font-size:12px;color:var(--tx2);cursor:pointer;"><input type="checkbox" id="plugin-sandbox-mode" checked /> 安全沙盒隔离运行（安装第三方脚本时建议勾选）</label>
             <input id="f-plugin-js" type="file" accept=".js,.mjs,text/javascript" style="display:none" />
           </div>
         </div>
@@ -1318,24 +1313,6 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
     </div>
     <div class="modal-body"><div id="confirm-msg" style="white-space:pre-wrap;line-height:1.6"></div></div>
     <div class="modal-foot"><button aria-label="取消" class="btn btn-g" data-action="close-modal" data-modal="modal-confirm" type="button">取消</button><button aria-label="确认" class="btn" id="confirm-ok" type="button" style="background:var(--err);color:var(--accent-fg);border-color:var(--err)">确认</button></div></div></div>
-<div role="dialog" class="modal-backdrop" id="modal-maintainer-notice" style="z-index:1120">
-  <div data-focus-trap="true" role="dialog" class="modal-box" style="max-width:500px">
-    <div class="modal-head maintainer-notice-head" style="color:var(--accent)">
-      <div class="maintainer-notice-logo" id="maintainer-notice-logo" role="img" aria-label="角色卡工坊 Canary"></div>
-      <div class="maintainer-notice-title"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-        使用说明</div>
-    </div>
-    <div class="modal-body">
-      <div class="summary-card" style="margin:0;background:linear-gradient(135deg,var(--accent-soft),transparent);border-left:3px solid var(--accent)">
-        <div style="font-size:14px;font-weight:900;color:var(--accent);line-height:1.8">兼容四端（win、android、mac、ios）浏览器使用</div>
-        <div style="font-size:14px;font-weight:800;color:var(--tx);line-height:1.8">此项目维护者为启元</div>
-        <div style="font-size:13px;color:var(--tx2);line-height:1.8;margin-top:6px">如需反馈请私聊或在 QQ 群 <span class="mono" style="font-weight:900;color:var(--accent)">1025803111</span> @我</div>
-        <div style="font-size:12px;color:var(--err);font-weight:800;line-height:1.7;margin-top:8px">请勿找 STA1N 反馈</div>
-      </div>
-    </div>
-    <div class="modal-foot"><button aria-label="我知道了" class="btn btn-p" data-action="close-maintainer-notice" type="button">我知道了</button></div>
-  </div>
-</div>
 <div role="dialog" class="modal-backdrop" id="modal-diff">
   <div data-focus-trap="true" role="dialog" class="modal-box modal-box-full" style="display:flex;flex-direction:column;padding:0;overflow:hidden">
     <div class="diff-modal-hd">
@@ -1377,9 +1354,9 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
     <div class="modal-body" style="max-height:62vh;max-height:62dvh;overflow-y:auto;scrollbar-width:none">
       <div class="flex flex-col" style="gap:12px">
         <div class="form-row-h" style="margin-bottom:12px"><span style="font-size:13px;font-weight:700">启用此条目</span><input aria-label="Wi E Enabled" class="toggle toggle-sm" id="wi-e-enabled" type="checkbox" checked></div>
-        <div class="form-row"><label class="lbl">条目标题</label><input aria-label="条目备注/标题..." class="input input-sm" id="wi-e-comment" type="text" placeholder="条目备注/标题..."></div>
-        <div class="form-row"><label class="lbl">触发关键词</label><input aria-label="keyword1, keyword2" class="input input-sm" id="wi-e-keys" type="text" placeholder="keyword1, keyword2"><div id="wi-e-key-preview" data-canary-worldbook-key-preview="modal"></div></div>
-        <div class="form-row"><label class="lbl">内容</label><textarea aria-label="条目内容..." class="textarea" id="wi-e-content" style="height:170px;font-size:13px" placeholder="条目内容..."></textarea></div>
+        <div class="form-row"><label class="lbl">词条标题</label><input aria-label="例如：旧城区粮站暗账" class="input input-sm" id="wi-e-comment" type="text" placeholder="例如：旧城区粮站暗账 / 家族禁忌"></div>
+        <div class="form-row"><label class="lbl">触发关键词</label><input aria-label="多个触发词用逗号分隔" class="input input-sm" id="wi-e-keys" type="text" placeholder="多个触发词用逗号分隔，例如：铁皮箱, 账本"><div id="wi-e-key-preview" data-canary-worldbook-key-preview="modal"></div></div>
+        <div class="form-row"><label class="lbl">词条正文</label><textarea aria-label="词条正文..." class="textarea" id="wi-e-content" style="height:170px;font-size:13px" placeholder="写下触发后注入给模型的设定细节、隐情或场景规则..."></textarea></div>
         <div class="card-flat flex flex-col" style="gap:10px">
           <div class="form-grid-2" style="gap:4px">
             <label class="chk-row"><input aria-label="Wi E Const" class="checkbox" id="wi-e-const" type="checkbox"><span>常驻</span></label>
@@ -1416,7 +1393,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
     <div class="modal-body" style="max-height:62vh;max-height:62dvh;overflow-y:auto;scrollbar-width:none">
       <div class="flex flex-col" style="gap:12px">
         <div class="form-row-h" style="margin-bottom:12px"><span style="font-size:13px;font-weight:700">启用此脚本</span><input aria-label="Rx E Disabled" class="toggle toggle-sm" id="rx-e-disabled" type="checkbox" checked></div>
-        <div class="form-row"><label class="lbl">脚本名称</label><input aria-label="脚本名称" class="input input-sm" id="rx-e-name" type="text" placeholder="脚本名称"></div>
+        <div class="form-row"><label class="lbl">脚本名称</label><input aria-label="例如：隐藏思维链标签" class="input input-sm" id="rx-e-name" type="text" placeholder="例如：隐藏思维链标签 / 状态栏排版"></div>
         <div class="form-grid-2" style="gap:10px">
           <div>
             <label class="lbl">正则表达式</label>
@@ -1452,7 +1429,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
           <div class="collapse-body" id="rx-test-body">
             <div style="display:flex;flex-direction:column;gap:8px;padding-top:8px">
               <div><label class="lbl">测试文本</label>
-                <textarea aria-label="粘贴聊天记录或输入测试文本..." class="textarea" id="rx-test-input" style="height:80px;font-size:12px;line-height:1.5" placeholder="粘贴聊天记录或输入测试文本..."></textarea></div>
+                <textarea aria-label="粘贴对话正文实时查看替换与渲染效果..." class="textarea" id="rx-test-input" style="height:80px;font-size:12px;line-height:1.5" placeholder="粘贴一段模型回复或对话正文，实时查看匹配替换与 HTML 渲染效果..."></textarea></div>
               <div style="display:flex;align-items:center;gap:8px"><button aria-label="运行测试" class="btn btn-p btn-sm" id="rx-test-run" type="button">运行测试</button><button aria-label="清空" class="btn btn-o btn-xs" id="rx-test-clear" type="button">清空</button><span id="rx-test-count" style="font-size:11px;font-weight:700;color:var(--tx3);margin-left:auto"></span></div>
               <div id="rx-test-error" style="display:none;padding:8px 10px;border-radius:var(--r-sm);background:var(--err-s);color:var(--err);font-size:11px;font-weight:600;line-height:1.5"></div>
               <div id="rx-test-groups" style="display:none"></div>
@@ -1489,7 +1466,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
         <div class="form-row"><label class="lbl">HTML 模板</label><textarea aria-label="Ui E Html" class="textarea mono" id="ui-e-html" style="height:240px;font-size:11px;line-height:1.45" placeholder="<section>{{name}}</section>"></textarea></div>
       <div class="ui-modal-vars-grid">
         <div class="form-row"><div class="flex items-c justify-b"><label class="lbl" style="margin-bottom:0">初始变量 JSON</label><span class="chip" id="ui-e-var-count">0 个变量</span></div><textarea aria-label="Ui E Vars" class="textarea mono" id="ui-e-vars" style="height:150px;font-size:11px;line-height:1.4;margin-top:4px" placeholder='{"name":"角色名"}'></textarea></div>
-        <div class="form-row"><label class="lbl">变量说明</label><textarea aria-label="给变量分析 AI 看的说明" class="textarea" id="ui-e-schema" style="height:150px;font-size:12px;line-height:1.5" placeholder="给变量分析 AI 看的说明"></textarea></div>
+        <div class="form-row"><label class="lbl">变量更新说明</label><textarea aria-label="向模型说明各变量的含义与更新时机" class="textarea" id="ui-e-schema" style="height:150px;font-size:12px;line-height:1.5" placeholder="向模型说明各变量的含义、数值范围与何时更新..."></textarea></div>
       </div>
       <div class="card-flat" id="ui-e-log-wrap" style="padding:10px 12px;display:none"><div class="lbl">最近变更记录</div><div id="ui-e-log" style="font-size:12px;color:var(--tx2);line-height:1.6;max-height:120px;overflow:auto;scrollbar-width:none"></div></div>
       <div class="form-row"><label class="lbl">实时预览</label><iframe id="ui-e-preview" title="UI 模板实时预览" style="width:100%;height:220px;border:1px solid var(--bd);border-radius:var(--r-sm);background:var(--bg-card)" sandbox="allow-scripts"></iframe></div>
@@ -1527,7 +1504,7 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
         </div>
         <div class="form-row">
           <div class="flex items-c justify-b"><label class="lbl" style="margin-bottom:0">内容</label><span style="font-size:10px;color:var(--tx3)" id="pe-len">0 字符</span></div>
-          <textarea aria-label="启用的条目会拼接为最终系统提示词" class="textarea mono" id="pe-content" style="height:200px;font-size:11px;margin-top:4px" placeholder="启用的条目会拼接为最终系统提示词"></textarea>
+          <textarea aria-label="已勾选条目的内容会按顺序拼入系统提示词" class="textarea mono" id="pe-content" style="height:200px;font-size:11px;margin-top:4px" placeholder="已勾选条目的内容会按顺序拼入系统提示词..."></textarea>
         </div>
       </div>
     </div>
@@ -7217,7 +7194,7 @@ function mountPromptLab({ kernel, ui, store }) {
     modal.className = "modal-backdrop";
     modal.id = "modal-pd";
     modal.setAttribute("role", "dialog");
-    modal.innerHTML = `<div class="modal-box" style="max-width:640px;max-height:88vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">Prompt 调试器 · 分段与思考链</div><button class="btn btn-o btn-sm" id="pd-close" type="button" data-action="close-modal">关闭</button></div><div class="modal-body" id="pd-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div id="pd-tabs" style="display:flex;gap:6px;padding:4px;border-radius:var(--r-md);background:var(--bg-inset);border:1px solid var(--bd);flex-wrap:wrap;"><button class="btn btn-sm pd-tab" data-pd-tab="segs" type="button" style="flex:1;">分段组装</button><button class="btn btn-sm pd-tab" data-pd-tab="prev" type="button" style="flex:1;">宏与Token预览</button><button class="btn btn-sm pd-tab" data-pd-tab="think" type="button" style="flex:1;">思考链回放</button></div><div id="pd-p-segs" style="display:flex;flex-direction:column;gap:8px;"></div><div id="pd-p-prev" style="display:none;flex-direction:column;gap:8px;"></div><div id="pd-p-think" style="display:none;flex-direction:column;gap:8px;"></div></div></div>`;
+    modal.innerHTML = `<div class="modal-box" style="max-width:640px;max-height:88vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">提示词调试器 · 分段与思考链</div><button class="btn btn-o btn-sm" id="pd-close" type="button" data-action="close-modal">关闭</button></div><div class="modal-body" id="pd-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div id="pd-tabs" style="display:flex;gap:6px;padding:4px;border-radius:var(--r-md);background:var(--bg-inset);border:1px solid var(--bd);flex-wrap:wrap;"><button class="btn btn-sm pd-tab" data-pd-tab="segs" type="button" style="flex:1;">分段组装</button><button class="btn btn-sm pd-tab" data-pd-tab="prev" type="button" style="flex:1;">宏与Token预览</button><button class="btn btn-sm pd-tab" data-pd-tab="think" type="button" style="flex:1;">思考链回放</button></div><div id="pd-p-segs" style="display:flex;flex-direction:column;gap:8px;"></div><div id="pd-p-prev" style="display:none;flex-direction:column;gap:8px;"></div><div id="pd-p-think" style="display:none;flex-direction:column;gap:8px;"></div></div></div>`;
     document.body.appendChild(modal);
     modal.addEventListener("click", async (e) => {
       const tabBtn = e.target.closest("[data-pd-tab]");
@@ -7259,7 +7236,7 @@ function mountPromptLab({ kernel, ui, store }) {
     if (!pane.querySelector("#pd-user")) {
       pane.innerHTML = '<div style="display:flex;gap:8px;align-items:center;"><label style="font-size:12px;color:var(--tx2);white-space:nowrap;">{{user}} 名称</label><input class="input" id="pd-user" value="旅行者" style="flex:1;" /><button class="btn btn-p btn-sm" id="pd-copy-all" type="button" style="flex-shrink:0;">复制全文</button></div><div id="pd-tok-bar" class="mono" style="font-size:12px;color:var(--accent);"></div><pre id="pd-sys-content" style="margin:0;padding:10px;border:1px solid var(--bd);border-radius:var(--r-md);background:var(--bg-inset);white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:46vh;overflow:auto;"></pre>';
     }
-    pane.querySelector("#pd-tok-bar").textContent = `总长度 ${resolved.length} 字 · 估算 ${Math.ceil(resolved.length * 0.6)} tokens（支持 {{char}} / {{user}} / {{roll 1d20}} / {{setvar::k::v}} / {{getvar::k}}）`;
+    pane.querySelector("#pd-tok-bar").textContent = `总长度 ${resolved.length} 字 · 约 ${Math.ceil(resolved.length * 0.6)} 词元（支持 {{char}} / {{user}} / {{roll 1d20}} / {{setvar::k::v}} / {{getvar::k}}）`;
     pane.querySelector("#pd-sys-content").textContent = resolved;
   }
 
@@ -7267,7 +7244,7 @@ function mountPromptLab({ kernel, ui, store }) {
     const pane = modal.querySelector("#pd-p-think");
     const tr = store?.lastAiTrace || null;
     if (!tr) {
-      pane.innerHTML = '<div style="padding:14px;border:1px dashed var(--bd);border-radius:var(--r-md);font-size:12.5px;color:var(--tx2);line-height:1.6;">尚未捕获本轮会话的生成记录。使用支持思考链的模型（如 DeepSeek Reasoner、Gemini、Claude Thinking 或开启 &lt;cot&gt;）执行一次「一键做卡」或「Diff修改」后，可在此完整回看模型的构思推理过程，定位指令冲突或凑字数痕迹。</div>';
+      pane.innerHTML = '<div style="padding:14px;border:1px dashed var(--bd);border-radius:var(--r-md);font-size:12.5px;color:var(--tx2);line-height:1.6;">尚未记录本轮生成过程。使用支持推理思考的模型执行一次生成或修改后，可在此完整回看模型的构思推理过程，排查指令冲突或凑字数问题。</div>';
       return;
     }
     const u = tr.usage ? ` · 输入 ${tr.usage.input || 0} / 输出 ${tr.usage.output || 0} tok` : "";
@@ -7303,7 +7280,7 @@ function mountPromptLab({ kernel, ui, store }) {
       const updated = await kernel.snapshots.rollback(card.id, target.id);
       undoCursorByCard.set(card.id, { cardRev: updated.rev, targetRev: target.rev });
       ui.setActiveCard(updated);
-      ui.toast(`已撤销并回滚至 rev ${target.rev}（不产生冗余快照）`);
+      ui.toast(`已撤回至历史存档 v${target.rev}`);
     },
     ku: () => {
       const uploadChk = typeof document !== "undefined" ? document.getElementById("s-file-upload-button") : null;
@@ -7992,11 +7969,12 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: ext
     if (!box) return;
     const ids = plugins.list ? plugins.list() : [];
     box.innerHTML = !ids.length
-      ? '<div class="muted" style="font-size:13px;">尚未安装外部插件。所有插件均按需从外部加载，不嵌入主文件。</div>'
-      : ids.map((st) => `<div class="entry-row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:default;"><div class="entry-main" style="flex:1;min-width:0;"><div class="entry-title" style="white-space:normal;word-break:break-word;line-height:1.35;">${esc(st.id)}</div><div class="entry-sub" style="white-space:normal;word-break:break-word;line-height:1.4;margin-top:2px;${st.lastError ? "color:var(--err);" : ""}">${st.lastError ? `加载失败: ${esc(st.lastError)}` : (st.active ? `运行中 · 句柄 ${st.handles}` : "已停用")}${st.sandboxed ? " · 沙箱隔离" : " · 主上下文"}</div></div><div style="display:flex;gap:6px;flex-shrink:0;"><button class="btn btn-o btn-sm" data-toggle-plugin="${esc(st.id)}">${st.active ? "停用" : "启用"}</button><button class="btn btn-o btn-sm" data-remove-plugin="${esc(st.id)}" style="color:var(--err);">卸载</button></div></div>`).join("");
+      ? '<div class="muted" style="font-size:13px;">暂未安装扩展模块。可在上方拉取清单一键安装。</div>'
+      : ids.map((st) => `<div class="entry-row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:default;"><div class="entry-main" style="flex:1;min-width:0;"><div class="entry-title" style="white-space:normal;word-break:break-word;line-height:1.35;">${esc(st.id)}</div><div class="entry-sub" style="white-space:normal;word-break:break-word;line-height:1.4;margin-top:2px;${st.lastError ? "color:var(--err);" : ""}">${st.lastError ? `加载失败：${esc(st.lastError)}` : (st.active ? "已启用" : "已停用")}${st.sandboxed ? " · 沙盒隔离" : " · 工作台扩展"}</div></div><div style="display:flex;gap:6px;flex-shrink:0;"><button class="btn btn-o btn-sm" data-toggle-plugin="${esc(st.id)}">${st.active ? "停用" : "启用"}</button><button class="btn btn-o btn-sm" data-remove-plugin="${esc(st.id)}" style="color:var(--err);">卸载</button></div></div>`).join("");
   }
 
   const toJsDelivrFallback = (rawUrl) => {
+    if (/^\.?\/CW-plugin\/registry\.json$/i.test(String(rawUrl || "").trim())) return DEFAULT_PLUGIN_REGISTRY_MIRROR;
     const knownSuffix = String(rawUrl || "").match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/(.+?)\/(CW-plugin\/[^?#]+)$/i);
     if (knownSuffix) return `https://cdn.jsdelivr.net/gh/${knownSuffix[1]}/${knownSuffix[2]}@${knownSuffix[3]}/${knownSuffix[4]}`;
     const m = String(rawUrl || "").match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/i);
@@ -8118,7 +8096,7 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: ext
     }
     setT("wi-count", card.meta.worldInfoCount || 0); setT("rx-count", card.meta.regexCount || 0); setT("ui-count", card.meta.uiCount || 0);
     if ($("char-key-stats")) {
-      $("char-key-stats").innerHTML = [["内容字符", card.meta.contentLen], ["头像", card.avatarHash ? "已设置" : "无"], ["JSON", fmtBytes(JSON.stringify(d).length)], ["PNG预计", card.avatarHash ? "可导出" : "需头像"], ["世界书", `${card.meta.worldInfoCount} 条`], ["正则/UI", `${card.meta.regexCount} / ${card.meta.uiCount}`]]
+      $("char-key-stats").innerHTML = [["总字数", card.meta.contentLen], ["头像", card.avatarHash ? "已设置" : "未上传"], ["数据体积", fmtBytes(JSON.stringify(d).length)], ["导出 PNG", card.avatarHash ? "就绪" : "需传头像"], ["世界书", `${card.meta.worldInfoCount} 条`], ["正则 / 界面", `${card.meta.regexCount} / ${card.meta.uiCount}`]]
         .map(([k, v]) => `<div class="key-stat"><span>${k}</span><strong>${v}</strong></div>`).join("");
     }
     const t = activeTab.peek();
@@ -8267,7 +8245,7 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: ext
     "set-model": async (btn) => {
       const slot = btn.dataset.val || "balanced", prev = aiConfigSignal.peek();
       const next = { ...prev, slot, model: prev.slots?.[slot] || prev.model };
-      aiConfigSignal.set(next); await kernel.kv.set("ai", "config", next); closeDropdowns(); toast(`已切换槽位：${slot}`, "success");
+      aiConfigSignal.set(next); await kernel.kv.set("ai", "config", next); closeDropdowns(); toast(`已切换模型档位：${slot === "quality" ? "质量优先" : slot === "fast" ? "速度优先" : "均衡"}`, "success");
     },
     "test-api": async () => {
       const p = fetchApiModelsReq();
@@ -8472,7 +8450,7 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: ext
         const stale = chosen.find((d) => d.before !== undefined && String(cur.data?.[d.field] || "") !== String(d.before || ""));
         if (stale) return toast(`字段 ${stale.field} 已发生变化，请重新生成修改方案`, "error");
         const res = await kernel.patch.apply(cur.id, cur.rev, chosen, { reason: "standalone-diff" });
-        activeCard.set(res.card); metaList.set(await kernel.cards.listMeta()); toast(`已应用 ${res.appliedCount} 项 Diff`, "success");
+        activeCard.set(res.card); metaList.set(await kernel.cards.listMeta()); toast(`已写入 ${res.appliedCount} 处修改`, "success");
       }
       closeModal("modal-diff");
     },
@@ -8673,7 +8651,7 @@ async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: ext
               if (Array.isArray(parsed.kv.plugins) && parsed.kv.plugins.length && plugins.importBackup) {
                 const hostCount = parsed.kv.plugins.filter((p) => p && !p.sandboxed).length;
                 const allowImport = !hostCount || typeof window === "undefined" || typeof window.confirm !== "function"
-                  || window.confirm(`备份包含 ${hostCount} 个主壳权限插件（拥有完整页面执行权限）。仅在确认备份可信时点确定导入；取消将跳过插件并仅恢复角色卡与配置。`);
+                  || window.confirm(`备份包含 ${hostCount} 个工作台扩展脚本。确认备份来源可信时点「确定」一并恢复；点「取消」则跳过扩展，仅恢复角色卡与配置。`);
                 if (allowImport) await plugins.importBackup(parsed.kv.plugins);
               }
             }
@@ -8831,7 +8809,7 @@ function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCommitted
     if (modal) return modal;
     modal = makeModal("modal-vh", `<div class="modal-box" style="max-width:600px;max-height:85vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">版本历史 · 存档回退</div><div style="display:flex;gap:6px;"><button class="btn btn-p btn-sm" id="vh-manual" type="button" data-vh-act="manual">存一份当前档</button><button class="btn btn-o btn-sm" id="vh-close" type="button" data-action="close-modal">关闭</button></div></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><input class="input" id="vh-search" placeholder="按备注或版本号筛选存档..." /><div id="vh-body" style="display:flex;flex-direction:column;gap:8px;"></div></div></div>`);
     cmpModal = makeModal("modal-vh-cmp", `<div class="modal-box" style="max-width:640px;max-height:85vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title" id="vhc-title">版本差异对比</div><div style="display:flex;gap:6px;"><button class="btn btn-p btn-sm" id="vhc-restore" type="button">按字段回滚</button><button class="btn btn-o btn-sm" id="vhc-close" type="button" data-action="close-modal">关闭</button></div></div><div class="modal-body" id="vhc-body" style="display:flex;flex-direction:column;gap:8px;overflow-y:auto;"></div></div>`);
-    rstModal = makeModal("modal-vh-rst", `<div class="modal-box" style="max-width:520px;max-height:82vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">按字段选择性回滚</div><button class="btn btn-o btn-sm" id="vhr-cancel" type="button" data-action="close-modal">取消</button></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div style="font-size:12px;color:var(--tx2);">勾选需要从该快照恢复的字段（未勾选字段保持当前内容不变，回滚不产生冗余快照）：</div><div id="vhr-body" style="display:flex;flex-direction:column;gap:6px;"></div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;"><button class="btn btn-p btn-sm" id="vhr-confirm" type="button">确认回滚选中字段</button></div></div></div>`);
+    rstModal = makeModal("modal-vh-rst", `<div class="modal-box" style="max-width:520px;max-height:82vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">按字段选择性回滚</div><button class="btn btn-o btn-sm" id="vhr-cancel" type="button" data-action="close-modal">取消</button></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div style="font-size:12px;color:var(--tx2);">勾选需要从该存档恢复的字段，未勾选字段保持当前内容不变：</div><div id="vhr-body" style="display:flex;flex-direction:column;gap:6px;"></div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;"><button class="btn btn-p btn-sm" id="vhr-confirm" type="button">确认回滚选中字段</button></div></div></div>`);
 
     modal.addEventListener("input", (e) => { if (e.target.id === "vh-search") { searchQ = e.target.value.trim().toLowerCase(); drawList(); } });
     modal.addEventListener("click", async (e) => {
@@ -8841,7 +8819,7 @@ function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCommitted
       if (act === "manual") { await kernel.snapshots.create(card.id, "manual"); toast("已创建手动快照"); return refresh(); }
       const snap = cachedSnaps.find((s) => s.id === btn.dataset.snapId);
       if (!snap) return;
-      if (act === "rollback") { onCommitted?.(await kernel.snapshots.rollback(card.id, snap.id)); toast(`已整卡回滚至 rev ${snap.rev}`); modal.classList.remove("open"); }
+      if (act === "rollback") { onCommitted?.(await kernel.snapshots.rollback(card.id, snap.id)); toast(`已整卡恢复至存档 v${snap.rev}`); modal.classList.remove("open"); }
       else if (act === "compare") openCompare(snap);
       else if (act === "selective") openSelectiveRestore(snap);
       else if (act === "export") {
@@ -8866,7 +8844,7 @@ function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCommitted
       onCommitted?.(await kernel.cards.commit(card.id, card.rev, next, { reason: `selective-rollback:${activeSnap.id}`, skipSnapshot: true }));
       rstModal.classList.remove("open");
       modal.classList.remove("open");
-      toast(`已按字段回滚 ${keys.length} 项（不产生冗余快照）`);
+      toast(`已按字段恢复 ${keys.length} 项内容`);
     });
     return modal;
   }
@@ -8875,11 +8853,11 @@ function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCommitted
     const card = getActiveCard();
     if (!card) return;
     activeSnap = snap;
-    cmpModal.querySelector("#vhc-title").textContent = `差异对比：快照 rev ${snap.rev} vs 当前 rev ${card.rev}`;
+    cmpModal.querySelector("#vhc-title").textContent = `差异对比：存档 v${snap.rev} 与当前 v${card.rev}`;
     cmpModal.querySelector("#vhc-body").innerHTML = COMPARE_FIELDS.map(([key, label]) => {
       const oldVal = summarizeVal(key, snap.data?.[key]), curVal = summarizeVal(key, card.data?.[key]);
       const same = JSON.stringify(snap.data?.[key]) === JSON.stringify(card.data?.[key]);
-      return `<div style="border:1px solid var(--bd);border-radius:var(--r-md);padding:8px 10px;background:var(--bg-card);"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><strong style="font-size:13px;">${label}</strong><span style="font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--bd);color:${same ? "var(--tx3)" : "var(--accent)"};">${same ? "无变化" : "已变更"}</span></div>${same ? `<div style="font-size:12px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(curVal.slice(0, 90) || "(空)")}</div>` : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;"><div style="padding:6px;border-radius:6px;background:var(--bg-inset);border:1px solid var(--bd);white-space:pre-wrap;word-break:break-word;max-height:110px;overflow:auto;"><div style="font-size:10px;color:var(--tx3);margin-bottom:2px;">快照 rev ${snap.rev}</div>${esc(oldVal.slice(0, 400) || "(空)")}</div><div style="padding:6px;border-radius:6px;background:var(--bg-inset);border:1px solid var(--bd);white-space:pre-wrap;word-break:break-word;max-height:110px;overflow:auto;"><div style="font-size:10px;color:var(--accent);margin-bottom:2px;">当前 rev ${card.rev}</div>${esc(curVal.slice(0, 400) || "(空)")}</div></div>`}</div>`;
+      return `<div style="border:1px solid var(--bd);border-radius:var(--r-md);padding:8px 10px;background:var(--bg-card);"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><strong style="font-size:13px;">${label}</strong><span style="font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--bd);color:${same ? "var(--tx3)" : "var(--accent)"};">${same ? "无变化" : "已变更"}</span></div>${same ? `<div style="font-size:12px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(curVal.slice(0, 90) || "(空)")}</div>` : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;"><div style="padding:6px;border-radius:6px;background:var(--bg-inset);border:1px solid var(--bd);white-space:pre-wrap;word-break:break-word;max-height:110px;overflow:auto;"><div style="font-size:10px;color:var(--tx3);margin-bottom:2px;">存档 v${snap.rev}</div>${esc(oldVal.slice(0, 400) || "(空)")}</div><div style="padding:6px;border-radius:6px;background:var(--bg-inset);border:1px solid var(--bd);white-space:pre-wrap;word-break:break-word;max-height:110px;overflow:auto;"><div style="font-size:10px;color:var(--accent);margin-bottom:2px;">当前 v${card.rev}</div>${esc(curVal.slice(0, 400) || "(空)")}</div></div>`}</div>`;
     }).join("");
     cmpModal.classList.add("open");
   }
@@ -8897,11 +8875,11 @@ function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCommitted
 
   function drawList() {
     const box = modal.querySelector("#vh-body");
-    const filtered = searchQ ? cachedSnaps.filter((s) => `${s.reason} rev ${s.rev}`.toLowerCase().includes(searchQ)) : cachedSnaps;
-    if (!filtered.length) { box.innerHTML = '<div style="padding:18px;text-align:center;color:var(--tx3);font-size:13px;">暂无匹配的快照记录</div>'; return; }
+    const filtered = searchQ ? cachedSnaps.filter((s) => `${s.reason} rev ${s.rev} v${s.rev}`.toLowerCase().includes(searchQ)) : cachedSnaps;
+    if (!filtered.length) { box.innerHTML = '<div style="padding:18px;text-align:center;color:var(--tx3);font-size:13px;">暂无匹配的历史存档</div>'; return; }
     const byDay = new Map();
     for (const s of filtered) { const d = fmtDate(s.createdAt); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(s); }
-    box.innerHTML = [...byDay.entries()].map(([day, items]) => `<div style="font-size:11px;color:var(--tx3);font-weight:600;margin-top:4px;">${esc(day)}</div>` + items.map((s) => `<div style="border:1px solid var(--bd);border-radius:var(--r-md);padding:9px 11px;background:var(--bg-card);display:flex;flex-direction:column;gap:6px;"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><div><strong class="mono" style="font-size:13px;">rev ${s.rev}</strong><span style="font-size:12px;color:var(--accent);margin-left:6px;">${esc(s.reason || "auto")}</span></div><span style="font-size:11px;color:var(--tx3);">${esc(fmtTime(s.createdAt))}</span></div><div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-o btn-xs" type="button" data-vh-act="compare" data-snap-id="${esc(s.id)}">对比差异</button><button class="btn btn-o btn-xs" type="button" data-vh-act="selective" data-snap-id="${esc(s.id)}">按字段回滚</button><button class="btn btn-o btn-xs" type="button" data-vh-act="rollback" data-snap-id="${esc(s.id)}">整卡回滚</button><button class="btn btn-o btn-xs" type="button" data-vh-act="export" data-snap-id="${esc(s.id)}">导出 JSON</button></div></div>`).join("")).join("");
+    box.innerHTML = [...byDay.entries()].map(([day, items]) => `<div style="font-size:11px;color:var(--tx3);font-weight:600;margin-top:4px;">${esc(day)}</div>` + items.map((s) => `<div style="border:1px solid var(--bd);border-radius:var(--r-md);padding:9px 11px;background:var(--bg-card);display:flex;flex-direction:column;gap:6px;"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><div><strong class="mono" style="font-size:13px;">v${s.rev}</strong><span style="font-size:12px;color:var(--accent);margin-left:6px;">${esc(s.reason || "自动存档")}</span></div><span style="font-size:11px;color:var(--tx3);">${esc(fmtTime(s.createdAt))}</span></div><div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-o btn-xs" type="button" data-vh-act="compare" data-snap-id="${esc(s.id)}">对比差异</button><button class="btn btn-o btn-xs" type="button" data-vh-act="selective" data-snap-id="${esc(s.id)}">按字段回滚</button><button class="btn btn-o btn-xs" type="button" data-vh-act="rollback" data-snap-id="${esc(s.id)}">整卡回滚</button><button class="btn btn-o btn-xs" type="button" data-vh-act="export" data-snap-id="${esc(s.id)}">导出 JSON</button></div></div>`).join("")).join("");
   }
 
   async function refresh() {
@@ -9036,7 +9014,7 @@ function mountFulltextSearch({ kernel, ui, store }) {
     const hits = res.hits;
     resBox.innerHTML = !hits.length
       ? '<div style="padding:14px;text-align:center;color:var(--tx3);font-size:12px;">未找到匹配内容</div>'
-      : `<div style="font-size:12px;color:var(--tx3);">共命中 ${hits.length} 处（扫描候选 ${res.scannedDocs}/${res.totalIndexedDocs} 段 · 点击直达编辑）</div>`
+      : `<div style="font-size:12px;color:var(--tx3);">共找到 ${hits.length} 处匹配（点击条目直达编辑）</div>`
         + hits.map((h) => `<div data-fs-jump="1" data-card-id="${esc(h.cardId)}" data-kind="${esc(h.kind)}" data-idx="${h.idx}" style="border:1px solid var(--bd);border-radius:var(--r-md);padding:8px 10px;background:var(--bg-card);cursor:pointer;"><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;"><strong>${esc(h.label)}</strong><span style="color:var(--tx3);">${esc(h.cardName)}</span></div><div style="font-size:12px;color:var(--tx2);margin-top:4px;word-break:break-word;">${highlightSearchSnippet(h.snippet, res.re)}</div></div>`).join("");
   }
 
@@ -9235,7 +9213,7 @@ function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCommitted
     modal.innerHTML = `
       <div class="modal-box" style="max-width:660px;max-height:88vh;display:flex;flex-direction:column;">
         <div class="modal-header">
-          <div style="display:flex;align-items:center;gap:8px;min-width:0;"><span class="modal-title" style="white-space:nowrap;">世界书工坊</span><span class="badge" style="font-size:11px;padding:2px 8px;border-radius:99px;background:var(--bg-inset);color:var(--accent);border:1px solid var(--bd);">WorldSmith</span></div>
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;"><span class="modal-title" style="white-space:nowrap;">世界书工坊</span><span class="badge" style="font-size:11px;padding:2px 8px;border-radius:99px;background:var(--bg-inset);color:var(--accent);border:1px solid var(--bd);">批量整理与触发仿真</span></div>
           <button class="btn btn-o btn-sm" type="button" data-action="close-modal">关闭</button>
         </div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;">
@@ -9329,7 +9307,7 @@ function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCommitted
     lastSimOutput = hits.map((h) => `[${h.entry.comment || "未命名"}]\n${h.entry.content || ""}`).join("\n\n");
     out.innerHTML = !hits.length
       ? `<div style="padding:14px;border:1px solid var(--bd);border-radius:var(--r-md);color:var(--tx3);font-size:13px;">未触发任何条目（共扫描 ${entries.length} 条）。</div>`
-      : `<div style="font-size:12px;color:var(--tx2);padding:6px 10px;border-radius:var(--r-md);background:var(--bg-inset);border:1px solid var(--bd);">命中 <strong>${hits.length}</strong> / ${entries.length} 条 · 共 <strong>${totalChars}</strong> 字（约 ${Math.ceil(totalChars * 0.6)} tokens）</div>`
+      : `<div style="font-size:12px;color:var(--tx2);padding:6px 10px;border-radius:var(--r-md);background:var(--bg-inset);border:1px solid var(--bd);">命中 <strong>${hits.length}</strong> / ${entries.length} 条 · 共 <strong>${totalChars}</strong> 字（约 ${Math.ceil(totalChars * 0.6)} 词元）</div>`
         + hits.map((h) => `<div style="border:1px solid var(--bd);border-radius:var(--r-md);padding:8px 10px;background:var(--bg-card);"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;"><strong style="font-size:13px;">#${h.idx + 1} ${esc(h.entry.comment || "未命名")}</strong><span style="font-size:11px;color:var(--accent);">${esc(h.reason)}</span></div>${h.matchedKeys.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">${h.matchedKeys.map((k) => `<span style="font-size:11px;padding:1px 6px;border-radius:6px;background:var(--bg-inset);border:1px solid var(--bd);">${esc(k)}</span>`).join("")}</div>` : ""}<div style="font-size:12px;color:var(--tx2);margin-top:4px;white-space:pre-wrap;max-height:72px;overflow:hidden;">${esc(String(h.entry.content || "").slice(0, 180))}</div></div>`).join("");
   }
 
@@ -10205,14 +10183,14 @@ function mountAvatarSeedGallery({ kernel, ui, store }) {
     ahModal.innerHTML = `
       <div class="modal-box" style="max-width:650px;max-height:88vh;display:flex;flex-direction:column;">
         <div class="modal-header">
-          <div style="display:flex;align-items:center;gap:8px;"><span class="modal-title">头像画廊 · NAI 本地缓存</span><span id="ah-cache-stat" class="mono" style="font-size:11px;padding:2px 8px;border-radius:99px;background:var(--bg-inset);border:1px solid var(--bd);color:var(--accent);">0 张</span></div>
+          <div style="display:flex;align-items:center;gap:8px;"><span class="modal-title">头像画廊与本地原图库</span><span id="ah-cache-stat" class="mono" style="font-size:11px;padding:2px 8px;border-radius:99px;background:var(--bg-inset);border:1px solid var(--bd);color:var(--accent);">0 张</span></div>
           <button class="btn btn-o btn-sm" id="ah-close" type="button" data-action="close-modal">关闭</button>
         </div>
         <div class="modal-body" id="ah-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;">
           <div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-p btn-sm" id="ah-save-cur" type="button">收藏当前头像</button><button class="btn btn-o btn-sm" id="ah-import-png" type="button">导入 PNG 入缓存</button><button class="btn btn-o btn-sm" id="ah-prune" type="button">清理未星标缓存</button><input type="file" id="ah-file" accept="image/png,image/webp,image/jpeg" multiple style="display:none;" /></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button class="btn btn-xs" id="ah-f-all" data-ah-f="all" type="button">全部</button><button class="btn btn-xs" id="ah-f-nai" data-ah-f="nai" type="button">NAI 缓存</button><button class="btn btn-xs" id="ah-f-cur" data-ah-f="cur" type="button">当前角色</button><button class="btn btn-xs" id="ah-f-fav" data-ah-f="fav" type="button">仅星标</button>
-            <input class="input input-sm" id="ah-search" placeholder="搜 Prompt / Seed / 角色..." style="flex:1;min-width:130px;" />
+            <input class="input input-sm" id="ah-search" placeholder="搜索提示词、种子号或角色名..." style="flex:1;min-width:130px;" />
           </div>
           <div id="ah-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;"></div>
         </div>
@@ -10415,7 +10393,7 @@ function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, store }
     if (hint) {
       const ctxK = Math.round((meta.contextWindow || 128000) / 1000);
       const outTxt = meta.maxTokens ? `${Math.round(meta.maxTokens / 1000)}K` : "默认";
-      hint.textContent = `${cfg.model || "未选模型"} · 窗口 ${ctxK}K · 输出 ${outTxt} · 图像 ${meta.vision ? "支持" : "否"} · 推理 ${meta.reasoning ? "是" : "否"} (${meta.source})`;
+      hint.textContent = `${cfg.model || "未选模型"} · 容量 ${ctxK}K · 输出 ${outTxt} · 识图 ${meta.vision ? "支持" : "不支持"} · 推理 ${meta.reasoning ? "支持" : "常规"}`;
     }
     if (byId("s-mcap-ctx")) byId("s-mcap-ctx").value = String(meta.contextWindow || 128000);
     if (byId("s-mcap-out")) byId("s-mcap-out").value = String(meta.maxTokens || 0);
@@ -10871,7 +10849,6 @@ function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, store }
     },
     "export-profiles": () => { downloadSettingsJson("char-workshop-profiles.json", store.profiles.peek()); ui.toast("已导出配置文件 JSON"); },
     "merge-toggle": () => byId("s-merge-body")?.classList.toggle("hidden"),
-    "close-maintainer-notice": () => { try { localStorage.setItem("cw_maintainer_notice_seen", "1"); } catch {} byId("modal-maintainer-notice")?.classList.remove("open"); },
   });
 
   loadProviders();
@@ -10981,12 +10958,12 @@ function mountNaiImageDriver({ kernel, ui, naiCache, store }) {
     setLoading(true);
     try {
       if (!params.nocache && naiCache) {
-        setQueueStatus("检查本地 NAI 缓存...");
+        setQueueStatus("检查本地画廊缓存...");
         const hit = await naiCache.lookup(params);
         if (hit?.bytes) {
           logDebug("cache-hit", { hash: hit.item.blobHash, hits: hit.item.hits, seed: params.seed });
           await applyAvatarBytes(card, hit.bytes, hit.item.mime || "image/png");
-          ui.toast("⚡ 命中本地 NAI 缓存（0 额度秒出）", "success");
+          ui.toast("已直接复用本地画廊原图（未扣额度）", "success");
           return hit;
         }
       }
@@ -11017,7 +10994,7 @@ function mountNaiImageDriver({ kernel, ui, naiCache, store }) {
         logDebug("fetch-error", { status: resp.status, detail: errTxt.slice(0, 140) });
         throw new Error(`NAI 生图失败 (${resp.status}): ${errTxt.slice(0, 80)}`);
       }
-      setQueueStatus("图片已返回，正在写入本地 CAS 缓存...");
+      setQueueStatus("图片已生成，正在存入本地画廊...");
       const ct = resp.headers.get("content-type") || "image/png";
       const mime = ct.includes("image/") ? ct.split(";")[0] : "image/png";
       const bytes = new Uint8Array(await resp.arrayBuffer());
@@ -11025,7 +11002,7 @@ function mountNaiImageDriver({ kernel, ui, naiCache, store }) {
       if (naiCache) await naiCache.put({ bytes, mime, cardId: card.id, cardName: card.data.name || "未命名", source: "nai-cache", fav: false, params });
       await applyAvatarBytes(card, bytes, mime);
       logDebug("done", { size: bytes.byteLength, cached: true });
-      ui.toast("头像生成完成并已写入画廊本地缓存", "success");
+      ui.toast("头像已更新并存入本地画廊", "success");
       return { hit: false, bytes };
     } catch (err) {
       logDebug("error", { message: err.message });
@@ -11208,6 +11185,71 @@ async function restorePersistedPlugins({ plugins, onError } = {}) {
   }
   return res.restored;
 }
+async function bootstrapHostedWorkspace({
+  kernel,
+  plugins,
+  ui,
+  hostedConfig = typeof window !== "undefined" ? window.__CW_HOSTED_CONFIG__ : null,
+  fetcher = typeof fetch === "function" ? fetch.bind(globalThis) : null,
+} = {}) {
+  const lastWs = await kernel.kv.get("ui", "last_workspace").catch(() => null);
+  let activatedDefault = false;
+
+  if (hostedConfig && typeof hostedConfig === "object" && fetcher) {
+    const {
+      registryUrl = "./CW-plugin/registry.json",
+      defaultPluginId = "pi-harness",
+      defaultPluginUrl = "./CW-plugin/pi-harness-plugin.js",
+      defaultWorkspaceId = "pi-workspace",
+      version = "",
+    } = hostedConfig;
+
+    const savedReg = await kernel.kv.get("plugins", "registryUrl").catch(() => null);
+    if (!savedReg && registryUrl) {
+      await kernel.kv.set("plugins", "registryUrl", registryUrl).catch(() => {});
+    }
+
+    const bootMeta = await kernel.kv.get("plugins", "hosted_boot_v1").catch(() => null);
+    const curStatus = plugins.status?.(defaultPluginId) || null;
+    const neverBootstrapped = !bootMeta && !curStatus;
+    const needsUpgrade = Boolean(bootMeta && curStatus?.active && version && bootMeta.version !== version);
+
+    if (neverBootstrapped || needsUpgrade) {
+      try {
+        const resp = await fetcher(defaultPluginUrl, { cache: "no-cache" });
+        if (resp && resp.ok) {
+          const code = await resp.text();
+          if (code && code.trim()) {
+            await plugins.install(code, { useSandbox: false, forcedId: defaultPluginId });
+            await kernel.kv.set("plugins", "hosted_boot_v1", {
+              pluginId: defaultPluginId,
+              version: String(version || "hosted"),
+              updatedAt: Date.now(),
+            });
+            ui?.refreshPluginList?.();
+            if (neverBootstrapped && !lastWs && defaultWorkspaceId) {
+              plugins.switchWorkspace?.(defaultWorkspaceId);
+              await kernel.kv.set("ui", "last_workspace", defaultWorkspaceId).catch(() => {});
+              activatedDefault = true;
+            }
+          }
+        }
+      } catch (err) {
+        if (typeof console !== "undefined" && console.warn) {
+          console.warn("[hosted-boot] default plugin load skipped:", err?.message || err);
+        }
+      }
+    }
+  }
+
+  if (!activatedDefault && lastWs && lastWs !== "form") {
+    plugins.switchWorkspace?.(lastWs);
+  }
+
+  kernel.events.on("workspace:changed", ({ id }) => {
+    kernel.kv.set("ui", "last_workspace", id || "form").catch(() => {});
+  });
+}
 
 if (typeof document !== "undefined") {
   resolveBrowserStorage().then(async ({ storage, persistent }) => {
@@ -11249,11 +11291,12 @@ if (typeof document !== "undefined") {
     safeMount(mountNaiImageDriver, { kernel, ui, naiCache, store });
 
     await restorePersistedPlugins({ kernel, plugins, onError: (f) => ui.toast(`插件 ${f.id} 恢复失败: ${f.error.slice(0, 80)}`, "error") });
+    await bootstrapHostedWorkspace({ kernel, plugins, ui });
     ui.refreshPluginList?.();
-    if (!persistent) ui.toast("当前浏览器环境禁用 IndexedDB（如 content:// 临时打开），刷新将丢失数据，请使用导出备份", "error");
+    if (!persistent) ui.toast("当前打开方式无法在本地保存数据（如聊天软件内临时预览），请改用浏览器正式打开或及时导出备份", "error");
   });
 }
-exports.bootWorkshop = bootWorkshop; exports.restorePersistedPlugins = restorePersistedPlugins;
+exports.bootWorkshop = bootWorkshop; exports.restorePersistedPlugins = restorePersistedPlugins; exports.bootstrapHostedWorkspace = bootstrapHostedWorkspace;
 }
 };
 const __cache = {};

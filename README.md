@@ -1,25 +1,30 @@
-# 角色卡工坊 Canary 0.1.5.0
+# 角色卡工坊 Canary 0.1.5.1
 
-零依赖、单文件离线 HTML 角色卡创作工坊源码与外部插件仓库。
+零依赖角色卡创作与精修工坊（支持在线同源工作台与单文件离线 HTML 双形态）。
 
 ## 目录结构
 
-- `src/`：工坊核心源码（OS 内核、存储 HAL、Signal 运行时、RP-Hub 兼容与领域校验引擎、UI）
-- `scripts/`：单文件构建与静态护栏脚本（`npm run build`）
-- `test/`：自动化回归与护栏测试套件（`npm test`）
-- `dist/`：构建产物单文件离线 HTML（`角色卡工坊 Canary 0.1.5.0.html`）
-- `CW-plugin/`：官方外部插件目录、插件网络清单 `registry.json` 与 `插件开发手册.txt`
+- `src/`：工坊核心源码（内核、本地存储、响应式界面、RP-Hub 兼容与角色卡校验）
+- `CW-plugin/`：扩展模块源码与构建产物（`pi-harness` 领域 Agent 与 RP-Hub 试聊联调台、本地向量库、移动端日志面板）
+- `scripts/`：单文件构建、插件打包与 Cloudflare Pages 静态站构建脚本
+- `test/`：自动化回归与静态护栏测试套件（`npm test`）
+- `dist/`：单文件离线 HTML 产物（`角色卡工坊 Canary 0.1.5.0.html`）
 
-## 网络导入插件
-
-在工坊内打开「设置 -> 插件」，点击「拉取清单」即可从本仓库默认源一键安装或更新 `CW-plugin/` 下的外部插件（内置 `raw.githubusercontent.com` 与 `cdn.jsdelivr.net` 自动镜像回退，也支持替换为任意自定义仓库源）。
-
-默认清单地址：
-`https://raw.githubusercontent.com/qiyuan2403/CW-plugin/main/CW-plugin/registry.json`
-
-## 本地开发与测试
+## 构建与测试
 
 ```bash
+# 构建单文件离线 HTML 与外部扩展模块
 npm run build
+
+# 构建 Cloudflare Pages 在线同源发布目录 (.pages-dist/)
+npm run build:pages
+
+# 运行全量测试
 npm test
 ```
+
+## Cloudflare Pages 部署参数
+
+- 构建命令：`npm run build:pages`
+- 构建输出目录：`.pages-dist`
+- 在线版首次打开会自动同源挂载 `Pi 工作台`（含对话制卡与 RP-Hub 试聊联调台），扩展清单默认读取同源 `./CW-plugin/registry.json`；单文件离线版仍保持纯内核零插件内嵌。

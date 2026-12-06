@@ -27,7 +27,7 @@ export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, 
     if (hint) {
       const ctxK = Math.round((meta.contextWindow || 128000) / 1000);
       const outTxt = meta.maxTokens ? `${Math.round(meta.maxTokens / 1000)}K` : "默认";
-      hint.textContent = `${cfg.model || "未选模型"} · 窗口 ${ctxK}K · 输出 ${outTxt} · 图像 ${meta.vision ? "支持" : "否"} · 推理 ${meta.reasoning ? "是" : "否"} (${meta.source})`;
+      hint.textContent = `${cfg.model || "未选模型"} · 容量 ${ctxK}K · 输出 ${outTxt} · 识图 ${meta.vision ? "支持" : "不支持"} · 推理 ${meta.reasoning ? "支持" : "常规"}`;
     }
     if (byId("s-mcap-ctx")) byId("s-mcap-ctx").value = String(meta.contextWindow || 128000);
     if (byId("s-mcap-out")) byId("s-mcap-out").value = String(meta.maxTokens || 0);
@@ -483,7 +483,6 @@ export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, 
     },
     "export-profiles": () => { downloadSettingsJson("char-workshop-profiles.json", store.profiles.peek()); ui.toast("已导出配置文件 JSON"); },
     "merge-toggle": () => byId("s-merge-body")?.classList.toggle("hidden"),
-    "close-maintainer-notice": () => { try { localStorage.setItem("cw_maintainer_notice_seen", "1"); } catch {} byId("modal-maintainer-notice")?.classList.remove("open"); },
   });
 
   loadProviders();

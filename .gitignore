@@ -2,3 +2,11 @@ node_modules/
 .DS_Store
 *.log
 .ssh/
+.pages-dist/
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example

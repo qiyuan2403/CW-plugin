@@ -56,7 +56,7 @@ export function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCo
     if (modal) return modal;
     modal = makeModal("modal-vh", `<div class="modal-box" style="max-width:600px;max-height:85vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">版本历史 · 存档回退</div><div style="display:flex;gap:6px;"><button class="btn btn-p btn-sm" id="vh-manual" type="button" data-vh-act="manual">存一份当前档</button><button class="btn btn-o btn-sm" id="vh-close" type="button" data-action="close-modal">关闭</button></div></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><input class="input" id="vh-search" placeholder="按备注或版本号筛选存档..." /><div id="vh-body" style="display:flex;flex-direction:column;gap:8px;"></div></div></div>`);
     cmpModal = makeModal("modal-vh-cmp", `<div class="modal-box" style="max-width:640px;max-height:85vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title" id="vhc-title">版本差异对比</div><div style="display:flex;gap:6px;"><button class="btn btn-p btn-sm" id="vhc-restore" type="button">按字段回滚</button><button class="btn btn-o btn-sm" id="vhc-close" type="button" data-action="close-modal">关闭</button></div></div><div class="modal-body" id="vhc-body" style="display:flex;flex-direction:column;gap:8px;overflow-y:auto;"></div></div>`);
-    rstModal = makeModal("modal-vh-rst", `<div class="modal-box" style="max-width:520px;max-height:82vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">按字段选择性回滚</div><button class="btn btn-o btn-sm" id="vhr-cancel" type="button" data-action="close-modal">取消</button></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div style="font-size:12px;color:var(--tx2);">勾选需要从该快照恢复的字段（未勾选字段保持当前内容不变，回滚不产生冗余快照）：</div><div id="vhr-body" style="display:flex;flex-direction:column;gap:6px;"></div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;"><button class="btn btn-p btn-sm" id="vhr-confirm" type="button">确认回滚选中字段</button></div></div></div>`);
+    rstModal = makeModal("modal-vh-rst", `<div class="modal-box" style="max-width:520px;max-height:82vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title">按字段选择性回滚</div><button class="btn btn-o btn-sm" id="vhr-cancel" type="button" data-action="close-modal">取消</button></div><div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div style="font-size:12px;color:var(--tx2);">勾选需要从该存档恢复的字段，未勾选字段保持当前内容不变：</div><div id="vhr-body" style="display:flex;flex-direction:column;gap:6px;"></div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;"><button class="btn btn-p btn-sm" id="vhr-confirm" type="button">确认回滚选中字段</button></div></div></div>`);
 
     modal.addEventListener("input", (e) => { if (e.target.id === "vh-search") { searchQ = e.target.value.trim().toLowerCase(); drawList(); } });
     modal.addEventListener("click", async (e) => {
@@ -66,7 +66,7 @@ export function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCo
       if (act === "manual") { await kernel.snapshots.create(card.id, "manual"); toast("已创建手动快照"); return refresh(); }
       const snap = cachedSnaps.find((s) => s.id === btn.dataset.snapId);
       if (!snap) return;
-      if (act === "rollback") { onCommitted?.(await kernel.snapshots.rollback(card.id, snap.id)); toast(`已整卡回滚至 rev ${snap.rev}`); modal.classList.remove("open"); }
+      if (act === "rollback") { onCommitted?.(await kernel.snapshots.rollback(card.id, snap.id)); toast(`已整卡恢复至存档 v${snap.rev}`); modal.classList.remove("open"); }
       else if (act === "compare") openCompare(snap);
       else if (act === "selective") openSelectiveRestore(snap);
       else if (act === "export") {
@@ -91,7 +91,7 @@ export function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCo
       onCommitted?.(await kernel.cards.commit(card.id, card.rev, next, { reason: `selective-rollback:${activeSnap.id}`, skipSnapshot: true }));
       rstModal.classList.remove("open");
       modal.classList.remove("open");
-      toast(`已按字段回滚 ${keys.length} 项（不产生冗余快照）`);
+      toast(`已按字段恢复 ${keys.length} 项内容`);
     });
     return modal;
   }
@@ -100,11 +100,11 @@ export function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCo
     const card = getActiveCard();
     if (!card) return;
     activeSnap = snap;
-    cmpModal.querySelector("#vhc-title").textContent = `差异对比：快照 rev ${snap.rev} vs 当前 rev ${card.rev}`;
+    cmpModal.querySelector("#vhc-title").textContent = `差异对比：存档 v${snap.rev} 与当前 v${card.rev}`;
     cmpModal.querySelector("#vhc-body").innerHTML = COMPARE_FIELDS.map(([key, label]) => {
       const oldVal = summarizeVal(key, snap.data?.[key]), curVal = summarizeVal(key, card.data?.[key]);
       const same = JSON.stringify(snap.data?.[key]) === JSON.stringify(card.data?.[key]);
-      return `<div style="border:1px solid var(--bd);border-radius:var(--r-md);padding:8px 10px;background:var(--bg-card);"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><strong style="font-size:13px;">${label}</strong><span style="font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--bd);color:${same ? "var(--tx3)" : "var(--accent)"};">${same ? "无变化" : "已变更"}</span></div>${same ? `<div style="font-size:12px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(curVal.slice(0, 90) || "(空)")}</div>` : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;"><div style="padding:6px;border-radius:6px;background:var(--bg-inset);border:1px solid var(--bd);white-space:pre-wrap;word-break:break-word;max-height:110px;overflow:auto;"><div style="font-size:10px;color:var(--tx3);margin-bottom:2px;">快照 rev ${snap.rev}</div>${esc(oldVal.slice(0, 400) || "(空)")}</div><div style="padding:6px;border-radius:6px;background:var(--bg-inset);border:1px solid var(--bd);white-space:pre-wrap;word-break:break-word;max-height:110px;overflow:auto;"><div style="font-size:10px;color:var(--accent);margin-bottom:2px;">当前 rev ${card.rev}</div>${esc(curVal.slice(0, 400) || "(空)")}</div></div>`}</div>`;
+      return `<div style="border:1px solid var(--bd);border-radius:var(--r-md);padding:8px 10px;background:var(--bg-card);"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><strong style="font-size:13px;">${label}</strong><span style="font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--bd);color:${same ? "var(--tx3)" : "var(--accent)"};">${same ? "无变化" : "已变更"}</span></div>${same ? `<div style="font-size:12px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(curVal.slice(0, 90) || "(空)")}</div>` : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;"><div style="padding:6px;border-radius:6px;background:var(--bg-inset);border:1px solid var(--bd);white-space:pre-wrap;word-break:break-word;max-height:110px;overflow:auto;"><div style="font-size:10px;color:var(--tx3);margin-bottom:2px;">存档 v${snap.rev}</div>${esc(oldVal.slice(0, 400) || "(空)")}</div><div style="padding:6px;border-radius:6px;background:var(--bg-inset);border:1px solid var(--bd);white-space:pre-wrap;word-break:break-word;max-height:110px;overflow:auto;"><div style="font-size:10px;color:var(--accent);margin-bottom:2px;">当前 v${card.rev}</div>${esc(curVal.slice(0, 400) || "(空)")}</div></div>`}</div>`;
     }).join("");
     cmpModal.classList.add("open");
   }
@@ -122,11 +122,11 @@ export function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCo
 
   function drawList() {
     const box = modal.querySelector("#vh-body");
-    const filtered = searchQ ? cachedSnaps.filter((s) => `${s.reason} rev ${s.rev}`.toLowerCase().includes(searchQ)) : cachedSnaps;
-    if (!filtered.length) { box.innerHTML = '<div style="padding:18px;text-align:center;color:var(--tx3);font-size:13px;">暂无匹配的快照记录</div>'; return; }
+    const filtered = searchQ ? cachedSnaps.filter((s) => `${s.reason} rev ${s.rev} v${s.rev}`.toLowerCase().includes(searchQ)) : cachedSnaps;
+    if (!filtered.length) { box.innerHTML = '<div style="padding:18px;text-align:center;color:var(--tx3);font-size:13px;">暂无匹配的历史存档</div>'; return; }
     const byDay = new Map();
     for (const s of filtered) { const d = fmtDate(s.createdAt); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(s); }
-    box.innerHTML = [...byDay.entries()].map(([day, items]) => `<div style="font-size:11px;color:var(--tx3);font-weight:600;margin-top:4px;">${esc(day)}</div>` + items.map((s) => `<div style="border:1px solid var(--bd);border-radius:var(--r-md);padding:9px 11px;background:var(--bg-card);display:flex;flex-direction:column;gap:6px;"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><div><strong class="mono" style="font-size:13px;">rev ${s.rev}</strong><span style="font-size:12px;color:var(--accent);margin-left:6px;">${esc(s.reason || "auto")}</span></div><span style="font-size:11px;color:var(--tx3);">${esc(fmtTime(s.createdAt))}</span></div><div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-o btn-xs" type="button" data-vh-act="compare" data-snap-id="${esc(s.id)}">对比差异</button><button class="btn btn-o btn-xs" type="button" data-vh-act="selective" data-snap-id="${esc(s.id)}">按字段回滚</button><button class="btn btn-o btn-xs" type="button" data-vh-act="rollback" data-snap-id="${esc(s.id)}">整卡回滚</button><button class="btn btn-o btn-xs" type="button" data-vh-act="export" data-snap-id="${esc(s.id)}">导出 JSON</button></div></div>`).join("")).join("");
+    box.innerHTML = [...byDay.entries()].map(([day, items]) => `<div style="font-size:11px;color:var(--tx3);font-weight:600;margin-top:4px;">${esc(day)}</div>` + items.map((s) => `<div style="border:1px solid var(--bd);border-radius:var(--r-md);padding:9px 11px;background:var(--bg-card);display:flex;flex-direction:column;gap:6px;"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><div><strong class="mono" style="font-size:13px;">v${s.rev}</strong><span style="font-size:12px;color:var(--accent);margin-left:6px;">${esc(s.reason || "自动存档")}</span></div><span style="font-size:11px;color:var(--tx3);">${esc(fmtTime(s.createdAt))}</span></div><div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-o btn-xs" type="button" data-vh-act="compare" data-snap-id="${esc(s.id)}">对比差异</button><button class="btn btn-o btn-xs" type="button" data-vh-act="selective" data-snap-id="${esc(s.id)}">按字段回滚</button><button class="btn btn-o btn-xs" type="button" data-vh-act="rollback" data-snap-id="${esc(s.id)}">整卡回滚</button><button class="btn btn-o btn-xs" type="button" data-vh-act="export" data-snap-id="${esc(s.id)}">导出 JSON</button></div></div>`).join("")).join("");
   }
 
   async function refresh() {

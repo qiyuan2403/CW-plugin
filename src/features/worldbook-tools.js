@@ -46,7 +46,7 @@ export function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCo
     modal.innerHTML = `
       <div class="modal-box" style="max-width:660px;max-height:88vh;display:flex;flex-direction:column;">
         <div class="modal-header">
-          <div style="display:flex;align-items:center;gap:8px;min-width:0;"><span class="modal-title" style="white-space:nowrap;">世界书工坊</span><span class="badge" style="font-size:11px;padding:2px 8px;border-radius:99px;background:var(--bg-inset);color:var(--accent);border:1px solid var(--bd);">WorldSmith</span></div>
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;"><span class="modal-title" style="white-space:nowrap;">世界书工坊</span><span class="badge" style="font-size:11px;padding:2px 8px;border-radius:99px;background:var(--bg-inset);color:var(--accent);border:1px solid var(--bd);">批量整理与触发仿真</span></div>
           <button class="btn btn-o btn-sm" type="button" data-action="close-modal">关闭</button>
         </div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;">
@@ -140,7 +140,7 @@ export function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCo
     lastSimOutput = hits.map((h) => `[${h.entry.comment || "未命名"}]\n${h.entry.content || ""}`).join("\n\n");
     out.innerHTML = !hits.length
       ? `<div style="padding:14px;border:1px solid var(--bd);border-radius:var(--r-md);color:var(--tx3);font-size:13px;">未触发任何条目（共扫描 ${entries.length} 条）。</div>`
-      : `<div style="font-size:12px;color:var(--tx2);padding:6px 10px;border-radius:var(--r-md);background:var(--bg-inset);border:1px solid var(--bd);">命中 <strong>${hits.length}</strong> / ${entries.length} 条 · 共 <strong>${totalChars}</strong> 字（约 ${Math.ceil(totalChars * 0.6)} tokens）</div>`
+      : `<div style="font-size:12px;color:var(--tx2);padding:6px 10px;border-radius:var(--r-md);background:var(--bg-inset);border:1px solid var(--bd);">命中 <strong>${hits.length}</strong> / ${entries.length} 条 · 共 <strong>${totalChars}</strong> 字（约 ${Math.ceil(totalChars * 0.6)} 词元）</div>`
         + hits.map((h) => `<div style="border:1px solid var(--bd);border-radius:var(--r-md);padding:8px 10px;background:var(--bg-card);"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;"><strong style="font-size:13px;">#${h.idx + 1} ${esc(h.entry.comment || "未命名")}</strong><span style="font-size:11px;color:var(--accent);">${esc(h.reason)}</span></div>${h.matchedKeys.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">${h.matchedKeys.map((k) => `<span style="font-size:11px;padding:1px 6px;border-radius:6px;background:var(--bg-inset);border:1px solid var(--bd);">${esc(k)}</span>`).join("")}</div>` : ""}<div style="font-size:12px;color:var(--tx2);margin-top:4px;white-space:pre-wrap;max-height:72px;overflow:hidden;">${esc(String(h.entry.content || "").slice(0, 180))}</div></div>`).join("");
   }
 

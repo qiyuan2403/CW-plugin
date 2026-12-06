@@ -112,7 +112,7 @@ const html = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>角色卡工坊 Canary 0.1.5.0 (Production Ideal)</title>
+  <title>角色卡工坊 Canary 0.1.5.1</title>
   <style>${css.replace(/<\/style/gi, "<\\/style")}</style>
 </head>
 <body>

@@ -57,6 +57,72 @@ export async function restorePersistedPlugins({ plugins, onError } = {}) {
   return res.restored;
 }
 
+export async function bootstrapHostedWorkspace({
+  kernel,
+  plugins,
+  ui,
+  hostedConfig = typeof window !== "undefined" ? window.__CW_HOSTED_CONFIG__ : null,
+  fetcher = typeof fetch === "function" ? fetch.bind(globalThis) : null,
+} = {}) {
+  const lastWs = await kernel.kv.get("ui", "last_workspace").catch(() => null);
+  let activatedDefault = false;
+
+  if (hostedConfig && typeof hostedConfig === "object" && fetcher) {
+    const {
+      registryUrl = "./CW-plugin/registry.json",
+      defaultPluginId = "pi-harness",
+      defaultPluginUrl = "./CW-plugin/pi-harness-plugin.js",
+      defaultWorkspaceId = "pi-workspace",
+      version = "",
+    } = hostedConfig;
+
+    const savedReg = await kernel.kv.get("plugins", "registryUrl").catch(() => null);
+    if (!savedReg && registryUrl) {
+      await kernel.kv.set("plugins", "registryUrl", registryUrl).catch(() => {});
+    }
+
+    const bootMeta = await kernel.kv.get("plugins", "hosted_boot_v1").catch(() => null);
+    const curStatus = plugins.status?.(defaultPluginId) || null;
+    const neverBootstrapped = !bootMeta && !curStatus;
+    const needsUpgrade = Boolean(bootMeta && curStatus?.active && version && bootMeta.version !== version);
+
+    if (neverBootstrapped || needsUpgrade) {
+      try {
+        const resp = await fetcher(defaultPluginUrl, { cache: "no-cache" });
+        if (resp && resp.ok) {
+          const code = await resp.text();
+          if (code && code.trim()) {
+            await plugins.install(code, { useSandbox: false, forcedId: defaultPluginId });
+            await kernel.kv.set("plugins", "hosted_boot_v1", {
+              pluginId: defaultPluginId,
+              version: String(version || "hosted"),
+              updatedAt: Date.now(),
+            });
+            ui?.refreshPluginList?.();
+            if (neverBootstrapped && !lastWs && defaultWorkspaceId) {
+              plugins.switchWorkspace?.(defaultWorkspaceId);
+              await kernel.kv.set("ui", "last_workspace", defaultWorkspaceId).catch(() => {});
+              activatedDefault = true;
+            }
+          }
+        }
+      } catch (err) {
+        if (typeof console !== "undefined" && console.warn) {
+          console.warn("[hosted-boot] default plugin load skipped:", err?.message || err);
+        }
+      }
+    }
+  }
+
+  if (!activatedDefault && lastWs && lastWs !== "form") {
+    plugins.switchWorkspace?.(lastWs);
+  }
+
+  kernel.events.on("workspace:changed", ({ id }) => {
+    kernel.kv.set("ui", "last_workspace", id || "form").catch(() => {});
+  });
+}
+
 if (typeof document !== "undefined") {
   resolveBrowserStorage().then(async ({ storage, persistent }) => {
     const { kernel, plugins, aiConfigSignal } = await bootWorkshop({ storage });
@@ -97,7 +163,8 @@ if (typeof document !== "undefined") {
     safeMount(mountNaiImageDriver, { kernel, ui, naiCache, store });
 
     await restorePersistedPlugins({ kernel, plugins, onError: (f) => ui.toast(`插件 ${f.id} 恢复失败: ${f.error.slice(0, 80)}`, "error") });
+    await bootstrapHostedWorkspace({ kernel, plugins, ui });
     ui.refreshPluginList?.();
-    if (!persistent) ui.toast("当前浏览器环境禁用 IndexedDB（如 content:// 临时打开），刷新将丢失数据，请使用导出备份", "error");
+    if (!persistent) ui.toast("当前打开方式无法在本地保存数据（如聊天软件内临时预览），请改用浏览器正式打开或及时导出备份", "error");
   });
 }

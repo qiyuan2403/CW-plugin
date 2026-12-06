@@ -101,12 +101,12 @@ export function mountNaiImageDriver({ kernel, ui, naiCache, store }) {
     setLoading(true);
     try {
       if (!params.nocache && naiCache) {
-        setQueueStatus("检查本地 NAI 缓存...");
+        setQueueStatus("检查本地画廊缓存...");
         const hit = await naiCache.lookup(params);
         if (hit?.bytes) {
           logDebug("cache-hit", { hash: hit.item.blobHash, hits: hit.item.hits, seed: params.seed });
           await applyAvatarBytes(card, hit.bytes, hit.item.mime || "image/png");
-          ui.toast("⚡ 命中本地 NAI 缓存（0 额度秒出）", "success");
+          ui.toast("已直接复用本地画廊原图（未扣额度）", "success");
           return hit;
         }
       }
@@ -137,7 +137,7 @@ export function mountNaiImageDriver({ kernel, ui, naiCache, store }) {
         logDebug("fetch-error", { status: resp.status, detail: errTxt.slice(0, 140) });
         throw new Error(`NAI 生图失败 (${resp.status}): ${errTxt.slice(0, 80)}`);
       }
-      setQueueStatus("图片已返回，正在写入本地 CAS 缓存...");
+      setQueueStatus("图片已生成，正在存入本地画廊...");
       const ct = resp.headers.get("content-type") || "image/png";
       const mime = ct.includes("image/") ? ct.split(";")[0] : "image/png";
       const bytes = new Uint8Array(await resp.arrayBuffer());
@@ -145,7 +145,7 @@ export function mountNaiImageDriver({ kernel, ui, naiCache, store }) {
       if (naiCache) await naiCache.put({ bytes, mime, cardId: card.id, cardName: card.data.name || "未命名", source: "nai-cache", fav: false, params });
       await applyAvatarBytes(card, bytes, mime);
       logDebug("done", { size: bytes.byteLength, cached: true });
-      ui.toast("头像生成完成并已写入画廊本地缓存", "success");
+      ui.toast("头像已更新并存入本地画廊", "success");
       return { hit: false, bytes };
     } catch (err) {
       logDebug("error", { message: err.message });

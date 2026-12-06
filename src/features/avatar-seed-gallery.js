@@ -28,14 +28,14 @@ export function mountAvatarSeedGallery({ kernel, ui, store }) {
     ahModal.innerHTML = `
       <div class="modal-box" style="max-width:650px;max-height:88vh;display:flex;flex-direction:column;">
         <div class="modal-header">
-          <div style="display:flex;align-items:center;gap:8px;"><span class="modal-title">头像画廊 · NAI 本地缓存</span><span id="ah-cache-stat" class="mono" style="font-size:11px;padding:2px 8px;border-radius:99px;background:var(--bg-inset);border:1px solid var(--bd);color:var(--accent);">0 张</span></div>
+          <div style="display:flex;align-items:center;gap:8px;"><span class="modal-title">头像画廊与本地原图库</span><span id="ah-cache-stat" class="mono" style="font-size:11px;padding:2px 8px;border-radius:99px;background:var(--bg-inset);border:1px solid var(--bd);color:var(--accent);">0 张</span></div>
           <button class="btn btn-o btn-sm" id="ah-close" type="button" data-action="close-modal">关闭</button>
         </div>
         <div class="modal-body" id="ah-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;">
           <div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-p btn-sm" id="ah-save-cur" type="button">收藏当前头像</button><button class="btn btn-o btn-sm" id="ah-import-png" type="button">导入 PNG 入缓存</button><button class="btn btn-o btn-sm" id="ah-prune" type="button">清理未星标缓存</button><input type="file" id="ah-file" accept="image/png,image/webp,image/jpeg" multiple style="display:none;" /></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button class="btn btn-xs" id="ah-f-all" data-ah-f="all" type="button">全部</button><button class="btn btn-xs" id="ah-f-nai" data-ah-f="nai" type="button">NAI 缓存</button><button class="btn btn-xs" id="ah-f-cur" data-ah-f="cur" type="button">当前角色</button><button class="btn btn-xs" id="ah-f-fav" data-ah-f="fav" type="button">仅星标</button>
-            <input class="input input-sm" id="ah-search" placeholder="搜 Prompt / Seed / 角色..." style="flex:1;min-width:130px;" />
+            <input class="input input-sm" id="ah-search" placeholder="搜索提示词、种子号或角色名..." style="flex:1;min-width:130px;" />
           </div>
           <div id="ah-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;"></div>
         </div>

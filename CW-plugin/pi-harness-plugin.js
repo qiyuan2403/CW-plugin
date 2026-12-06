@@ -407,7 +407,7 @@ function createSessionStore(kv) {
     nodes: {
       n_root: {
         id: "n_root", parentId: null, role: "system", label: "main", createdAt: Date.now(),
-        text: cardName ? `已开启会话 · 关联角色「${cardName}」（项目内静默读写，自动留快照）。` : "已开启无归属会话 · 可自由构思，或随时归入命名项目并关联角色卡。",
+        text: cardName ? `已关联角色「${cardName}」，直接说出创作想法或修改要求即可（每次改动自动留存历史存档）。` : "当前未绑定角色卡，可先自由构思设定，或随时关联角色卡。",
       },
     },
   });
@@ -3943,7 +3943,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     let box = scroll.querySelector("#pi2-stream-card");
     if (!box) {
       mdStream.reset();
-      scroll.insertAdjacentHTML("beforeend", `<div class="pi2-card" id="pi2-stream-card" style="border-color:var(--accent);"><div class="pi2-meta"><span><span class="pi2-tag">PI</span>Step ${step} 流式生成中…</span></div><details class="pi2-think" id="pi2-stream-think" style="display:none;"${state.showThinking ? " open" : ""}><summary id="pi2-stream-think-sum">思考过程</summary><div id="pi2-stream-think-body" style="margin-top:4px;white-space:pre-wrap;"></div></details><div id="pi2-stream-committed" class="pi2-md"></div><div id="pi2-stream-active" class="pi2-md"></div></div>`);
+      scroll.insertAdjacentHTML("beforeend", `<div class="pi2-card" id="pi2-stream-card" style="border-color:var(--accent);"><div class="pi2-meta"><span><span class="pi2-tag">PI</span>第 ${step} 步生成中…</span></div><details class="pi2-think" id="pi2-stream-think" style="display:none;"${state.showThinking ? " open" : ""}><summary id="pi2-stream-think-sum">思考过程</summary><div id="pi2-stream-think-body" style="margin-top:4px;white-space:pre-wrap;"></div></details><div id="pi2-stream-committed" class="pi2-md"></div><div id="pi2-stream-active" class="pi2-md"></div></div>`);
       box = scroll.querySelector("#pi2-stream-card");
     }
     const tWrap = box.querySelector("#pi2-stream-think"), tSum = box.querySelector("#pi2-stream-think-sum"), tBody = box.querySelector("#pi2-stream-think-body");
@@ -4242,9 +4242,9 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
         renderAll();
       },
       "/mode": () => {
-        const next = arg.toLowerCase(), descMap = { plan: "只读规划", suggest: "暂存审阅", "auto-edit": "项目静默写入" };
-        if (!descMap[next]) store.appendNode(store.activeSessionId, { role: "system", text: `当前策略：${state.approvalMode}。可选：/mode auto-edit · /mode suggest · /mode plan` });
-        else { state.approvalMode = next; store.appendNode(store.activeSessionId, { role: "system", text: `已切换执行策略为 ${next}（${descMap[next]}）。` }); }
+        const next = arg.toLowerCase(), descMap = { plan: "只聊思路", suggest: "先看修改", "auto-edit": "直接改卡" };
+        if (!descMap[next]) store.appendNode(store.activeSessionId, { role: "system", text: `当前改卡方式：${descMap[state.approvalMode] || state.approvalMode}。可选：/mode auto-edit · /mode suggest · /mode plan` });
+        else { state.approvalMode = next; store.appendNode(store.activeSessionId, { role: "system", text: `已切换改卡方式为「${descMap[next]}」（${next}）。` }); }
         renderAll();
       },
       "/plan": () => {
@@ -4554,7 +4554,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     const path = store.getActivePath().filter((n) => !n.silentToolCall && n.role !== "sys_delta");
     const tail = path.slice(-8);
     const pendingCount = getCardStaged(state.cardId).length;
-    if (!tail.length) return '<div style="font-size:11.5px;color:var(--tx3);padding:8px 2px;">边试聊边告诉 Agent 哪里不自然（如「@play:2 伏笔漏太快」「语气太客气」），Agent 会按需读取该楼正文或思考链并改卡热重载。</div>';
+    if (!tail.length) return '<div style="font-size:11.5px;color:var(--tx3);padding:8px 2px;">边试聊边说出哪里不自然（如「@play:2 底牌漏得太快」「语气别太客气」），助手会按需读取该楼正文与思考链，改完自动重演对比。</div>';
     return tail.map((n) => {
       if (n.role === "user") return `<div style="align-self:flex-end;max-width:90%;padding:5px 9px;border-radius:11px 11px 3px 11px;background:var(--accent);color:var(--accent-fg);font-size:12px;line-height:1.45;white-space:pre-wrap;">${esc(n.text)}</div>`;
       if (n.role === "tool") return `<div style="font-size:11px;color:var(--tx2);padding:3px 7px;border-radius:6px;background:var(--bg-inset);display:flex;justify-content:space-between;gap:6px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(n.toolName || "tool")} · ${esc(n.text)}</span><span class="pi2-pill ${esc(n.statusCls || "ok")}" style="font-size:10px;padding:0 5px;">${esc(n.statusText || "完成")}</span></div>`;
@@ -4593,7 +4593,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
       </div>
       <div id="pi2-hud-feed" style="flex:1;min-height:0;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:6px;">${renderHudFeedInnerHtml()}</div>
       <div style="padding:6px 8px;border-top:1px solid var(--bd);background:var(--bg-card);display:flex;gap:6px;align-items:flex-end;flex-shrink:0;">
-        <textarea id="pi-hud-input" rows="2" placeholder="直接说哪句不对（Agent按需自取正文/思考链并热重载）..." style="flex:1;resize:none;padding:5px 8px;border-radius:9px;border:1px solid var(--bd2);background:var(--bg);color:var(--tx);font-size:12px;line-height:1.4;outline:none;">${esc(state.inputDraft)}</textarea>
+        <textarea id="pi-hud-input" rows="2" placeholder="直接说哪一楼不对劲，助手会按需读取正文与思考链并改卡重演..." style="flex:1;resize:none;padding:5px 8px;border-radius:9px;border:1px solid var(--bd2);background:var(--bg);color:var(--tx);font-size:12px;line-height:1.4;outline:none;">${esc(state.inputDraft)}</textarea>
         <div style="display:flex;flex-direction:column;gap:4px;">
           ${state.running ? '<button type="button" class="pi2-mini" data-pi-act="abort" style="padding:3px 8px;font-size:11px;color:var(--err);">停</button>' : ""}
           <button type="button" class="pi2-send" id="pi2-hud-send" data-pi-act="hud-send" style="padding:5px 10px;font-size:11.5px;white-space:nowrap;">${state.running ? "纠偏" : "发给Agent"}</button>
@@ -4722,7 +4722,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
       ${state.chatAgentsOpen ? (() => { const curDraft = state.agentsScope === "global" ? state.agentsDraftGlobal : state.agentsScope === "ns" ? state.agentsDraftNs : state.agentsDraftCard; const warnColor = curDraft.length > AGENTS_MAX_CHARS ? "var(--err)" : curDraft.length >= AGENTS_WARN_CHARS ? "var(--warn)" : "var(--tx3)"; return `<div style="padding:8px 12px;border-top:1px solid var(--bd);background:var(--bg-card);display:flex;flex-direction:column;gap:6px;"><div class="pi2-head-row" style="font-size:12px;"><strong>写卡偏好与铁律</strong><div style="display:flex;gap:4px;"><button type="button" class="pi2-mini" data-pi-agents-scope="card">当前卡</button><button type="button" class="pi2-mini" data-pi-agents-scope="ns">本企划</button><button type="button" class="pi2-mini" data-pi-agents-scope="global">全部通用</button><button type="button" class="pi2-mini" data-pi-act="toggle-chat-agents">收起</button></div></div><textarea id="pi2-chat-agents-md" class="pi2-ta" rows="3" placeholder="写下你对文风、禁词、人设底线或格式的要求...">${esc(curDraft)}</textarea><div class="pi2-head-row"><span style="font-size:11px;color:${warnColor};">${curDraft.length}/${AGENTS_MAX_CHARS} 字</span><button type="button" class="pi2-send" data-pi-act="save-chat-agents" style="padding:3px 12px;">保存</button></div></div>`; })() : ""}
       <div class="pi2-composer-wrap">${renderQueueStripHtml()}${renderPendingAskHtml()}<div id="pi-slash-menu" style="display:none;position:absolute;left:10px;right:10px;bottom:100%;margin-bottom:4px;background:var(--bg-card);border:1px solid var(--bd2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);max-height:240px;overflow-y:auto;z-index:30;padding:4px;"></div><div id="pi-at-menu" style="display:none;position:absolute;left:10px;right:10px;bottom:100%;margin-bottom:4px;background:var(--bg-card);border:1px solid var(--bd2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);max-height:240px;overflow-y:auto;z-index:31;padding:4px;"></div>
       <div class="pi2-status-pills"><button type="button" class="pi2-pill" data-pi-act="cycle-model">${esc(state.activeModel || "默认模型")} ▾</button><button type="button" class="pi2-pill ${state.approvalMode === "auto-edit" ? "accent" : ""}" id="pi2-pill-mode" data-pi-cycle-mode="1">${esc(modeLabelOf(state.approvalMode))} ▾</button><button type="button" class="pi2-pill" id="pi2-pill-ctx" data-pi-act="open-context-sheet">上下文 ${tk.pct}%</button>${pendingCount ? `<button type="button" class="pi2-pill warn" data-pi-act="open-sheet">待审 ${pendingCount}</button>` : ""}</div>
-      <div class="pi2-composer"><textarea id="pi-input" rows="2" placeholder="输入想法，/ 呼出命令，@ 引用字段/世界书/正则/文档/会话正文...">${esc(state.inputDraft)}</textarea><div class="pi2-head-row"><div style="display:flex;gap:5px;"><button type="button" class="pi2-mini mono" data-pi-slash-toggle="1">/ 命令</button><button type="button" class="pi2-mini mono" data-pi-at-toggle="1">@ 引用</button><button type="button" class="pi2-mini" data-pi-act="toggle-chat-agents">创作偏好</button></div><div style="display:flex;gap:6px;"><button type="button" class="pi2-mini" id="pi2-abort-btn" data-pi-act="abort" style="${state.running ? "" : "display:none;"}">中止</button><button type="button" class="pi2-send" id="pi2-send-btn" data-pi-act="send">${state.running ? "纠偏" : "发送"}</button></div></div></div>
+      <div class="pi2-composer"><textarea id="pi-input" rows="2" placeholder="直接输入创作想法或修改要求；输入 / 用命令，输入 @ 引用字段、世界书或试聊楼层...">${esc(state.inputDraft)}</textarea><div class="pi2-head-row"><div style="display:flex;gap:5px;"><button type="button" class="pi2-mini mono" data-pi-slash-toggle="1">/ 命令</button><button type="button" class="pi2-mini mono" data-pi-at-toggle="1">@ 引用</button><button type="button" class="pi2-mini" data-pi-act="toggle-chat-agents">创作偏好</button></div><div style="display:flex;gap:6px;"><button type="button" class="pi2-mini" id="pi2-abort-btn" data-pi-act="abort" style="${state.running ? "" : "display:none;"}">中止</button><button type="button" class="pi2-send" id="pi2-send-btn" data-pi-act="send">${state.running ? "纠偏" : "发送"}</button></div></div></div>
       ${state.pendingGlobalGrant ? `<div class="pi2-card" style="margin-top:6px;padding:8px 10px;border-color:var(--accent);"><div style="font-size:12px;font-weight:600;">需要允许${state.pendingGlobalGrant.scope === "write" ? "修改全局通用配置" : "参考其他企划的角色卡"}</div><div style="font-size:11.5px;color:var(--tx2);">${esc(state.pendingGlobalGrant.reason)}</div><div class="pi2-row" style="margin-top:4px;"><button type="button" class="pi2-send" data-pi-act="approve-global-grant">允许</button><button type="button" class="pi2-mini" data-pi-act="deny-global-grant">暂不允许</button></div></div>` : ""}</div>`;
   }
 
@@ -4982,7 +4982,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     if (state.agentsScope === "global") { state.agentsGlobal = state.agentsDraftGlobal = val; await ctx.kv.set("agents_md:global", val); }
     else if (state.agentsScope === "ns") { state.agentsNs = state.agentsDraftNs = val; await ctx.kv.set(`agents_md:ns:${state.activeNsId}`, val); }
     else if (state.cardId) { state.agentsCard = state.agentsDraftCard = val; await ctx.kv.set(`agents_md:card:${state.cardId}`, val); }
-    ctx.ui?.toast?.("已保存 AGENTS.md 规范"); renderContextSheet(); renderAll();
+    ctx.ui?.toast?.("已保存写卡偏好与铁律"); renderContextSheet(); renderAll();
   };
 
   const ACT = {
@@ -5020,7 +5020,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     "ns-del": async () => { const sel = refs.settingsBody?.querySelector("#pi2-ns-select"); if (ctx.workspaces && sel?.value && sel.value !== "default") { await ctx.workspaces.remove(sel.value); await syncFromKernel(true); await renderPiSettingsSheet(); } },
     "ns-add-ref": () => refs.container?.querySelector("#pi2-f-ref")?.click(),
     "skill-toggle-composer": async () => { state.skillComposerOpen = !state.skillComposerOpen; await renderPiSettingsSheet(); },
-    "skill-restore-builtins": async () => { const n = await ensureBuiltinSkillsSeeded({ forceReset: true }); ctx.ui?.toast?.(`已恢复 ${n} 份预制角色卡制作 Skill`, "success"); await renderPiSettingsSheet(); },
+    "skill-restore-builtins": async () => { const n = await ensureBuiltinSkillsSeeded({ forceReset: true }); ctx.ui?.toast?.(`已恢复 ${n} 份内置写卡指南`, "success"); await renderPiSettingsSheet(); },
     "skill-save": async () => { const q = (s) => String(refs.settingsBody?.querySelector(s)?.value || "").trim(); const name = q("#pi2-skill-name"), description = q("#pi2-skill-desc"), body = q("#pi2-skill-body"); if (ctx.skills && name && body) { await ctx.skills.upsert({ name, description, enabled: true, content: body }); state.skillComposerOpen = false; await renderPiSettingsSheet(); } },
     "skill-import": () => refs.container?.querySelector("#pi2-f-skill")?.click(),
     "rph-probe": async () => { if (ctx.rphubSource) { const r = await ctx.rphubSource.probeUpdate(); ctx.ui?.toast?.(r.hasUpdate ? `检测到更新 #${r.remoteShortSha}` : "已是最新"); } },

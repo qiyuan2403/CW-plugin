@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "build": "node scripts/build-singlefile.mjs && node scripts/build-plugins.mjs"
+    "build": "node scripts/build-singlefile.mjs && node scripts/build-plugins.mjs",
+    "build:pages": "npm run build && node scripts/build-pages.mjs"
   }
 }

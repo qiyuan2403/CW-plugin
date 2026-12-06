@@ -509,11 +509,12 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     if (!box) return;
     const ids = plugins.list ? plugins.list() : [];
     box.innerHTML = !ids.length
-      ? '<div class="muted" style="font-size:13px;">尚未安装外部插件。所有插件均按需从外部加载，不嵌入主文件。</div>'
-      : ids.map((st) => `<div class="entry-row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:default;"><div class="entry-main" style="flex:1;min-width:0;"><div class="entry-title" style="white-space:normal;word-break:break-word;line-height:1.35;">${esc(st.id)}</div><div class="entry-sub" style="white-space:normal;word-break:break-word;line-height:1.4;margin-top:2px;${st.lastError ? "color:var(--err);" : ""}">${st.lastError ? `加载失败: ${esc(st.lastError)}` : (st.active ? `运行中 · 句柄 ${st.handles}` : "已停用")}${st.sandboxed ? " · 沙箱隔离" : " · 主上下文"}</div></div><div style="display:flex;gap:6px;flex-shrink:0;"><button class="btn btn-o btn-sm" data-toggle-plugin="${esc(st.id)}">${st.active ? "停用" : "启用"}</button><button class="btn btn-o btn-sm" data-remove-plugin="${esc(st.id)}" style="color:var(--err);">卸载</button></div></div>`).join("");
+      ? '<div class="muted" style="font-size:13px;">暂未安装扩展模块。可在上方拉取清单一键安装。</div>'
+      : ids.map((st) => `<div class="entry-row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:default;"><div class="entry-main" style="flex:1;min-width:0;"><div class="entry-title" style="white-space:normal;word-break:break-word;line-height:1.35;">${esc(st.id)}</div><div class="entry-sub" style="white-space:normal;word-break:break-word;line-height:1.4;margin-top:2px;${st.lastError ? "color:var(--err);" : ""}">${st.lastError ? `加载失败：${esc(st.lastError)}` : (st.active ? "已启用" : "已停用")}${st.sandboxed ? " · 沙盒隔离" : " · 工作台扩展"}</div></div><div style="display:flex;gap:6px;flex-shrink:0;"><button class="btn btn-o btn-sm" data-toggle-plugin="${esc(st.id)}">${st.active ? "停用" : "启用"}</button><button class="btn btn-o btn-sm" data-remove-plugin="${esc(st.id)}" style="color:var(--err);">卸载</button></div></div>`).join("");
   }
 
   const toJsDelivrFallback = (rawUrl) => {
+    if (/^\.?\/CW-plugin\/registry\.json$/i.test(String(rawUrl || "").trim())) return DEFAULT_PLUGIN_REGISTRY_MIRROR;
     const knownSuffix = String(rawUrl || "").match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/(.+?)\/(CW-plugin\/[^?#]+)$/i);
     if (knownSuffix) return `https://cdn.jsdelivr.net/gh/${knownSuffix[1]}/${knownSuffix[2]}@${knownSuffix[3]}/${knownSuffix[4]}`;
     const m = String(rawUrl || "").match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/i);
@@ -635,7 +636,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     }
     setT("wi-count", card.meta.worldInfoCount || 0); setT("rx-count", card.meta.regexCount || 0); setT("ui-count", card.meta.uiCount || 0);
     if ($("char-key-stats")) {
-      $("char-key-stats").innerHTML = [["内容字符", card.meta.contentLen], ["头像", card.avatarHash ? "已设置" : "无"], ["JSON", fmtBytes(JSON.stringify(d).length)], ["PNG预计", card.avatarHash ? "可导出" : "需头像"], ["世界书", `${card.meta.worldInfoCount} 条`], ["正则/UI", `${card.meta.regexCount} / ${card.meta.uiCount}`]]
+      $("char-key-stats").innerHTML = [["总字数", card.meta.contentLen], ["头像", card.avatarHash ? "已设置" : "未上传"], ["数据体积", fmtBytes(JSON.stringify(d).length)], ["导出 PNG", card.avatarHash ? "就绪" : "需传头像"], ["世界书", `${card.meta.worldInfoCount} 条`], ["正则 / 界面", `${card.meta.regexCount} / ${card.meta.uiCount}`]]
         .map(([k, v]) => `<div class="key-stat"><span>${k}</span><strong>${v}</strong></div>`).join("");
     }
     const t = activeTab.peek();
@@ -784,7 +785,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     "set-model": async (btn) => {
       const slot = btn.dataset.val || "balanced", prev = aiConfigSignal.peek();
       const next = { ...prev, slot, model: prev.slots?.[slot] || prev.model };
-      aiConfigSignal.set(next); await kernel.kv.set("ai", "config", next); closeDropdowns(); toast(`已切换槽位：${slot}`, "success");
+      aiConfigSignal.set(next); await kernel.kv.set("ai", "config", next); closeDropdowns(); toast(`已切换模型档位：${slot === "quality" ? "质量优先" : slot === "fast" ? "速度优先" : "均衡"}`, "success");
     },
     "test-api": async () => {
       const p = fetchApiModelsReq();
@@ -989,7 +990,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
         const stale = chosen.find((d) => d.before !== undefined && String(cur.data?.[d.field] || "") !== String(d.before || ""));
         if (stale) return toast(`字段 ${stale.field} 已发生变化，请重新生成修改方案`, "error");
         const res = await kernel.patch.apply(cur.id, cur.rev, chosen, { reason: "standalone-diff" });
-        activeCard.set(res.card); metaList.set(await kernel.cards.listMeta()); toast(`已应用 ${res.appliedCount} 项 Diff`, "success");
+        activeCard.set(res.card); metaList.set(await kernel.cards.listMeta()); toast(`已写入 ${res.appliedCount} 处修改`, "success");
       }
       closeModal("modal-diff");
     },
@@ -1190,7 +1191,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
               if (Array.isArray(parsed.kv.plugins) && parsed.kv.plugins.length && plugins.importBackup) {
                 const hostCount = parsed.kv.plugins.filter((p) => p && !p.sandboxed).length;
                 const allowImport = !hostCount || typeof window === "undefined" || typeof window.confirm !== "function"
-                  || window.confirm(`备份包含 ${hostCount} 个主壳权限插件（拥有完整页面执行权限）。仅在确认备份可信时点确定导入；取消将跳过插件并仅恢复角色卡与配置。`);
+                  || window.confirm(`备份包含 ${hostCount} 个工作台扩展脚本。确认备份来源可信时点「确定」一并恢复；点「取消」则跳过扩展，仅恢复角色卡与配置。`);
                 if (allowImport) await plugins.importBackup(parsed.kv.plugins);
               }
             }

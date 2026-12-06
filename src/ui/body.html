@@ -40,7 +40,7 @@
       </button>
     </div>
   </header>
-  <div class="warning-bar hidden" id="storage-warn"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0zM12 9v4m0 4h.01"/></svg><span>本地存储已满，请删除旧角色或导出备份。</span></div>
+  <div class="warning-bar hidden" id="storage-warn"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0zM12 9v4m0 4h.01"/></svg><span>浏览器本地存储空间已满，请先导出备份并清理不再需要的旧角色。</span></div>
   <div tabindex="0" role="button" class="drawer-overlay" id="drawer-overlay" data-action="close-drawer"></div>
   <div class="sidebar-mobile" id="sidebar-m">
     <div class="sidebar-head">
@@ -56,7 +56,7 @@
       </button>
       <button aria-label="新建角色" class="btn btn-p btn-icon btn-sm btn-circle" data-action="new-char" type="button" title="新建角色"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
     </div>
-    <div class="core2-sidebar-filter-wrap"><input id="core2-sidebar-filter-m" class="input form-input" data-core2-sidebar-filter="mobile" type="search" placeholder="搜索角色" aria-label="搜索角色" autocomplete="off"></div><div class="sidebar-list" id="char-list-m"></div>
+    <div class="core2-sidebar-filter-wrap"><input id="core2-sidebar-filter-m" class="input form-input" data-core2-sidebar-filter="mobile" type="search" placeholder="按角色名筛选..." aria-label="按角色名筛选" autocomplete="off"></div><div class="sidebar-list" id="char-list-m"></div>
     <div class="sidebar-foot">
       <div class="flex gap-6">
         <button aria-label="导出备份" class="btn btn-g btn-sm flex-1" data-action="backup-export" type="button">导出备份</button>
@@ -85,7 +85,7 @@
         </button>
         <button aria-label="新建角色" class="btn btn-p btn-icon btn-sm btn-circle" data-action="new-char" type="button" title="新建角色"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
-      <div class="core2-sidebar-filter-wrap"><input id="core2-sidebar-filter-d" class="input form-input" data-core2-sidebar-filter="desktop" type="search" placeholder="搜索角色" aria-label="搜索角色" autocomplete="off"></div><div class="sidebar-list" id="char-list-d"></div>
+      <div class="core2-sidebar-filter-wrap"><input id="core2-sidebar-filter-d" class="input form-input" data-core2-sidebar-filter="desktop" type="search" placeholder="按角色名筛选..." aria-label="按角色名筛选" autocomplete="off"></div><div class="sidebar-list" id="char-list-d"></div>
       <div class="sidebar-foot">
         <div class="flex gap-6">
           <button aria-label="导出备份" class="btn btn-g btn-sm flex-1" data-action="backup-export" type="button">导出备份</button>
@@ -126,18 +126,17 @@
                       <span id="avatar-letter" style="font-size:56px"></span>
                       <div id="avatar-loading" class="hidden" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;background:rgba(0,0,0,.38);border-radius:inherit;padding:12px;text-align:center">
                         <svg class="spinner-svg" viewBox="0 0 50 50"><circle class="spinner-path" cx="25" cy="25" r="20"></circle></svg>
-                      <div id="avatar-queue-status" style="font-size:11px;font-weight:800;color:white;line-height:1.35;text-shadow:0 1px 3px rgba(0,0,0,.45)">准备生图...</div>
+                      <div id="avatar-queue-status" style="font-size:11px;font-weight:800;color:white;line-height:1.35;text-shadow:0 1px 3px rgba(0,0,0,.45)">准备生成头像...</div>
                     </div>
                   </div>
                   <div id="char-title" style="font-size:20px;font-weight:800;text-align:center;word-break:break-word">未命名角色</div>
                   <div class="key-stats" id="char-key-stats" aria-label="角色卡关键信息">
-                    <div class="key-stat"><span>内容字符</span><strong id="ks-total-chars">0</strong></div>
-                    <div class="key-stat"><span>头像</span><strong id="ks-avatar-size">无</strong></div>
-                    <div class="key-stat"><span>JSON</span><strong id="ks-json-size">0 B</strong></div>
-                    <div class="key-stat"><span>PNG预计</span><strong id="ks-png-size">需头像</strong></div>
+                    <div class="key-stat"><span>总字数</span><strong id="ks-total-chars">0</strong></div>
+                    <div class="key-stat"><span>头像</span><strong id="ks-avatar-size">未上传</strong></div>
+                    <div class="key-stat"><span>数据体积</span><strong id="ks-json-size">0 B</strong></div>
+                    <div class="key-stat"><span>导出 PNG</span><strong id="ks-png-size">需传头像</strong></div>
                     <div class="key-stat"><span>世界书</span><strong id="ks-world-info">0 条</strong></div>
-                    <div class="key-stat"><span>正则/UI</span><strong id="ks-rx-ui-info">0 / 0</strong></div>
-                    <div class="key-stat"><span>向量索引</span><strong id="ks-vector-info">未配置</strong></div>
+                    <div class="key-stat"><span>正则 / 界面</span><strong id="ks-rx-ui-info">0 / 0</strong></div>
                   </div>
                   <div class="flex gap-8 w-full"><button aria-label="JSON" class="btn btn-o btn-sm flex-1" data-action="export-json" type="button">JSON</button><button aria-label="PNG" class="btn btn-p btn-sm flex-1" data-action="export-png" type="button">PNG</button></div>
                   <div class="flex gap-6 w-full items-c">
@@ -158,15 +157,15 @@
             <div>
               <div class="card">
                 <div class="card-body flex flex-col" style="gap:20px">
-                  <div class="form-row"><label class="lbl" data-field="name">角色卡名称 NAME</label><input aria-label="角色卡的名字" class="input" id="c-name" type="text" placeholder="角色卡的名字" data-bind="name"></div>
-                  <div class="form-row"><label class="lbl" data-field="description">简短描述 DESCRIPTION</label><textarea aria-label="角色卡的简要描述..." class="textarea" id="c-desc" placeholder="角色卡的简要描述..." style="height:200px" data-bind="description"></textarea></div>
-                  <div class="form-row"><label class="lbl" data-field="personality">设定 PERSONALITY</label><textarea aria-label="角色卡的设定..." class="textarea" id="c-personality" placeholder="角色卡的设定..." style="height:200px" data-bind="personality"></textarea></div>
+                  <div class="form-row"><label class="lbl" data-field="name">角色名称</label><input aria-label="角色姓名或称呼" class="input" id="c-name" type="text" placeholder="输入角色姓名或称呼" data-bind="name"></div>
+                  <div class="form-row"><label class="lbl" data-field="description">角色设定与外貌</label><textarea aria-label="角色的身份、外貌与背景设定" class="textarea" id="c-desc" placeholder="写清角色的身份、外貌特征、核心经历与世界背景..." style="height:200px" data-bind="description"></textarea></div>
+                  <div class="form-row"><label class="lbl" data-field="personality">性格与行事风格</label><textarea aria-label="角色的性格与处事习惯" class="textarea" id="c-personality" placeholder="概括说话口吻、处事习惯、表面态度与内在反差..." style="height:200px" data-bind="personality"></textarea></div>
                   <div class="form-row">
                     <div class="flex items-c justify-b">
-                      <label class="lbl" data-field="first_mes" style="margin-bottom:0">开场白 FIRST MESSAGE</label>
+                      <label class="lbl" data-field="first_mes" style="margin-bottom:0">首条开场白</label>
                       <button aria-label="预览" class="btn btn-g btn-xs" data-action="preview-ui" type="button"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>预览</button>
                     </div>
-                    <textarea aria-label="角色卡的首次对话开场白..." class="textarea mono" id="c-first-mes" placeholder="角色卡的首次对话开场白..." style="height:200px;margin-top:6px;font-size:13px" data-bind="first_mes"></textarea>
+                    <textarea aria-label="开局第一幕的场景与角色出场台词" class="textarea mono" id="c-first-mes" placeholder="写下开局第一幕的时间、现场环境与角色出场动作台词..." style="height:200px;margin-top:6px;font-size:13px" data-bind="first_mes"></textarea>
                   </div>
                 </div>
               </div>
@@ -180,14 +179,14 @@
           </div>
           <div class="card">
             <div class="card-body flex flex-col" style="gap:20px">
-              <div class="form-row"><label class="lbl" data-field="scenario">场景 SCENARIO</label><textarea aria-label="当前的背景故事或环境设置..." class="textarea" id="c-scenario" placeholder="当前的背景故事或环境设置..." style="height:160px" data-bind="scenario"></textarea></div>
+              <div class="form-row"><label class="lbl" data-field="scenario">开局背景与关系</label><textarea aria-label="开局场景与双方初始关系" class="textarea" id="c-scenario" placeholder="交代故事发生地、当前局势，以及角色与 {{user}} 的初始关系..." style="height:160px" data-bind="scenario"></textarea></div>
               <div class="form-row">
-                <label class="lbl" data-field="mes_example">对话范例 MES EXAMPLE</label>
-                <textarea aria-label="对话示例" class="textarea mono" id="c-mes-example" placeholder="<START>&#10;{{user}}: 你好啊&#10;{{char}}: 你好！有什么我可以帮你的吗？" style="height:180px;font-size:12px" data-bind="mes_example"></textarea>
+                <label class="lbl" data-field="mes_example">台词与语气示例</label>
+                <textarea aria-label="对话示例" class="textarea mono" id="c-mes-example" placeholder="<START>&#10;{{user}}: 这么晚还不关店？&#10;{{char}}: 账没平，关什么门。要买什么自己拿。" style="height:180px;font-size:12px" data-bind="mes_example"></textarea>
               </div>
-              <div class="form-row"><label class="lbl" data-field="system_prompt">系统提示 SYSTEM PROMPT</label><textarea aria-label="角色卡的系统级提示词..." class="textarea mono" id="c-system-prompt" placeholder="角色卡的系统级提示词..." style="height:140px;font-size:12px" data-bind="system_prompt"></textarea></div>
-              <div class="form-row"><label class="lbl" data-field="post_history_instructions">后续指令 POST HISTORY INSTRUCTIONS</label><textarea aria-label="插入到聊天历史之后的指令..." class="textarea mono" id="c-post-history" placeholder="插入到聊天历史之后的指令..." style="height:120px;font-size:12px" data-bind="post_history_instructions"></textarea></div>
-              <div class="form-row"><label class="lbl" data-field="creator_notes">作者注释 CREATOR NOTES</label><textarea aria-label="给使用者的使用说明..." class="textarea" id="c-creator-notes" placeholder="给使用者的使用说明..." style="height:160px" data-bind="creator_notes"></textarea></div>
+              <div class="form-row"><label class="lbl" data-field="system_prompt">角色专属系统指令</label><textarea aria-label="角色专属系统指令" class="textarea mono" id="c-system-prompt" placeholder="选填：需要覆盖默认扮演规则时的专属叙事或文风要求..." style="height:140px;font-size:12px" data-bind="system_prompt"></textarea></div>
+              <div class="form-row"><label class="lbl" data-field="post_history_instructions">对话末尾追加指令</label><textarea aria-label="紧贴最新消息之后的指令" class="textarea mono" id="c-post-history" placeholder="选填：每轮紧贴最新消息之后注入的防走偏或格式提醒..." style="height:120px;font-size:12px" data-bind="post_history_instructions"></textarea></div>
+              <div class="form-row"><label class="lbl" data-field="creator_notes">作者说明</label><textarea aria-label="写给玩家的说明" class="textarea" id="c-creator-notes" placeholder="写给玩家的背景导读、推荐开局方式或注意事项..." style="height:160px" data-bind="creator_notes"></textarea></div>
               <div class="card-flat" style="padding:12px 14px">
                 <div tabindex="0" role="button" class="collapse-trigger" data-action="toggle-collapse" data-target="s-adv-char">
                   <span style="font-weight:700;font-size:13px">高级设置</span>
@@ -196,24 +195,24 @@
                 <div class="collapse-body" id="s-adv-char">
                   <div class="flex flex-col" style="gap:14px;padding-top:10px">
                     <div class="form-row">
-                      <div class="flex items-c justify-b" style="margin-bottom:6px"><label class="lbl" data-field="depth_prompt" style="margin-bottom:0">深度提示词 DEPTH PROMPT</label></div>
-                      <textarea aria-label="按深度插入的提示词..." class="textarea mono" id="c-depth-prompt" placeholder="按深度插入的提示词..." style="height:100px;font-size:12px"></textarea>
+                      <div class="flex items-c justify-b" style="margin-bottom:6px"><label class="lbl" data-field="depth_prompt" style="margin-bottom:0">按楼层深度插入提示</label></div>
+                      <textarea aria-label="按楼层深度插入的提示词" class="textarea mono" id="c-depth-prompt" placeholder="选填：固定插在倒数第 N 条消息处的隐蔽设定或阶段目标..." style="height:100px;font-size:12px"></textarea>
                       <div class="form-grid-2" style="margin-top:6px;gap:8px">
-                        <div><label class="lbl">深度</label><input aria-label="0" class="input input-sm" id="c-depth-val" type="number" min="0" value="0" placeholder="0"></div>
-                        <div><label class="lbl">角色</label><select aria-label="角色深度" class="select select-sm" id="c-depth-role"><option value="system">System</option><option value="user">User</option><option value="assistant">Assistant</option></select></div>
+                        <div><label class="lbl">插入深度</label><input aria-label="0" class="input input-sm" id="c-depth-val" type="number" min="0" value="0" placeholder="0"></div>
+                        <div><label class="lbl">消息身份</label><select aria-label="角色深度" class="select select-sm" id="c-depth-role"><option value="system">System</option><option value="user">User</option><option value="assistant">Assistant</option></select></div>
                       </div>
                     </div>
                     <div class="form-row">
-                      <label class="lbl" data-field="tags">标签 TAGS</label>
-                      <div class="tags-wrap" id="c-tags-wrap"><input aria-label="输入标签后按回车..." class="tags-input" id="c-tags-input" type="text" placeholder="输入标签后按回车..."></div>
+                      <label class="lbl" data-field="tags">分类标签</label>
+                      <div class="tags-wrap" id="c-tags-wrap"><input aria-label="输入标签后按回车或逗号添加" class="tags-input" id="c-tags-input" type="text" placeholder="输入标签后按回车或逗号添加..."></div>
                     </div>
                     <div class="form-grid-2" style="margin-top:8px">
                       <div class="card-flat">
-                        <div class="flex items-c justify-b" style="margin-bottom:8px"><span class="lbl" style="margin-bottom:0">活跃度 TALKATIVENESS</span><span class="badge badge-sm mono" id="c-talk-val">0.5</span></div>
+                        <div class="flex items-c justify-b" style="margin-bottom:8px"><span class="lbl" style="margin-bottom:0">群聊插话倾向</span><span class="badge badge-sm mono" id="c-talk-val">0.5</span></div>
                         <input aria-label="C Talkativeness" class="range-input" id="c-talkativeness" type="range" min="0" max="1" step="0.1" value="0.5" data-bind="talkativeness">
                       </div>
                       <div class="card-flat">
-                        <div class="flex items-c justify-b" style="height:100%"><span class="lbl" style="margin-bottom:0">收藏 FAV</span><input aria-label="C Fav" class="checkbox" id="c-fav" type="checkbox" data-bind="fav"></div>
+                        <div class="flex items-c justify-b" style="height:100%"><span class="lbl" style="margin-bottom:0">星标收藏</span><input aria-label="C Fav" class="checkbox" id="c-fav" type="checkbox" data-bind="fav"></div>
                       </div>
                     </div>
                   </div>
@@ -256,15 +255,15 @@
                 <div id="wi-list"></div>
                 <div class="empty-state" id="wi-empty">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10A15.3 15.3 0 0112 2z"/></svg>
-                  <span>暂无世界书条目</span>
+                  <span>当前角色还没有世界书词条</span>
                 </div>
-                <div class="empty-state hidden" id="wi-filter-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg><span>没有符合过滤条件的条目</span></div></div>
+                <div class="empty-state hidden" id="wi-filter-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg><span>没有符合筛选条件的词条</span></div></div>
               <div class="core2-pagination" id="wi-pagination" aria-label="世界书分页"></div>
             </div>
             <div class="wi-detail" id="wi-detail">
               <div class="wi-detail-empty" id="wi-detail-empty">
                 <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="var(--tx3)" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10A15.3 15.3 0 0112 2z"/></svg>
-                <span style="color:var(--tx3);font-size:13px">点击左侧条目查看详情</span>
+                <span style="color:var(--tx3);font-size:13px">在左侧点选词条即可展开编辑</span>
               </div>
               <div class="wi-detail-editor hidden" id="wi-detail-editor"></div>
             </div>
@@ -298,17 +297,17 @@
             <div id="rx-list"></div>
             <div class="empty-state" id="rx-empty">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/></svg>
-              <span>暂无正则脚本</span>
+              <span>当前角色还没有正则脚本</span>
             </div>
-            <div class="empty-state hidden" id="rx-filter-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg><span>没有符合过滤条件的脚本</span></div></div>
+            <div class="empty-state hidden" id="rx-filter-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg><span>没有符合筛选条件的正则脚本</span></div></div>
           <div class="core2-pagination" id="rx-pagination" aria-label="正则分页"></div>
         </div>
         <div class="tab-pane" id="pane-uitemplate">
           <div style="margin-bottom:10px;padding:0 2px">
             <div class="flex items-c justify-b gap-8" style="margin-bottom:8px;align-items:flex-start">
               <div>
-                <span style="font-size:16px;font-weight:800" data-field="uiTemplates">HTML UI 模板</span>
-                <div style="font-size:11px;color:var(--tx3);line-height:1.45;margin-top:3px">基于 RP-Hub 的 HTML 模板系统：生成、改造、变量状态和角色卡导入导出。</div>
+                <span style="font-size:16px;font-weight:800" data-field="uiTemplates">界面状态栏模板</span>
+                <div style="font-size:11px;color:var(--tx3);line-height:1.45;margin-top:3px">制作随剧情自动更新的状态栏、手机界面或档案面板，导出角色卡时自动附带。</div>
               </div>
             </div>
             <div class="card-flat" style="margin-bottom:10px;padding:10px 12px">
@@ -323,7 +322,7 @@
               </div>
               <div class="form-row hidden" id="ui-source-wrap" style="margin-top:8px"><label class="lbl">原始 HTML</label><textarea aria-label="粘贴已有HTML，AI会尽量保留结构、视觉与交互，只接入变量系统。" class="textarea mono" id="ui-source-html" style="height:120px;font-size:11px;line-height:1.45" placeholder="粘贴已有HTML，AI会尽量保留结构、视觉与交互，只接入变量系统。"></textarea></div>
               <div class="flex items-c justify-b gap-8 flex-wrap" style="margin-top:9px">
-                <span style="font-size:11px;color:var(--tx3)" id="ui-gen-hint">模板会随当前角色卡一起导出。</span>
+                <span style="font-size:11px;color:var(--tx3)" id="ui-gen-hint">生成的面板会绑定到当前角色卡并随卡导出。</span>
                 <div class="flex gap-6 flex-wrap">
                   <button aria-label="导入" class="btn btn-o btn-sm" data-action="import-ui" type="button">导入</button>
                   <button aria-label="导出" class="btn btn-o btn-sm" data-action="export-ui" type="button">导出</button>
@@ -335,8 +334,8 @@
             <div class="card-flat" style="margin-bottom:10px;padding:10px 12px">
               <div class="flex items-c justify-b gap-8 flex-wrap">
                 <div style="min-width:0">
-                  <div style="font-size:13px;font-weight:800">UI 变量分析环境</div>
-                  <div style="font-size:11px;color:var(--tx3);line-height:1.45;margin-top:2px">不依赖聊天区；可用当前角色设定作为上下文，手动刷新已启用模板的当前变量。</div>
+                  <div style="font-size:13px;font-weight:800">初始变量试算与预览</div>
+                  <div style="font-size:11px;color:var(--tx3);line-height:1.45;margin-top:2px">无需开启对话，直接根据当前人设与开场白填入状态栏初始数值并查看效果。</div>
                 </div>
                 <div class="flex items-c gap-8 flex-wrap">
                   <label class="flex items-c gap-6" style="font-size:12px;color:var(--tx2);font-weight:700"><input aria-label="Ui Analyze Enabled" class="toggle toggle-sm" id="ui-analyze-enabled" type="checkbox"> 启用</label>
@@ -352,7 +351,7 @@
             <div id="ui-list"></div>
             <div class="empty-state" id="ui-empty">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
-              <span>暂无 UI 模板</span>
+              <span>当前角色还没有界面模板</span>
             </div>
           </div>
         </div>
@@ -360,7 +359,7 @@
     </div>
     <div class="bottom-bar">
       <div id="diff-target-bar" class="hidden" style="display:none;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 12px 2px;font-size:11px;">
-        <span style="color:var(--tx3);font-weight:600;margin-right:2px;">定向Diff范围:</span>
+        <span style="color:var(--tx3);font-weight:600;margin-right:2px;">仅改选中项：</span>
         <button type="button" class="btn btn-g btn-xs" data-diff-target="description" style="height:22px;padding:0 8px;font-size:11px;">角色描述</button>
         <button type="button" class="btn btn-g btn-xs" data-diff-target="personality" style="height:22px;padding:0 8px;font-size:11px;">性格</button>
         <button type="button" class="btn btn-g btn-xs" data-diff-target="scenario" style="height:22px;padding:0 8px;font-size:11px;">场景</button>
@@ -398,8 +397,8 @@
         </div>
       </div>
       <div class="bottom-inner">
-        <textarea aria-label="用大白话写下你想做的角色..." class="bottom-input" id="prompt-create" placeholder="随便用大白话写想法就行，例如：表面很凶其实怕黑爱吃甜食的校医姐姐，我逃课装病去医务室撞见她..." rows="1"></textarea>
-        <textarea aria-label="用大白话写下你想改哪里..." class="bottom-input hidden" id="prompt-diff" placeholder="直接说想怎么改，例如：把开场白改短一点，语气更毒舌一点..." rows="1"></textarea>
+        <textarea aria-label="用大白话写下你想做的角色..." class="bottom-input" id="prompt-create" placeholder="直接用大白话写想法即可，例如：表面冷脸记仇、背地里怕黑护短的校医姐姐，逃课装病去医务室撞见她..." rows="1"></textarea>
+        <textarea aria-label="用大白话写下你想改哪里..." class="bottom-input hidden" id="prompt-diff" placeholder="直接说想改哪里，例如：把开场白改紧凑一点，说话别那么客气，删掉内心独白括号..." rows="1"></textarea>
         <div id="create-tools" class="flex gap-8 shrink-0" style="height:48px">
           <button aria-label="导入角色卡" class="btn btn-g btn-icon" style="height:48px;width:48px;border-radius:var(--r-lg);font-size:15px;font-weight:900;color:var(--accent)" id="btn-ku" data-action="ku" type="button" title="导入角色卡">导</button>
         </div>
@@ -431,12 +430,12 @@
       <div class="s-pane active" id="sp-api">
         <div class="flex flex-col" style="gap:12px">
           <div class="summary-card">
-            <div class="summary-title">API 摘要</div>
+            <div class="summary-title">连接状态</div>
             <div class="summary-grid">
               <div class="summary-kv"><b>状态</b><span id="ss-status">未测试</span></div>
               <div class="summary-kv"><b>流式</b><span id="ss-stream">开启</span></div>
               <div class="summary-kv"><b>模型数</b><span id="ss-mcount">0</span></div>
-              <div class="summary-kv"><b>当前槽位</b><span id="ss-slot">balanced</span></div>
+              <div class="summary-kv"><b>当前档位</b><span id="ss-slot">balanced</span></div>
             </div>
           </div>
           <div class="form-row">
@@ -458,7 +457,7 @@
               <span style="font-size:12px;font-weight:600">模型能力与自动补齐</span>
               <button aria-label="联网补齐模型参数" class="btn btn-o btn-xs" data-action="enrich-models" type="button" id="s-enrich-models">联网补齐参数</button>
             </div>
-            <div style="font-size:11px;color:var(--tx3)" id="s-model-cap-hint">当前模型参数将按端点/规则自动推断</div>
+            <div style="font-size:11px;color:var(--tx3)" id="s-model-cap-hint">自动识别当前模型的上下文容量与识图支持，也可手动指定</div>
             <div class="flex gap-8">
               <input aria-label="上下文窗口" class="input input-sm mono flex-1" id="s-mcap-ctx" type="number" min="1024" step="1024" placeholder="上下文窗口">
               <input aria-label="最大输出" class="input input-sm mono flex-1" id="s-mcap-out" type="number" min="0" step="512" placeholder="最大输出(0=默认)">
@@ -469,9 +468,9 @@
               <button aria-label="保存当前模型参数" class="btn btn-p btn-xs" data-action="save-model-cap" type="button">保存参数</button>
             </div>
           </div>
-          <div class="divider-label">主动工具 Beta</div>
+          <div class="divider-label">联网资料检索</div>
           <div class="card-flat">
-            <div class="form-row-h" style="margin-bottom:8px"><span style="font-size:13px;font-weight:600">Diff 联网搜索工具</span><input aria-label="S Tool Web Enabled" class="toggle toggle-sm" id="s-tool-web-enabled" type="checkbox"></div>
+            <div class="form-row-h" style="margin-bottom:8px"><span style="font-size:13px;font-weight:600">生成与改卡时允许联网查资料</span><input aria-label="S Tool Web Enabled" class="toggle toggle-sm" id="s-tool-web-enabled" type="checkbox"></div>
             <div class="form-row"><label class="lbl">Tavily API Key</label><input aria-label="tvly-..." class="input input-sm mono" id="s-tool-tavily-key" type="password" autocomplete="off" placeholder="tvly-..."></div>
           </div>
           <div class="divider-label">默认模型</div>
@@ -508,7 +507,7 @@
       <div class="s-pane" id="sp-preset">
         <div class="flex flex-col" style="gap:12px">
           <div class="summary-card">
-            <div class="summary-title">预设摘要</div>
+            <div class="summary-title">当前预设概览</div>
             <div class="summary-grid" id="ss-preset-grid"></div>
           </div>
           <div class="sub-tabs hidden">
@@ -523,7 +522,7 @@
               <button aria-label="导入" class="btn btn-g btn-xs" data-action="import-fw" type="button">导入</button>
             </div>
           </div>
-          <div class="divider-label" style="display:flex;align-items:center;justify-content:space-between"><span>预设提示词条目</span><span style="font-size:10px;color:var(--tx3);font-weight:400">勾选启用 · 点击编辑修改</span></div>
+          <div class="divider-label" style="display:flex;align-items:center;justify-content:space-between"><span>预设提示词条目</span><span style="font-size:10px;color:var(--tx3);font-weight:400">勾选即生效 · 点右侧编辑细则</span></div>
           <div id="s-preset-items"></div>
           <button aria-label="+ 添加提示词条目" class="btn btn-o btn-sm w-full" data-action="add-preset" type="button" style="margin-top:6px">+ 添加提示词条目</button>
         </div>
@@ -531,11 +530,11 @@
       <div class="s-pane" id="sp-image">
         <div class="flex flex-col" style="gap:12px">
           <div class="summary-card">
-            <div class="summary-title">生图摘要</div>
+            <div class="summary-title">当前生图配置</div>
             <div class="summary-grid" id="ss-image-grid"></div>
           </div>
           <div class="card-flat form-row-h" style="margin-bottom:12px">
-            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">NAI 调用模式</span><span style="font-size:10px;color:var(--tx3)">RP-Hub 支持 STA1N 渠道自动切换和备用 Token</span></div>
+            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">NAI 调用模式</span><span style="font-size:10px;color:var(--tx3)">兼容 STA1N 与 STD 生图通道自动识别</span></div>
             <div class="flex gap-4">
               <button aria-label="Canary" class="btn btn-xs" id="s-nai-mode-canary" data-action="set-nai-mode" data-val="canary" type="button">Canary</button>
               <button aria-label="RP-Hub" class="btn btn-xs" id="s-nai-mode-rphub" data-action="set-nai-mode" data-val="rphub" type="button">RP-Hub</button>
@@ -551,13 +550,13 @@
             <div id="s-merge-body" class="hidden" style="padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px">
               <div class="form-row"><label class="lbl">保留额度密钥</label><input aria-label="STA1N-... 或 STD 密钥" class="input input-sm mono" id="s-merge-target" type="text" placeholder="STA1N-... 或 STD 密钥"></div>
               <div class="form-row"><label class="lbl">被融合密钥</label><input aria-label="STA1N-... 或 STD 密钥" class="input input-sm mono" id="s-merge-source" type="text" placeholder="STA1N-... 或 STD 密钥"></div>
-              <div style="font-size:10px;color:var(--tx3)">融合不可逆，请确认被融合密钥没有正在生成的任务。</div>
+              <div style="font-size:10px;color:var(--tx3)">合并后原密钥剩余额度将全部转入目标密钥且不可撤回，请先确认无正在进行的生图任务。</div>
               <button aria-label="确认融合" class="btn btn-p btn-sm" data-action="merge-confirm" type="button" id="s-merge-btn">确认融合</button>
               <div class="hidden" id="s-merge-result" style="font-size:12px;padding:8px;border-radius:var(--r-sm);background:var(--accent-soft);color:var(--tx)"></div>
             </div>
           </div>
           <div class="card-flat form-row-h" style="margin-top:8px">
-            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">同Prompt生图模式</span><span style="font-size:10px;color:var(--tx3)">开启后主页面按钮变为「重新生成头像」（随机交换tag重绘），关闭则为「提取关键词生图」</span></div>
+            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">固定标签重绘模式</span><span style="font-size:10px;color:var(--tx3)">开启后重绘时保留上一轮英文标签微调词序；关闭则每次根据最新人设重新提取标签</span></div>
             <input aria-label="S Reroll Btn Top" class="toggle toggle-sm" id="s-reroll-btn-top" type="checkbox">
           </div>
           <label class="lbl">配置</label>
@@ -612,15 +611,15 @@
           <div class="card-flat">
             <div class="flex items-c justify-b gap-8" style="margin-bottom:8px">
               <div>
-                <div style="font-size:13px;font-weight:800">生图调试</div>
-                <div style="font-size:10px;color:var(--tx3)">控制台搜索 [CW-IMG]，复制内容已自动脱敏 Token</div>
+                <div style="font-size:13px;font-weight:800">生图请求记录</div>
+                <div style="font-size:10px;color:var(--tx3)">记录最近生图请求状态，复制排障记录时会自动隐去密钥</div>
               </div>
-              <div class="flex gap-4 shrink-0"><span class="badge mono" id="s-img-dbg-stage">idle</span><button aria-label="复制" class="btn btn-o btn-xs" data-action="copy-img-debug" type="button">复制</button></div>
+              <div class="flex gap-4 shrink-0"><span class="badge mono" id="s-img-dbg-stage">就绪</span><button aria-label="复制" class="btn btn-o btn-xs" data-action="copy-img-debug" type="button">复制</button></div>
             </div>
-            <pre class="mono" id="s-img-dbg-body" style="max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:10px;line-height:1.5;color:var(--tx2);background:var(--bg-inset);border:1px solid var(--bd);border-radius:var(--r-sm);padding:10px">暂无生图调试记录</pre>
+            <pre class="mono" id="s-img-dbg-body" style="max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:10px;line-height:1.5;color:var(--tx2);background:var(--bg-inset);border:1px solid var(--bd);border-radius:var(--r-sm);padding:10px">暂无生图请求记录</pre>
           </div>
           <div class="card-flat form-row-h">
-            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">备用图片代理</span><span style="font-size:10px;color:var(--tx3)"></span></div>
+            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">备用图片代理</span><span style="font-size:10px;color:var(--tx3)">直连拉取成图缓慢或失败时开启</span></div>
             <input aria-label="S Img Proxy" class="toggle toggle-sm" id="s-img-proxy" type="checkbox">
           </div>
         </div>
@@ -628,7 +627,7 @@
       <div class="s-pane" id="sp-settings"><div class="card-flat core2-pagination-settings"><div class="form-grid-2"><label class="form-row"><span class="lbl">世界书每页数量</span><input id="core2-wi-page-size" class="input input-sm" type="text" inputmode="numeric" placeholder="auto" aria-label="世界书每页数量，auto 或 1 到 500"></label><label class="form-row"><span class="lbl">正则每页数量</span><input id="core2-rx-page-size" class="input input-sm" type="text" inputmode="numeric" placeholder="auto" aria-label="正则每页数量，auto 或 1 到 500"></label></div></div>
         <div class="flex flex-col" style="gap:12px">
           <div class="card-flat form-row-h">
-            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">文件上传入口</span><span style="font-size:10px;color:var(--tx3)">开启后主输入栏旁的 Prompt 工具按钮替换为角色卡文件上传。</span></div>
+            <div style="display:flex;flex-direction:column;gap:3px"><span style="font-size:13px;font-weight:700">底栏导入角色卡快捷口</span><span style="font-size:10px;color:var(--tx3)">开启后底栏左侧按钮用于导入角色卡文件；关闭则用于打开提示词调试器。</span></div>
             <input aria-label="S File Upload Button" class="toggle toggle-sm" id="s-file-upload-button" type="checkbox" data-canary-settings-field="fileUploadButtonEnabled" checked>
           </div>
           <details class="card-flat hidden" style="padding:0;overflow:hidden">
@@ -660,8 +659,8 @@
             </div>
           </details>
           <div id="legacy-migrate-card" class="card-flat" style="margin-top:10px;padding:12px;display:flex;flex-direction:column;gap:8px;">
-            <div style="font-size:13px;font-weight:700;">旧版 1.x 数据只读迁移</div>
-            <div style="font-size:12px;color:var(--tx2);">检测同源旧版 CharacterWorkshopDB 中的角色卡与快照并安全导入 Canary（绝不修改或删除旧库）。</div>
+            <div style="font-size:13px;font-weight:700;">旧版 1.x 数据无损导入</div>
+            <div style="font-size:12px;color:var(--tx2);">扫描当前浏览器保存的旧版工坊角色卡与历史存档并导入新版，不会改动或清空原有旧数据。</div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
               <button class="btn btn-p btn-sm" id="btn-legacy-migrate" data-action="run-legacy-migrate" type="button">检测并迁移旧版数据</button>
               <span id="legacy-migrate-stat" style="font-size:12px;color:var(--tx3);"></span>
@@ -671,7 +670,7 @@
       </div>
       <div class="s-pane" id="sp-plugins">
         <div class="form-group">
-          <label class="form-label">网络插件源（GitHub / 自定义 registry.json）</label>
+          <label class="form-label">在线扩展源（支持同源清单与自定义仓库）</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <input class="input mono" id="plugin-registry-url" style="flex:1;min-width:220px;" value="https://raw.githubusercontent.com/qiyuan2403/CW-plugin/main/CW-plugin/registry.json" placeholder="https://raw.githubusercontent.com/<user>/<repo>/main/CW-plugin/registry.json" />
             <button class="btn btn-p btn-sm" type="button" data-action="fetch-plugin-registry">拉取清单</button>
@@ -683,12 +682,12 @@
           <div id="plugin-registry-list" style="margin-top:8px;"></div>
         </div>
         <div class="form-group">
-          <label class="form-label">本地安装外部 JS 插件</label>
-          <textarea class="textarea mono" id="plugin-code-input" style="min-height:110px" placeholder="粘贴命令式插件代码，例如：&#10;window.CWPluginHost.register('my-plugin', (ctx) => { ... })"></textarea>
+          <label class="form-label">手动导入扩展脚本</label>
+          <textarea class="textarea mono" id="plugin-code-input" style="min-height:110px" placeholder="粘贴扩展脚本源码，或从本地选择 .js 文件导入..."></textarea>
           <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
             <button class="btn btn-p btn-sm" type="button" data-action="install-plugin-code">安装并启用</button>
             <button class="btn btn-o btn-sm" type="button" data-action="import-plugin-file">从 .js 文件导入</button>
-            <label class="flex items-c gap-6" style="font-size:12px;color:var(--tx2);cursor:pointer;"><input type="checkbox" id="plugin-sandbox-mode" checked /> 沙箱隔离执行（推荐第三方插件）</label>
+            <label class="flex items-c gap-6" style="font-size:12px;color:var(--tx2);cursor:pointer;"><input type="checkbox" id="plugin-sandbox-mode" checked /> 安全沙盒隔离运行（安装第三方脚本时建议勾选）</label>
             <input id="f-plugin-js" type="file" accept=".js,.mjs,text/javascript" style="display:none" />
           </div>
         </div>
@@ -706,24 +705,6 @@
     </div>
     <div class="modal-body"><div id="confirm-msg" style="white-space:pre-wrap;line-height:1.6"></div></div>
     <div class="modal-foot"><button aria-label="取消" class="btn btn-g" data-action="close-modal" data-modal="modal-confirm" type="button">取消</button><button aria-label="确认" class="btn" id="confirm-ok" type="button" style="background:var(--err);color:var(--accent-fg);border-color:var(--err)">确认</button></div></div></div>
-<div role="dialog" class="modal-backdrop" id="modal-maintainer-notice" style="z-index:1120">
-  <div data-focus-trap="true" role="dialog" class="modal-box" style="max-width:500px">
-    <div class="modal-head maintainer-notice-head" style="color:var(--accent)">
-      <div class="maintainer-notice-logo" id="maintainer-notice-logo" role="img" aria-label="角色卡工坊 Canary"></div>
-      <div class="maintainer-notice-title"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-        使用说明</div>
-    </div>
-    <div class="modal-body">
-      <div class="summary-card" style="margin:0;background:linear-gradient(135deg,var(--accent-soft),transparent);border-left:3px solid var(--accent)">
-        <div style="font-size:14px;font-weight:900;color:var(--accent);line-height:1.8">兼容四端（win、android、mac、ios）浏览器使用</div>
-        <div style="font-size:14px;font-weight:800;color:var(--tx);line-height:1.8">此项目维护者为启元</div>
-        <div style="font-size:13px;color:var(--tx2);line-height:1.8;margin-top:6px">如需反馈请私聊或在 QQ 群 <span class="mono" style="font-weight:900;color:var(--accent)">1025803111</span> @我</div>
-        <div style="font-size:12px;color:var(--err);font-weight:800;line-height:1.7;margin-top:8px">请勿找 STA1N 反馈</div>
-      </div>
-    </div>
-    <div class="modal-foot"><button aria-label="我知道了" class="btn btn-p" data-action="close-maintainer-notice" type="button">我知道了</button></div>
-  </div>
-</div>
 <div role="dialog" class="modal-backdrop" id="modal-diff">
   <div data-focus-trap="true" role="dialog" class="modal-box modal-box-full" style="display:flex;flex-direction:column;padding:0;overflow:hidden">
     <div class="diff-modal-hd">
@@ -765,9 +746,9 @@
     <div class="modal-body" style="max-height:62vh;max-height:62dvh;overflow-y:auto;scrollbar-width:none">
       <div class="flex flex-col" style="gap:12px">
         <div class="form-row-h" style="margin-bottom:12px"><span style="font-size:13px;font-weight:700">启用此条目</span><input aria-label="Wi E Enabled" class="toggle toggle-sm" id="wi-e-enabled" type="checkbox" checked></div>
-        <div class="form-row"><label class="lbl">条目标题</label><input aria-label="条目备注/标题..." class="input input-sm" id="wi-e-comment" type="text" placeholder="条目备注/标题..."></div>
-        <div class="form-row"><label class="lbl">触发关键词</label><input aria-label="keyword1, keyword2" class="input input-sm" id="wi-e-keys" type="text" placeholder="keyword1, keyword2"><div id="wi-e-key-preview" data-canary-worldbook-key-preview="modal"></div></div>
-        <div class="form-row"><label class="lbl">内容</label><textarea aria-label="条目内容..." class="textarea" id="wi-e-content" style="height:170px;font-size:13px" placeholder="条目内容..."></textarea></div>
+        <div class="form-row"><label class="lbl">词条标题</label><input aria-label="例如：旧城区粮站暗账" class="input input-sm" id="wi-e-comment" type="text" placeholder="例如：旧城区粮站暗账 / 家族禁忌"></div>
+        <div class="form-row"><label class="lbl">触发关键词</label><input aria-label="多个触发词用逗号分隔" class="input input-sm" id="wi-e-keys" type="text" placeholder="多个触发词用逗号分隔，例如：铁皮箱, 账本"><div id="wi-e-key-preview" data-canary-worldbook-key-preview="modal"></div></div>
+        <div class="form-row"><label class="lbl">词条正文</label><textarea aria-label="词条正文..." class="textarea" id="wi-e-content" style="height:170px;font-size:13px" placeholder="写下触发后注入给模型的设定细节、隐情或场景规则..."></textarea></div>
         <div class="card-flat flex flex-col" style="gap:10px">
           <div class="form-grid-2" style="gap:4px">
             <label class="chk-row"><input aria-label="Wi E Const" class="checkbox" id="wi-e-const" type="checkbox"><span>常驻</span></label>
@@ -804,7 +785,7 @@
     <div class="modal-body" style="max-height:62vh;max-height:62dvh;overflow-y:auto;scrollbar-width:none">
       <div class="flex flex-col" style="gap:12px">
         <div class="form-row-h" style="margin-bottom:12px"><span style="font-size:13px;font-weight:700">启用此脚本</span><input aria-label="Rx E Disabled" class="toggle toggle-sm" id="rx-e-disabled" type="checkbox" checked></div>
-        <div class="form-row"><label class="lbl">脚本名称</label><input aria-label="脚本名称" class="input input-sm" id="rx-e-name" type="text" placeholder="脚本名称"></div>
+        <div class="form-row"><label class="lbl">脚本名称</label><input aria-label="例如：隐藏思维链标签" class="input input-sm" id="rx-e-name" type="text" placeholder="例如：隐藏思维链标签 / 状态栏排版"></div>
         <div class="form-grid-2" style="gap:10px">
           <div>
             <label class="lbl">正则表达式</label>
@@ -840,7 +821,7 @@
           <div class="collapse-body" id="rx-test-body">
             <div style="display:flex;flex-direction:column;gap:8px;padding-top:8px">
               <div><label class="lbl">测试文本</label>
-                <textarea aria-label="粘贴聊天记录或输入测试文本..." class="textarea" id="rx-test-input" style="height:80px;font-size:12px;line-height:1.5" placeholder="粘贴聊天记录或输入测试文本..."></textarea></div>
+                <textarea aria-label="粘贴对话正文实时查看替换与渲染效果..." class="textarea" id="rx-test-input" style="height:80px;font-size:12px;line-height:1.5" placeholder="粘贴一段模型回复或对话正文，实时查看匹配替换与 HTML 渲染效果..."></textarea></div>
               <div style="display:flex;align-items:center;gap:8px"><button aria-label="运行测试" class="btn btn-p btn-sm" id="rx-test-run" type="button">运行测试</button><button aria-label="清空" class="btn btn-o btn-xs" id="rx-test-clear" type="button">清空</button><span id="rx-test-count" style="font-size:11px;font-weight:700;color:var(--tx3);margin-left:auto"></span></div>
               <div id="rx-test-error" style="display:none;padding:8px 10px;border-radius:var(--r-sm);background:var(--err-s);color:var(--err);font-size:11px;font-weight:600;line-height:1.5"></div>
               <div id="rx-test-groups" style="display:none"></div>
@@ -877,7 +858,7 @@
         <div class="form-row"><label class="lbl">HTML 模板</label><textarea aria-label="Ui E Html" class="textarea mono" id="ui-e-html" style="height:240px;font-size:11px;line-height:1.45" placeholder="<section>{{name}}</section>"></textarea></div>
       <div class="ui-modal-vars-grid">
         <div class="form-row"><div class="flex items-c justify-b"><label class="lbl" style="margin-bottom:0">初始变量 JSON</label><span class="chip" id="ui-e-var-count">0 个变量</span></div><textarea aria-label="Ui E Vars" class="textarea mono" id="ui-e-vars" style="height:150px;font-size:11px;line-height:1.4;margin-top:4px" placeholder='{"name":"角色名"}'></textarea></div>
-        <div class="form-row"><label class="lbl">变量说明</label><textarea aria-label="给变量分析 AI 看的说明" class="textarea" id="ui-e-schema" style="height:150px;font-size:12px;line-height:1.5" placeholder="给变量分析 AI 看的说明"></textarea></div>
+        <div class="form-row"><label class="lbl">变量更新说明</label><textarea aria-label="向模型说明各变量的含义与更新时机" class="textarea" id="ui-e-schema" style="height:150px;font-size:12px;line-height:1.5" placeholder="向模型说明各变量的含义、数值范围与何时更新..."></textarea></div>
       </div>
       <div class="card-flat" id="ui-e-log-wrap" style="padding:10px 12px;display:none"><div class="lbl">最近变更记录</div><div id="ui-e-log" style="font-size:12px;color:var(--tx2);line-height:1.6;max-height:120px;overflow:auto;scrollbar-width:none"></div></div>
       <div class="form-row"><label class="lbl">实时预览</label><iframe id="ui-e-preview" title="UI 模板实时预览" style="width:100%;height:220px;border:1px solid var(--bd);border-radius:var(--r-sm);background:var(--bg-card)" sandbox="allow-scripts"></iframe></div>
@@ -915,7 +896,7 @@
         </div>
         <div class="form-row">
           <div class="flex items-c justify-b"><label class="lbl" style="margin-bottom:0">内容</label><span style="font-size:10px;color:var(--tx3)" id="pe-len">0 字符</span></div>
-          <textarea aria-label="启用的条目会拼接为最终系统提示词" class="textarea mono" id="pe-content" style="height:200px;font-size:11px;margin-top:4px" placeholder="启用的条目会拼接为最终系统提示词"></textarea>
+          <textarea aria-label="已勾选条目的内容会按顺序拼入系统提示词" class="textarea mono" id="pe-content" style="height:200px;font-size:11px;margin-top:4px" placeholder="已勾选条目的内容会按顺序拼入系统提示词..."></textarea>
         </div>
       </div>
     </div>

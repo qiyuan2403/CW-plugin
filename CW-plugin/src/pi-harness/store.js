@@ -36,7 +36,7 @@ function createSessionStore(kv) {
     nodes: {
       n_root: {
         id: "n_root", parentId: null, role: "system", label: "main", createdAt: Date.now(),
-        text: cardName ? `已开启会话 · 关联角色「${cardName}」（项目内静默读写，自动留快照）。` : "已开启无归属会话 · 可自由构思，或随时归入命名项目并关联角色卡。",
+        text: cardName ? `已关联角色「${cardName}」，直接说出创作想法或修改要求即可（每次改动自动留存历史存档）。` : "当前未绑定角色卡，可先自由构思设定，或随时关联角色卡。",
       },
     },
   });
