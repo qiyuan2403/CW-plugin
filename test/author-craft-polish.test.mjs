@@ -196,3 +196,21 @@ test("CraftPolish-6: Pre-AI human novel benchmarks (<=2022 light novels & human 
   assert.ok(sys.includes("米泽穗信《冰菓》") && sys.includes("三秋缒《三日间的幸福》") && sys.includes("远瞳《深海余烬》"));
   assert.ok(sys.includes("大局暗流与时间推进") && sys.includes("表层日常伪装") && sys.includes("水下真实因果") && sys.includes("阶梯回收火候"));
 });
+
+test("CraftPolish-7: RP-Hub NSFW增强 rules align with upstream <nsfw_rules>, expand intimacy keys cleanly, and flag archaic NSFW euphemism slop", async () => {
+  const items = getDefaultRphubPresetItems();
+  assert.ok(items.some((it) => it.id === "rphub_nsfw" && it.enabled && it.content.includes("幽径") && it.content.includes("18 岁及以上成年人")));
+
+  const kernel = createKernel({ storage: createMemoryStorageHAL() });
+  const badNsfw = await kernel.cards.create({
+    name: "测试酸词卡",
+    first_mes: "『{{user}}别看……』电流窜过四肢百骸，幽径里涌出蜜液。",
+  });
+  const rep = verifyCardDomain(badNsfw.data, { profile: "rphub" });
+  assert.ok(rep.slopAudit.hits.some((h) => h.pattern.includes("NSFW委婉酸词")), "verifier must flag banned RP-Hub NSFW euphemisms");
+
+  const sanitized = sanitizeGeneratedWorldbookKeys([
+    { comment: "私密反差", keys: ["亲吻", "腰侧"], constant: false },
+  ]);
+  assert.ok(sanitized[0].keys.includes("喘息") && sanitized[0].keys.includes("衣领"));
+});

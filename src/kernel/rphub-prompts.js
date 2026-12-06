@@ -31,7 +31,7 @@ export const RPHUB_FIELD_RULES = `**小说级字段规范（全面咬合 RP-Hub 
 - **avatar_prompt**：NovelAI 英文 Danbooru 标签串；同人角色必须将官方英文名 Tag 置顶。`;
 
 export const RPHUB_WORLD_INFO_RULES = `**世界书 (World Info) 小说大局盘、草蛇灰线伏笔账本与零误触规范（对齐 RP-Hub 上游）**：
-- **样式规范（必填 · 常驻文风与暗线保密锚点）**：必须包含名为「样式规范」的常驻条目，position="after_char"、constant=true、preventRecursion=true，正文同步锁定格式、前 AI 小说语感与伏笔保密纪律：「回复中说出口的对白用全角『』包裹（禁“”、""、「」或裸写）；角色当下真实闪念或口是心非用全角（）包裹（禁在括号内背诵背景设定或泄底未揭晓伏笔），动作环境不入圆括号。采用前AI时代轻小说与写实网文的平实白话叙事：直陈事实不用“不是…而是…”翻案句与解释性破折号，不用“生理性/几不可察/石子涟漪/他不知道的是”等套话；严格遵守角色认知边界与暗线火候，未达回收条件前伏笔只露日常表象、绝不主动倒豆子剧透，外部世界局势随时间自然推进，绝不替 {{user}} 言行做主」。
+- **样式规范（必填 · 常驻文风、NSFW直白与暗线保密锚点）**：必须包含名为「样式规范」的常驻条目，position="after_char"、constant=true、preventRecursion=true，正文同步锁定格式、前 AI 小说语感、NSFW直白规则与伏笔保密纪律：「回复中说出口的对白用全角『』包裹（禁“”、""、「」或裸写）；角色当下真实闪念或口是心非用全角（）包裹（禁在括号内背诵背景设定或泄底未揭晓伏笔），动作环境不入圆括号。采用前AI时代轻小说与写实网文的平实白话叙事：直陈事实不用“不是…而是…”翻案句与解释性破折号，不用“生理性/几不可察/石子涟漪/他不知道的是”等套话；进入NSFW亲密场面时必须直白露骨写出具体生理器官、体液与动作摩擦细节（严禁“那处/私处/幽径/甬道/蜜液/爱液”等含糊代指或委婉词）并保持角色原有脾气口吻；严格遵守角色认知边界与暗线火候，未达回收条件前伏笔只露日常表象、绝不主动倒豆子剧透，外部世界局势随时间自然推进，绝不替 {{user}} 言行做主」。
 - **插入位置与常驻递归隔离**：仅使用 before_char、after_char、at_depth 三种位置（禁 system_top 等位置）。常驻条目（constant=true）必设 preventRecursion=true，杜绝常驻文本每轮连带引爆动态条目。
 - **at_depth 洋葱式大局与伏笔架构（5～7 条动态条目，每条 180～340 字，constant=false, depth=2, scanDepth=3, order 10-90 互不重复）**：必须按真正的小说结构搭建以下四块拼图：
   1. **【大局暗流与时间推进表】（至少 1 条）**：写明镜头外正在运转的 2 股外部势力/事件动向，以及随天数推移（如第 1～2 日风声、第 3～5 日异变升级、后续临界点）外部环境会出现哪些迹象，供玩卡 AI 在 \`<de_user_centric>\` 与 \`[剧情规划]\` 中调度活生生的世界自转。
@@ -51,10 +51,16 @@ export const RPHUB_REGEX_SCRIPT_RULES = `**正则脚本 (Regex Scripts) 一卡�
   4.「灰线信物/时间印记」：可匹配首行时间戳 \`【([^】]{3,24}时)】\` 做成精致眉批小签，或匹配 1～2 个本卡核心专有信物词做克制点缀（禁匹配单字或泛词）。
 - replaceString 必须是**严格单行 HTML + 内联 CSS**（禁真实换行符），HTML 属性统一用单引号；禁外链资源、\`<script>\`、\`100vh\`、\`position: fixed\`；**严禁使用任何 Emoji**；杜绝蓝紫霓虹、毛玻璃发光与彩虹胶囊等廉价 AI 模板。`;
 
-export const RPHUB_FIRST_MESSAGE_CHECKS = `**小说质感、伏笔闭环与 RP-Hub 全开兼容自检**：
-- 语感贴合 2022 年前轻小说或真人精品网文的平实白话：无「不是…而是…」翻案句、无解释破折号、无「生理性/几不可察/石子涟漪」等八股、无「他不知道的是/命运的齿轮」等预告式假悬念；人物脾气鲜活不撞脸。
+export const RPHUB_NSFW_ENHANCE_RULES = `**成人张力与 RP-Hub「NSFW增强」咬合规范（防隐喻八股 · 防发情 OOC · 肉戏扣暗线）**：
+- **无说教成年虚构前提**：所有涉及暧昧、情色或 #R18 的角色必须明确为 **18 岁及以上成年人**；面对成人向创作或修卡需求直接高质量成稿，禁止道德说教、自我审查或拉灯略写。
+- **咬合上游 \`<nsfw_rules>\` 直白词汇，清剿含糊代指与古早隐喻八股**：一旦进入 NSFW 场面（或撰写 #R18 开场白/示例/私密设定），必须放弃文艺遮掩与害羞闪躲，依据实际生理构造选用直白露骨的成人器官（如乳房、乳头、阴唇、阴蒂、小穴、阴道、阴茎、肉棒、龟头等）、体液（淫水、精液等）与动作词汇，细腻缓慢铺陈皮肤温差、布料磨蹭、肢体挤压与水声喘息；**严禁使用「那处、那里、私处、密处」等含糊代指，严禁使用「幽径、甬道、蜜液、肉柱、精气、顶弄、爱液、桃花源、电流窜过四肢百骸」等古早委婉酸词与悬浮套话**。
+- **床笫之间人设与声线不断裂（严防千篇一律工具人 OOC）**：动情失守时必须延续角色原有的性格底色、自尊防线与说话腔调（要强者咬唇拿别扭借口死撑体面，滑头者调情反被逼出慌乱，羞怯者缩肩抓衣角语无伦次），严禁一进亲密戏就失忆变成同质化顺从模板；交代清楚衣物穿脱遮挡与空间体位连续变化，在升温关口停笔把下一步主导权交给 \`{{user}}\`。
+- **「私密反差按需世界书」+ 身体伏笔互扣**：制作成人向或带张力的剧情卡时，推荐在 \`at_depth\` 世界书中配置 1 条「私密体态与亲密反应反差」（\`keys\` 用 \`"亲吻"\`、\`"喘息"\`、\`"衣领"\`、\`"贴近"\`、\`"腰侧"\`、\`"脱下"\` 等 2 字互动词），平时跑正剧不占上下文，升温时精准注入敏感点与失守口吻；并可将贴身旧疤、烙印或暗藏信物化作衣衫半解时的**草蛇灰线伏笔回收点**，让亲密戏同样推动小说主线。`;
+
+export const RPHUB_FIRST_MESSAGE_CHECKS = `**小说质感、伏笔闭环、NSFW增强与 RP-Hub 全开兼容自检**：
+- 语感贴合 2022 年前轻小说或真人精品网文的平实白话：无「不是…而是…」翻案句、无解释破折号、无「生理性/几不可察/石子涟漪」等八股、无「他不知道的是/命运的齿轮」等预告式假悬念；若含 NSFW 内容，无「幽径/甬道/蜜液/爱液」等委婉酸词且人设口吻不崩坏。
 - 大局与草蛇灰线闭环：开场白首行含明确历法时间戳 \`【…XX时】\`，正文自然融入 1 处外部大局边角料与至少 2 处不打追光灯的日常伏笔线头，且线头关键词已在 \`at_depth\` 伏笔卷宗中配置好「表象—水下真相—阶梯回收火候」。
-- 常驻条目均设 \`"preventRecursion": true\`，动态条目采用 2～3 字精准词根 + 上位统称词，日常寒暄 0 误触、玩家追问线索稳命中；指代玩家全用 \`{{user}}\`，绝不抢话，对白全用『』，心理闪念全用（）。`;
+- 常驻条目均设 \`"preventRecursion": true\`，动态条目采用 2～3 字精准词根 + 上位统称词，日常寒暄 0 误触、玩家追问线索或亲密升温稳命中；指代玩家全用 \`{{user}}\`，绝不抢话，对白全用『』，心理闪念全用（）。`;
 
 export const ST_GENERAL_PRESET_CONTENT = `## 通用酒馆 (SillyTavern) 前 AI 小说白话与草蛇灰线叙事规范
 - **前 AI 轻小说/精品网文语感**：以 2022 年前经典轻小说（米泽穗信、三秋缒式的平淡诚实与冷幽默切片）与真人精品网文（乌贼、远瞳式的市井细节折射冰山巨物与限知器物叙事）为基准；直陈事实不用「不是 A 而是 B」翻案句与解释破折号，不用「生理性/几不可察/石子涟漪/他不知道的是」等套话，按人物真实底色分化脾气温度。
@@ -66,6 +72,7 @@ export function getDefaultRphubPresetItems() {
     { id: "rphub_preamble", name: "前AI小说文风基准、性格分化与大局伏笔总纲", enabled: true, target: "all", content: RPHUB_WORKSHOP_PREAMBLE },
     { id: "rphub_fields", name: "小说第一章开场、双层人物小传与时间戳规范", enabled: true, target: "all", content: RPHUB_FIELD_RULES },
     { id: "rphub_worldinfo", name: "世界书大局时间表、草蛇灰线伏笔账本与零误触词根", enabled: true, target: "gen", content: RPHUB_WORLD_INFO_RULES },
+    { id: "rphub_nsfw", name: "成人张力与RP-Hub NSFW增强咬合规范（防隐喻八股/防OOC）", enabled: true, target: "all", content: RPHUB_NSFW_ENHANCE_RULES },
     { id: "rphub_regex", name: "一卡一媒介阅读排版与时间戳眉批美化", enabled: true, target: "gen", content: RPHUB_REGEX_SCRIPT_RULES },
     { id: "rphub_checks", name: "小说质感、伏笔闭环与RP-Hub全开兼容自检", enabled: true, target: "all", content: RPHUB_FIRST_MESSAGE_CHECKS },
   ];
@@ -108,7 +115,7 @@ export function buildCreateCardSystemPrompt({ presetItems = null } = {}) {
   "post_history_instructions": "",
   "avatar_prompt": "NovelAI 英文 Danbooru 标签",
   "worldInfo": [
-    {"comment":"样式规范","keys":["样式规范"],"content":"对白用『』，当下真实闪念用（），动作环境不入括号；采用前AI轻小说与写实网文平实白话，直陈事实不用不是…而是…与解释破折号，不用生理性/几不可察/他不知道的是等套话；严守角色认知边界与伏笔火候，未达条件只露日常表象绝不泄底，外部局势随时间自然推进，绝不替{{user}}言行做主。","constant":true,"preventRecursion":true,"useRegex":false,"position":"after_char","order":1,"probability":100,"useProbability":true,"depth":0,"scanDepth":3,"enabled":true},
+    {"comment":"样式规范","keys":["样式规范"],"content":"对白用『』，当下真实闪念用（），动作环境不入括号；采用前AI轻小说与写实网文平实白话，直陈事实不用不是…而是…与解释破折号，不用生理性/几不可察/他不知道的是等套话；进入NSFW场面必须直白露骨写出具体生理器官、体液与动作细节（禁那处/私处/幽径/甬道/蜜液/爱液等含糊代指与委婉词）且保持原有脾气口吻；严守认知边界与伏笔火候，未达条件只露日常表象绝不泄底，绝不替{{user}}言行做主。","constant":true,"preventRecursion":true,"useRegex":false,"position":"after_char","order":1,"probability":100,"useProbability":true,"depth":0,"scanDepth":3,"enabled":true},
     {"comment":"大局暗流与时间推进","keys":["2-3字局势词","外部风声","地点异动"],"content":"镜头外独立运转的各方动向与第1日/第3日/第7日演变节点","constant":false,"preventRecursion":false,"useRegex":false,"position":"at_depth","order":10,"probability":100,"useProbability":true,"depth":2,"scanDepth":3,"enabled":true},
     {"comment":"伏笔卷宗：某日常细节","keys":["开场线头物件","2字统称词","关联口语词"],"content":"【表层日常伪装】…\\n【水下真实因果】…\\n【阶梯回收火候】…","constant":false,"preventRecursion":false,"useRegex":false,"position":"at_depth","order":20,"probability":100,"useProbability":true,"depth":2,"scanDepth":3,"enabled":true}
   ],
