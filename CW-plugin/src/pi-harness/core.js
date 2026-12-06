@@ -372,8 +372,19 @@ function createProductionIdealCore(ctx, hooks = {}) {
     "过去", "现在", "以前", "以后", "今天", "明天", "昨天", "这里", "那里", "地方",
     "东西", "事情", "问题", "名字", "什么", "怎么", "为什么", "喜欢", "讨厌", "朋友",
     "客人", "人类", "世界", "设定", "角色", "剧情", "内容", "秘密", "记忆", "时间",
-    "房间", "声音", "眼神", "身体", "自己", "我们", "你们", "他们", "商品", "饮料",
+    "房间", "声音", "眼神", "身体", "自己", "我们", "你们", "他们", "商品", "饮料", "下雨",
   ]);
+  const PI_SAFE_KEY_EXPANSIONS = [
+    ["算卦", ["算一卦", "算命", "多少钱"]],
+    ["算命", ["算一卦", "算卦", "多少钱"]],
+    ["法器", ["桃木剑", "铜钱", "符纸"]],
+    ["桃木剑", ["法器", "兵器"]],
+    ["铜钱", ["法器", "铜板"]],
+    ["裱花", ["烘焙", "甜品", "手艺"]],
+    ["打盹", ["打瞌睡", "瞌睡", "犯困"]],
+    ["上学", ["迟到", "什么课", "上课"]],
+    ["青梅", ["从小", "小时候"]],
+  ];
 
   function normalizePatchedWorldbook(prev = {}, src = {}, fallbackOrder = 10, fallbackUid = null, sanitizeStopwords = false) {
     const posMap = { 0: "before_char", "0": "before_char", 1: "after_char", "1": "after_char", 4: "at_depth", "4": "at_depth" };
@@ -396,9 +407,18 @@ function createProductionIdealCore(ctx, hooks = {}) {
     const parseKeys = (v, fb = []) => (Array.isArray(v) ? v : typeof v === "string" ? v.split(/[,，、\n]/).map((k) => k.trim()).filter(Boolean) : fb).map((k) => String(k).trim()).filter(Boolean);
     let keys = parseKeys(src.keys ?? src.key, prev.keys || []);
     const keysecondary = parseKeys(src.keysecondary ?? src.secondary_keys, prev.keysecondary || prev.secondary_keys || []);
-    if (sanitizeStopwords && !constant && !src.useRegex && keys.length >= 2) {
-      const filtered = keys.filter((k) => [...k].length >= 2 && (keysecondary.length > 0 || !PI_GENERIC_STOPWORDS.has(k.toLowerCase())));
-      if (filtered.length > 0) keys = filtered;
+    if (sanitizeStopwords && !constant && !src.useRegex && keys.length >= 1) {
+      const filtered = keys.length >= 2
+        ? keys.filter((k) => [...k].length >= 2 && (keysecondary.length > 0 || !PI_GENERIC_STOPWORDS.has(k.toLowerCase())))
+        : keys;
+      const baseKeys = filtered.length > 0 ? filtered : keys;
+      const expanded = new Set(baseKeys);
+      for (const k of baseKeys) {
+        for (const [trig, extras] of PI_SAFE_KEY_EXPANSIONS) {
+          if (k.includes(trig)) extras.forEach((ex) => expanded.add(ex));
+        }
+      }
+      keys = [...expanded].slice(0, 14);
     }
     const numOr = (v, fb) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : fb);
     const order = numOr(src.order ?? src.insertion_order, numOr(prev.order ?? prev.insertion_order, fallbackOrder));

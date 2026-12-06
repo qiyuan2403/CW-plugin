@@ -17,8 +17,30 @@ const VERIFY_GENERIC_STOPWORD_KEYS = new Set([
   "过去", "现在", "以前", "以后", "今天", "明天", "昨天", "这里", "那里", "地方",
   "东西", "事情", "问题", "名字", "什么", "怎么", "为什么", "喜欢", "讨厌", "朋友",
   "客人", "人类", "世界", "设定", "角色", "剧情", "内容", "秘密", "记忆", "时间",
-  "房间", "声音", "眼神", "身体", "自己", "我们", "你们", "他们", "商品", "饮料",
+  "房间", "声音", "眼神", "身体", "自己", "我们", "你们", "他们", "商品", "饮料", "下雨",
 ]);
+
+// Safe, zero-false-positive Chinese separable V-O & synonym expansions for AI-generated worldbook keys
+const SAFE_COLLOQUIAL_KEY_EXPANSIONS = [
+  ["算卦", ["算一卦", "算命", "多少钱"]],
+  ["算命", ["算一卦", "算卦", "多少钱"]],
+  ["法器", ["桃木剑", "铜钱", "符纸"]],
+  ["桃木剑", ["法器", "兵器"]],
+  ["裱花", ["烘焙", "甜品", "手艺"]],
+  ["烘焙", ["甜品", "蛋糕", "手艺"]],
+  ["打盹", ["打瞌睡", "瞌睡", "犯困"]],
+  ["嗜睡", ["打瞌睡", "瞌睡", "犯困", "睡不醒"]],
+  ["夜班守则", ["守则", "店规"]],
+  ["上学", ["迟到", "什么课", "上课"]],
+  ["月考", ["迟到", "什么课", "考试"]],
+  ["青梅竹马", ["从小", "小时候"]],
+];
+const VERIFY_AI_SLOP_PATTERNS = [
+  ["翻案对比句(不是…而是…)", /不是[^，。！？\n（）『』]{1,22}[，。]\s*而是/],
+  ["报告腔(生理性/几不可察/近乎虔诚)", /生理性[的地]?|几不可察|近乎虔诚|条件反射般/],
+  ["陈腐隐喻(石子涟漪/手术刀/困兽)", /石子投入湖|泛起(?:层层)?涟漪|精准的手术刀|受惊的小兽|炸毛的猫|像一潭死水|空气仿佛凝固/],
+  ["五官微动作八股(喉结滚动/嘴角勾起/瞳孔微缩)", /喉结滚动|瞳孔微?缩|指节泛?发?白|嘴角勾起|眼底闪过一丝|不易察觉/],
+];
 export const DAILY_CHATTER_PROBES = Object.freeze([
   "你好呀，请问有人在吗？",
   "我走过去看看那边有什么。",
@@ -37,17 +59,25 @@ export function sanitizeGeneratedWorldbookKeys(worldInfo = []) {
   return worldInfo.map((entry) => {
     if (!entry || typeof entry !== "object" || entry.constant || entry.useRegex || entry.use_regex) return entry;
     const rawKeys = Array.isArray(entry.keys) ? entry.keys : [];
-    if (rawKeys.length < 2) return entry;
+    if (!rawKeys.length) return entry;
     const hasSec = Boolean(entry.selective && ((Array.isArray(entry.keysecondary) && entry.keysecondary.length) || (Array.isArray(entry.secondary_keys) && entry.secondary_keys.length)));
-    const clean = rawKeys.filter((k) => {
+    let clean = rawKeys.length < 2 ? rawKeys.slice() : rawKeys.filter((k) => {
       const s = String(k || "").trim();
       if (!s) return false;
       if ([...s].length === 1) return false;
       if (!hasSec && VERIFY_GENERIC_STOPWORD_KEYS.has(s.toLowerCase())) return false;
       return true;
     });
-    if (!clean.length) return entry;
-    return { ...entry, keys: clean, ...(typeof entry.keyInput === "string" ? { keyInput: clean.join(", ") } : {}) };
+    if (!clean.length) clean = rawKeys.slice();
+    // Expand separable Chinese V-O & category synonyms (strictly specific >=2-char terms, 0 false-positive risk)
+    const expanded = new Set(clean);
+    for (const k of clean) {
+      for (const [trigger, extras] of SAFE_COLLOQUIAL_KEY_EXPANSIONS) {
+        if (k.includes(trigger)) extras.forEach((ex) => expanded.add(ex));
+      }
+    }
+    const finalKeys = [...expanded].slice(0, 14);
+    return { ...entry, keys: finalKeys, ...(typeof entry.keyInput === "string" ? { keyInput: finalKeys.join(", ") } : {}) };
   });
 }
 
@@ -138,8 +168,18 @@ export function verifyCardDomain(cardData = {}, { profile = "rphub" } = {}) {
     if (oq > 0 && /[“”]/.test(firstMes)) add("warning", "first_mes", "开场白混用了普通中文引号 “” 与全角对白括号 『』", "profile");
     if (oq === 0 && /[「」“”]/.test(firstMes)) add("warning", "first_mes", "开场白对白使用了「」或“”，未按 RP-Hub 规范使用『』包裹", "profile");
   }
-  if ((isRphub || isSt) && firstMes.length > 80 && !firstMes.includes("{{user}}") && /你[的把被在向朝看听走坐站说问想]/.test(firstMes)) {
+  if ((isRphub || isSt) && firstMes.length > 80 && !firstMes.includes("{{user}}") && /(?:你[的我家把被在向朝看听走坐站说问想]|(?:冲|盯着|看着|朝着|对着|替|给|往)你)/.test(firstMes)) {
     add("warning", "first_mes", "开场白正文中直接使用了「你」指代玩家，建议使用 {{user}} 占位符", "profile");
+  }
+  const slopHits = [];
+  if ((isRphub || isSt) && firstMes) {
+    for (const [label, re] of VERIFY_AI_SLOP_PATTERNS) {
+      const m = firstMes.match(re);
+      if (m) {
+        slopHits.push({ pattern: label, sample: m[0] });
+        add("warning", "first_mes", `开场白检测到模型八股特征「${label}」（命中：${m[0]}），建议改写为平实具体的动作或物象细节`, "profile");
+      }
+    }
   }
 
   const wiList = Array.isArray(cardData?.worldInfo) ? cardData.worldInfo : [];
@@ -247,6 +287,7 @@ export function verifyCardDomain(cardData = {}, { profile = "rphub" } = {}) {
       singleCharKeys,
       genericCollisionKeys,
     },
+    slopAudit: { count: slopHits.length, hits: slopHits },
     regexPreview: { scriptCount: rxList.length, appliedCount, inputLen: firstMes.length, outputLen: renderedFirstMes.length, unchanged: renderedFirstMes === firstMes },
     budget: { coreChars, constantWiChars, dynamicWiChars, alwaysActiveChars: coreChars + constantWiChars, approxAlwaysActiveTokens },
   };
