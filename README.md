@@ -19,6 +19,9 @@ npm run build
 # 构建 Cloudflare Pages 在线同源发布目录 (.pages-dist/)
 npm run build:pages
 
+# 一键构建并发布至 Cloudflare Pages 正式环境
+npm run deploy:pages
+
 # 运行全量测试
 npm test
 ```
