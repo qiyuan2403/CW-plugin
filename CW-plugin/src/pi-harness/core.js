@@ -1369,7 +1369,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
               try {
                 const applied = await withTimeout(tools.apply_staged_patches({ batchId: result.batchId }, stepCtx), toolTimeoutMs, "apply_staged_patches");
                 if (applied?.ok) {
-                  result = { ...result, autoApplied: true, applied };
+                  result = { ...result, autoApplied: true, applied, patchedKinds: applied.patchedKinds };
                 } else {
                   setCardStaged(getCardStaged(targetCid).filter((p) => p.batchId !== result.batchId), targetCid);
                   result = { ...result, ok: false, autoApplied: false, applied, error: applied?.error || "AUTO_APPLY_FAILED" };
