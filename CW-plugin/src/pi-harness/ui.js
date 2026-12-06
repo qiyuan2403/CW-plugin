@@ -8,6 +8,7 @@ import {
 import { SESS_IDX_KEY, SESS_ACT_KEY } from "./store.js";
 import { createProductionIdealCore } from "./core.js";
 import { BUILTIN_PI_SKILLS } from "./builtin-skills.js";
+import { RPHUB_PLAYTEST_PRESET_META } from "./rphub-playtest.js";
 
 const globalScope = typeof window !== "undefined" ? window : globalThis;
 
@@ -35,6 +36,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     { cmd: "undo", run: "/undo", desc: "回退最近一次人工直接编辑" },
     { cmd: "rollback", run: "/rollback", desc: "回滚到最近一次 AI 写入前快照" },
     { cmd: "card", view: "card", desc: "切换至角色卡视图" },
+    { cmd: "play", view: "play", desc: "切换至 RP-Hub 试聊联调台" },
     { cmd: "context", run: "/context", desc: "打开上下文与 AGENTS.md 弹窗" },
     { cmd: "form", run: "/form", desc: "切回传统表单工坊" },
   ];
@@ -129,9 +131,13 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
       for (const n of updatedNodes || []) upsertChatNodeIncremental(n);
       if (sysNode) upsertChatNodeIncremental(sysNode);
       updateChatChrome();
+      if (state.mobileTab === "play") renderHudFeedOnly();
+    },
+    onPlaytestUpdate() {
+      if (state.mobileTab === "play" || state.deskRightTab === "play") renderPlaytestAreaOnly();
     },
   });
-  const { state, store, tokenTracker, tools, ensureStableUid, findEntryIndex, buildSystemPrompt, computeBranchCacheStats, getCardStaged, setCardStaged, getCardDeltas, isVisionActive, formatAskAnswers, clearPendingAsk, togglePlanStep, clearPlanSteps } = core;
+  const { state, store, tokenTracker, tools, playtest, ensureStableUid, findEntryIndex, buildSystemPrompt, computeBranchCacheStats, getCardStaged, setCardStaged, getCardDeltas, isVisionActive, formatAskAnswers, clearPendingAsk, togglePlanStep, clearPlanSteps } = core;
 
   const getCurrentBranchLabel = (path) => { for (let i = path.length - 1; i >= 0; i--) if (path[i].label) return path[i].label; return "main"; };
   const computeContextBreakdown = () => tokenTracker.compute(buildSystemPrompt(), state.card, store.getActivePath(), state.contextWindow, core.getContextMessagesFromPath);
@@ -315,6 +321,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
       "/rollback": async () => { const res = await tools.rollback_snapshot({ snapId: arg || undefined }); store.appendNode(store.activeSessionId, { role: "system", text: res.ok ? `已回滚至快照 ${res.snapshotId}（v${res.rev}）。` : `回滚失败：${res.error}` }); renderAll(); },
       "/review": () => { state.stagedSheetOpen = true; renderPatchSheet(); },
       "/card": () => switchView("card"),
+      "/play": () => switchView("play"),
       "/context": () => { state.contextSheetOpen = true; renderContextSheet(); },
       "/new": async () => { await createSession({ title: arg || "", activate: true }); renderAll(); ctx.ui?.toast?.("已开启全新独立会话"); },
       "/clear": async () => { await createSession({ title: arg || "", activate: true }); renderAll(); ctx.ui?.toast?.("已开启全新独立会话"); },
@@ -362,12 +369,13 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     if (state.running) { state.steeringQueue.push(text); updateChatChrome(); return; }
     let pausedForUser = false;
     for await (const ev of core.runTurnStream(text)) {
-      if (ev.type === "status") { updateStatusOnly(ev.label); updateChatChrome(); }
-      else if (ev.type === "stream_clear") { clearStreamPreview(); }
+      if (ev.type === "status") { updateStatusOnly(ev.label); updateChatChrome(); if (state.mobileTab === "play") renderHudFeedOnly(); }
+      else if (ev.type === "stream_clear") { clearStreamPreview(); if (state.mobileTab === "play") renderHudFeedOnly(); }
       else if (ev.type === "done" && ev.reason === "awaiting_user") { pausedForUser = true; renderAll(); }
       else if (ev.type === "node") {
         if (ev.runCtx.sessionId === store.activeSessionId && !upsertChatNodeIncremental(ev.node)) renderAll();
         updateChatChrome();
+        if (state.mobileTab === "play") renderHudFeedOnly();
       }
     }
     if (!pausedForUser && state.followupQueue.length) { const nextF = state.followupQueue.shift(); if (nextF) setTimeout(() => runTurn(nextF), 30); }
@@ -399,7 +407,12 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
   styleEl.textContent = `.cw-ws-pill.active{background:var(--accent)!important;color:var(--accent-fg)!important;border-color:var(--accent)!important}
     .pi2-shell{--seg-sys:var(--accent);--seg-card:#6D9773;--seg-chat:#6B8CAE;--seg-tool:#C89F68;display:flex;flex-direction:column;height:100%;width:100%;min-height:0;background:var(--bg);color:var(--tx);position:relative;overflow:hidden}
     .pi2-body{flex:1;min-height:0;display:flex;overflow:hidden}.pi2-primary,.pi2-secondary{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.pi2-secondary{display:none;border-left:1px solid var(--bd);background:var(--bg)}
-    @media(min-width:860px){.pi2-primary{flex:1.25}.pi2-secondary{display:flex;flex:1}.pi2-mode-switch{display:none!important}}
+    @media(min-width:860px){.pi2-primary{flex:1.25}.pi2-secondary{display:flex;flex:1}}
+    .pi2-play-stage{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;overflow:hidden;background:var(--bg)}
+    .pi2-hud-anchor{position:absolute;top:52px;right:10px;z-index:34;pointer-events:none;max-width:calc(100% - 20px);display:flex;flex-direction:column;align-items:flex-end}
+    .pi2-hud-pill{pointer-events:auto;display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--bg-card);color:var(--tx);border:1px solid var(--accent);box-shadow:0 6px 20px rgba(0,0,0,.22);font-size:12px;font-weight:650;cursor:pointer}
+    .pi2-hud-box{pointer-events:auto;width:min(366px,calc(100vw - 20px));max-height:42dvh;background:var(--bg-card);border:1px solid var(--bd2);border-radius:14px;box-shadow:0 12px 34px rgba(0,0,0,.28);display:flex;flex-direction:column;overflow:hidden}
+    @media(min-width:860px){.pi2-hud-box{width:380px;max-height:62dvh}}
     .pi2-clean-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--bd);background:var(--bg-card);flex-shrink:0;position:relative;z-index:20}
     .pi2-icon-btn{width:34px;height:34px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
     .pi2-center-stack{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:3px}
@@ -461,7 +474,22 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
   ctx.registerDisposable(() => document.body.classList.remove("pi2-immersive"));
 
   const isDesktop = () => typeof window !== "undefined" && window.innerWidth >= 860;
-  const switchView = (tab) => { if (isDesktop()) { if (tab !== "chat") state.deskRightTab = tab; } else state.mobileTab = tab; renderAll(); };
+  const switchView = (tab) => {
+    if (tab === "play") {
+      state.mobileTab = "play";
+      if (!playtest.state.floors.length || playtest.state.cardId !== state.cardId) {
+        playtest.resetSession(state.card).catch(() => {});
+      }
+      return renderAll();
+    }
+    if (isDesktop()) {
+      state.mobileTab = "chat";
+      if (tab !== "chat") state.deskRightTab = tab;
+    } else {
+      state.mobileTab = tab;
+    }
+    renderAll();
+  };
 
   function updateStatusOnly(labelOverride) {
     const q = (s) => refs.container?.querySelector(s);
@@ -594,7 +622,7 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
   function renderTopBarHtml() {
     const path = store.getActivePath(), branchName = getCurrentBranchLabel(path);
     const cardName = state.card?.data?.name || "未绑定角色卡", rev = state.card?.rev ?? 1, pendingCount = getCardStaged(state.cardId).length;
-    return `<div class="pi2-clean-bar"><button type="button" class="pi2-icon-btn" data-pi-act="open-sessions" title="项目与会话" aria-label="项目与会话"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button><div class="pi2-center-stack"><div class="pi2-mode-switch" role="tablist"><button type="button" class="pi2-mode-btn ${state.mobileTab === "chat" ? "active" : ""}" data-pi-nav="chat">对话</button><button type="button" class="pi2-mode-btn ${state.mobileTab === "card" ? "active" : ""}" data-pi-nav="card">角色卡</button></div><div class="pi2-session-sub" data-pi-act="toggle-branch-pop"><span class="pi2-dot ${state.running ? "busy" : ""}" id="pi2-status-dot" style="display:inline-block;margin-right:4px;"></span>${esc(state.activeNsName)} · ${esc(cardName)} v${rev} · ${esc(branchName)} ▾ <span id="pi2-status-txt">${state.running ? esc(state.runningLabel) : ""}</span>${pendingCount > 0 ? ` · <strong style="color:var(--warn);">待审 ${pendingCount}</strong>` : ""}</div></div><button type="button" class="pi2-icon-btn" data-pi-act="open-pi-settings" title="Pi 设置" aria-label="Pi 设置"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>${renderBranchPopoverHtml()}</div>`;
+    return `<div class="pi2-clean-bar"><button type="button" class="pi2-icon-btn" data-pi-act="open-sessions" title="项目与会话" aria-label="项目与会话"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button><div class="pi2-center-stack"><div class="pi2-mode-switch" role="tablist"><button type="button" class="pi2-mode-btn ${state.mobileTab === "chat" ? "active" : ""}" data-pi-nav="chat">对话</button><button type="button" class="pi2-mode-btn ${state.mobileTab === "play" ? "active" : ""}" data-pi-nav="play">试聊</button><button type="button" class="pi2-mode-btn ${state.mobileTab === "card" ? "active" : ""}" data-pi-nav="card">角色卡</button></div><div class="pi2-session-sub" data-pi-act="toggle-branch-pop"><span class="pi2-dot ${state.running ? "busy" : ""}" id="pi2-status-dot" style="display:inline-block;margin-right:4px;"></span>${esc(state.activeNsName)} · ${esc(cardName)} v${rev} · ${esc(branchName)} ▾ <span id="pi2-status-txt">${state.running ? esc(state.runningLabel) : ""}</span>${pendingCount > 0 ? ` · <strong style="color:var(--warn);">待审 ${pendingCount}</strong>` : ""}</div></div><button type="button" class="pi2-icon-btn" data-pi-act="open-pi-settings" title="Pi 设置" aria-label="Pi 设置"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>${renderBranchPopoverHtml()}</div>`;
   }
 
   function renderPendingAskHtml() {
@@ -615,6 +643,159 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
       ...state.followupQueue.map((q, i) => `<div class="pi2-head-row" style="font-size:11.5px;padding:3px 6px;border-radius:6px;background:var(--bg-inset);"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>[排队]</strong> ${esc(ellipsize(q, 54))}</span><div style="display:flex;gap:4px;flex-shrink:0;"><button type="button" class="pi2-mini" data-pi-q-pull="follow:${i}">撤回</button><button type="button" class="pi2-mini" style="color:var(--err);" data-pi-q-drop="follow:${i}">删</button></div></div>`),
     ];
     return `<div id="pi2-queue-strip" style="display:flex;flex-direction:column;gap:4px;margin-bottom:6px;padding:6px 8px;border:1px solid var(--bd);border-radius:10px;background:var(--bg-card);">${rows.join("")}</div>`;
+  }
+
+  function renderHudFeedInnerHtml() {
+    const path = store.getActivePath().filter((n) => !n.silentToolCall && n.role !== "sys_delta");
+    const tail = path.slice(-8);
+    const pendingCount = getCardStaged(state.cardId).length;
+    if (!tail.length) return '<div style="font-size:11.5px;color:var(--tx3);padding:8px 2px;">边试聊边告诉 Agent 哪里不自然（如「@play:2 伏笔漏太快」「语气太客气」），Agent 会按需读取该楼正文或思考链并改卡热重载。</div>';
+    return tail.map((n) => {
+      if (n.role === "user") return `<div style="align-self:flex-end;max-width:90%;padding:5px 9px;border-radius:11px 11px 3px 11px;background:var(--accent);color:var(--accent-fg);font-size:12px;line-height:1.45;white-space:pre-wrap;">${esc(n.text)}</div>`;
+      if (n.role === "tool") return `<div style="font-size:11px;color:var(--tx2);padding:3px 7px;border-radius:6px;background:var(--bg-inset);display:flex;justify-content:space-between;gap:6px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(n.toolName || "tool")} · ${esc(n.text)}</span><span class="pi2-pill ${esc(n.statusCls || "ok")}" style="font-size:10px;padding:0 5px;">${esc(n.statusText || "完成")}</span></div>`;
+      if (n.role === "system" || n.role === "coedit") return `<div style="font-size:11px;color:var(--tx2);padding:4px 8px;border-radius:7px;background:var(--bg-inset);">${esc(n.text)}</div>`;
+      if (n.isIntermediate) return "";
+      return `<div style="padding:6px 9px;border-radius:9px;border:1px solid var(--bd);background:var(--bg);font-size:12px;line-height:1.5;">${renderMarkdown(n.text)}</div>`;
+    }).join("") + (pendingCount > 0 ? `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;border-radius:8px;background:var(--warn-s);font-size:11.5px;"><span>有 ${pendingCount} 项暂存改动待审</span><button type="button" class="pi2-send" data-pi-act="open-sheet" style="padding:2px 8px;font-size:11px;">审阅写入</button></div>` : "") + renderPendingAskHtml();
+  }
+
+  function renderHudFeedOnly() {
+    const feed = refs.container?.querySelector("#pi2-hud-feed");
+    const pill = refs.container?.querySelector("#pi2-hud-pill-txt");
+    const statusEl = refs.container?.querySelector("#pi2-hud-status");
+    const sendBtn = refs.container?.querySelector("#pi2-hud-send");
+    if (pill) pill.textContent = state.running ? `Agent · ${ellipsize(state.runningLabel, 12)}` : `Agent 联调 · v${state.card?.rev ?? 1}`;
+    if (statusEl) statusEl.textContent = state.running ? state.runningLabel : `v${state.card?.rev ?? 1} 就绪`;
+    if (sendBtn) sendBtn.textContent = state.running ? "纠偏" : "发给Agent";
+    if (feed) {
+      feed.innerHTML = renderHudFeedInnerHtml();
+      feed.scrollTop = feed.scrollHeight;
+    }
+  }
+
+  function renderAgentHudHtml() {
+    const rev = state.card?.rev ?? 1;
+    if (!state.agentHudOpen) {
+      return `<div class="pi2-hud-anchor"><button type="button" class="pi2-hud-pill" data-pi-act="toggle-agent-hud" title="展开右上角非模态 Agent 联调小窗"><span class="pi2-dot ${state.running ? "busy" : ""}"></span><span id="pi2-hud-pill-txt">${state.running ? `Agent · ${esc(ellipsize(state.runningLabel, 12))}` : `Agent 联调 · v${rev}`}</span></button></div>`;
+    }
+    return `<div class="pi2-hud-anchor"><div class="pi2-hud-box" role="region" aria-label="右上角非模态 Agent 联调小窗">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 10px;background:var(--bg-inset);border-bottom:1px solid var(--bd);flex-shrink:0;">
+        <span style="font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:5px;"><span class="pi2-dot ${state.running ? "busy" : ""}"></span><span>Agent 联调</span><span id="pi2-hud-status" class="mono" style="font-size:10.5px;color:var(--tx3);font-weight:500;">${state.running ? esc(state.runningLabel) : `v${rev} 就绪`}</span></span>
+        <div style="display:flex;gap:4px;">
+          <button type="button" class="pi2-mini" data-pi-nav="chat" style="padding:2px 7px;font-size:11px;">全屏</button>
+          <button type="button" class="pi2-mini" data-pi-act="toggle-agent-hud" style="padding:2px 7px;font-size:11px;">收起</button>
+        </div>
+      </div>
+      <div id="pi2-hud-feed" style="flex:1;min-height:84px;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:6px;">${renderHudFeedInnerHtml()}</div>
+      <div style="padding:6px 8px;border-top:1px solid var(--bd);background:var(--bg-card);display:flex;gap:6px;align-items:flex-end;flex-shrink:0;">
+        <textarea id="pi-hud-input" rows="2" placeholder="直接说哪句不对（Agent按需自取正文/思考链并热重载）..." style="flex:1;resize:none;padding:5px 8px;border-radius:9px;border:1px solid var(--bd2);background:var(--bg);color:var(--tx);font-size:12px;line-height:1.4;outline:none;">${esc(state.inputDraft)}</textarea>
+        <div style="display:flex;flex-direction:column;gap:4px;">
+          ${state.running ? '<button type="button" class="pi2-mini" data-pi-act="abort" style="padding:3px 8px;font-size:11px;color:var(--err);">停</button>' : ""}
+          <button type="button" class="pi2-send" id="pi2-hud-send" data-pi-act="hud-send" style="padding:5px 10px;font-size:11.5px;white-space:nowrap;">${state.running ? "纠偏" : "发给Agent"}</button>
+        </div>
+      </div>
+    </div></div>`;
+  }
+
+  function renderPlaytestFloorsInnerHtml() {
+    const ps = playtest.state, d = state.card?.data || {}, charName = d.name || "角色";
+    const openings = playtest.getOpeningTexts(d);
+    const floorsHtml = ps.floors.map((fl, fIdx) => {
+      if (fl.role === "user") {
+        return `<div class="pi2-user" data-play-floor="${fl.floor}"><div style="font-size:10.5px;opacity:0.78;margin-bottom:2px;">#${fl.floor} · ${esc(ps.config.userName || "旅行者")}</div>${esc(fl.text)}</div>`;
+      }
+      const vIdx = fl.activeIdx || 0, ver = fl.versions?.[vIdx] || fl.versions?.[0] || {};
+      const verTotal = fl.versions?.length || 1;
+      const nonConstHits = (ver.hitEntries || []).filter((h) => !h.constant);
+      const constHits = (ver.hitEntries || []).filter((h) => h.constant);
+      const thinkKey = `${fl.id}:${ver.id}`, showTh = state.playExpandedThink.has(thinkKey), showHi = state.playExpandedHits.has(thinkKey);
+      const greetSwitchHtml = (fl.isOpening && openings.length > 1)
+        ? `<span style="display:inline-flex;align-items:center;gap:3px;"><button type="button" class="pi2-mini" data-pi-play-greet="-1" style="padding:1px 5px;">‹</button><span class="mono" style="font-size:10.5px;">开场 ${ps.greetingIdx + 1}/${openings.length}</span><button type="button" class="pi2-mini" data-pi-play-greet="1" style="padding:1px 5px;">›</button></span>`
+        : "";
+      const verSwitchHtml = verTotal > 1
+        ? `<span class="pi2-pill accent" style="padding:1px 6px;gap:5px;"><button type="button" data-pi-play-ver="${fIdx}:-1" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;font-weight:700;">‹</button><span>${vIdx + 1}/${verTotal} ${esc(ver.label || "")}</span><button type="button" data-pi-play-ver="${fIdx}:1" style="background:none;border:none;color:inherit;cursor:pointer;padding:0 2px;font-weight:700;">›</button></span>`
+        : `<span class="mono" style="font-size:10.5px;color:var(--tx3);">v${ver.cardRev || state.card?.rev || 1}</span>`;
+      return `<div class="pi2-card" data-play-floor="${fl.floor}" style="gap:8px;">
+        <div class="pi2-meta" style="flex-wrap:wrap;">
+          <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="pi2-tag">#${fl.floor}</span><strong>${esc(charName)}</strong>${verSwitchHtml}${greetSwitchHtml}</span>
+          <div style="display:flex;gap:4px;align-items:center;">
+            ${!fl.isOpening ? `<button type="button" class="pi2-mini" data-pi-play-replay="${fIdx}" style="padding:2px 6px;font-size:11px;" title="用最新卡片重演此楼">重演</button>` : ""}
+            <button type="button" class="pi2-mini" data-pi-play-ask="${fl.floor}" style="padding:2px 7px;font-size:11px;color:var(--accent);font-weight:600;">@此楼找Agent改</button>
+          </div>
+        </div>
+        <div class="pi2-play-rendered" style="font-size:14px;line-height:1.72;word-break:break-word;">${ver.renderedHtml || esc(ver.text || "")}</div>
+        ${(ver.think || (ver.hitEntries && ver.hitEntries.length) || ver.uiDiff) ? `<div style="display:flex;gap:6px;flex-wrap:wrap;padding-top:4px;border-top:1px dashed var(--bd);">
+          ${ver.think ? `<button type="button" class="pi2-pill ${showTh ? "accent" : ""}" data-pi-play-think="${esc(thinkKey)}" style="cursor:pointer;">思考链 ${ver.think.length}字 ${showTh ? "▴" : "▾"}</button>` : ""}
+          ${(ver.hitEntries && ver.hitEntries.length) ? `<button type="button" class="pi2-pill ${nonConstHits.length ? "ok" : ""}" data-pi-play-hits="${esc(thinkKey)}" style="cursor:pointer;">触发 ${nonConstHits.length}条动态${constHits.length ? `+${constHits.length}常驻` : ""} ${showHi ? "▴" : "▾"}</button>` : ""}
+          ${ver.uiDiff ? `<span class="pi2-pill accent">已更新UI变量</span>` : ""}
+        </div>` : ""}
+        ${showTh && ver.think ? `<pre class="mono" style="margin:0;padding:8px 10px;border-radius:8px;background:var(--bg-inset);border:1px solid var(--bd);font-size:11.5px;line-height:1.5;max-height:220px;overflow:auto;white-space:pre-wrap;color:var(--tx2);">${esc(ver.think)}</pre>` : ""}
+        ${showHi && ver.hitEntries?.length ? `<div style="padding:6px 9px;border-radius:8px;background:var(--bg-inset);font-size:11.5px;color:var(--tx2);display:flex;flex-direction:column;gap:3px;">${ver.hitEntries.map((h) => `<div>• <strong>${esc(h.comment)}</strong> (${esc(h.position)}) ${h.constant ? '<span style="color:var(--tx3);">[常驻]</span>' : `命中词：<code>${esc((h.matchedKeys || []).join("、"))}</code>`}</div>`).join("")}</div>` : ""}
+      </div>`;
+    }).join("");
+
+    const streamHtml = ps.running ? `<div class="pi2-card" style="border-color:var(--accent);"><div class="pi2-meta"><span><span class="pi2-tag">RP-Hub</span>试聊生成中${ps.streamingThink ? ` · 思考 ${ps.streamingThink.length}字` : ""}…</span><button type="button" class="pi2-mini" data-pi-act="play-abort" style="color:var(--err);">中止</button></div>${ps.streamingThink ? `<div class="mono" style="padding:6px 8px;border-radius:7px;background:var(--bg-inset);font-size:11px;max-height:100px;overflow:auto;white-space:pre-wrap;color:var(--tx3);">${esc(ps.streamingThink.slice(-1200))}</div>` : ""}<div style="font-size:13.5px;line-height:1.65;white-space:pre-wrap;">${esc(ps.streamingText || "…")}</div></div>` : "";
+    const uiVarKeys = Object.keys(ps.uiVars || {});
+    const uiVarHtml = uiVarKeys.length ? `<details class="pi2-card" style="padding:7px 10px;"><summary style="cursor:pointer;font-size:12px;font-weight:650;">当前 UI 模板变量快照 (${uiVarKeys.length})</summary><pre class="mono" style="margin:6px 0 0;font-size:11px;white-space:pre-wrap;color:var(--tx2);">${esc(JSON.stringify(ps.uiVars, null, 2))}</pre></details>` : "";
+    return uiVarHtml + floorsHtml + streamHtml;
+  }
+
+  function renderPlaytestAreaOnly() {
+    const flBox = refs.container?.querySelector("#pi2-play-scroll");
+    const noticeBox = refs.container?.querySelector("#pi2-play-hotbar");
+    const sendBtn = refs.container?.querySelector("#pi2-play-send");
+    if (noticeBox) {
+      const hn = playtest.state.hotReloadNotice;
+      noticeBox.style.display = hn ? "flex" : "none";
+      if (hn) noticeBox.innerHTML = `<span>已热重载卡片 <strong>v${hn.rev}</strong>（正则已即时刷新，新设定已在上下文就绪）</span><button type="button" class="pi2-mini" data-pi-act="play-dismiss-notice" style="padding:1px 6px;">知道了</button>`;
+    }
+    if (sendBtn) sendBtn.textContent = playtest.state.running ? "生成中…" : "发送试聊";
+    if (flBox) {
+      const nearBottom = flBox.scrollHeight - flBox.scrollTop - flBox.clientHeight < 120;
+      flBox.innerHTML = renderPlaytestFloorsInnerHtml();
+      if (nearBottom || playtest.state.running) flBox.scrollTop = flBox.scrollHeight;
+    }
+  }
+
+  function renderPlaytestStageHtml() {
+    if ((!playtest.state.floors.length || playtest.state.cardId !== state.cardId) && state.card) {
+      playtest.resetSession(state.card).catch(() => {});
+    }
+    const cfg = playtest.state.config, onCnt = RPHUB_PLAYTEST_PRESET_META.filter((m) => cfg.presets?.[m.key]).length;
+    const povLabel = cfg.pov === "second" ? "二人称(你)" : cfg.pov === "third" ? "三人称" : "随原卡";
+    const hn = playtest.state.hotReloadNotice;
+    const presetDrawerHtml = state.playPresetBarOpen ? `<div style="padding:8px 12px;background:var(--bg-card);border-bottom:1px solid var(--bd);display:flex;flex-direction:column;gap:7px;flex-shrink:0;">
+      <div class="pi2-head-row" style="flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span style="font-size:11.5px;color:var(--tx2);">玩家名</span>
+          <input id="pi2-play-username" class="pi2-inp" value="${esc(cfg.userName)}" style="width:96px;padding:3px 7px;font-size:12px;" />
+          <button type="button" class="pi2-mini" data-pi-act="play-cycle-pov">视角：${povLabel}</button>
+          <button type="button" class="pi2-mini ${cfg.autoReplayOnPatch ? "accent" : ""}" data-pi-act="play-toggle-autoreplay" style="${cfg.autoReplayOnPatch ? "color:var(--accent);font-weight:650;" : ""}">改卡自动对比：${cfg.autoReplayOnPatch ? "开" : "关"}</button>
+        </div>
+        <div style="display:flex;gap:4px;">
+          <button type="button" class="pi2-mini" data-pi-act="play-preset-all">RP-Hub全开</button>
+          <button type="button" class="pi2-mini" data-pi-act="play-preset-bare">仅裸卡</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;">${RPHUB_PLAYTEST_PRESET_META.map((m) => { const on = !!cfg.presets?.[m.key]; return `<button type="button" class="pi2-pill ${on ? "accent" : ""}" data-pi-play-preset="${m.key}" style="cursor:pointer;">${on ? "✓ " : ""}${esc(m.label)}</button>`; }).join("")}</div>
+    </div>` : "";
+
+    return `${renderTopBarHtml()}<div class="pi2-play-stage">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 12px;padding-right:138px;background:var(--bg-inset);border-bottom:1px solid var(--bd);flex-shrink:0;flex-wrap:wrap;">
+        <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+          <button type="button" class="pi2-mini" data-pi-act="play-toggle-presets">RP-Hub预设 (${onCnt}/${RPHUB_PLAYTEST_PRESET_META.length}) ${state.playPresetBarOpen ? "▴" : "▾"}</button>
+          <button type="button" class="pi2-mini" data-pi-act="play-reset">重开第0楼</button>
+        </div>
+      </div>
+      ${presetDrawerHtml}
+      <div id="pi2-play-hotbar" style="display:${hn ? "flex" : "none"};align-items:center;justify-content:space-between;gap:8px;padding:5px 12px;background:var(--ok-s);color:var(--ok);font-size:11.5px;flex-shrink:0;">${hn ? `<span>已热重载卡片 <strong>v${hn.rev}</strong>（正则已即时刷新，新设定已在上下文就绪）</span><button type="button" class="pi2-mini" data-pi-act="play-dismiss-notice" style="padding:1px 6px;">知道了</button>` : ""}</div>
+      ${renderAgentHudHtml()}
+      <div class="pi2-scroll" id="pi2-play-scroll" style="padding-top:14px;">${renderPlaytestFloorsInnerHtml()}</div>
+      <div class="pi2-composer-wrap"><div class="pi2-composer" style="flex-direction:row;align-items:flex-end;gap:8px;">
+        <textarea id="pi2-play-input" rows="2" placeholder="以「${esc(cfg.userName || "旅行者")}」身份输入行动或台词进行真实 RP-Hub 试聊..." style="flex:1;">${esc(state.playInputDraft)}</textarea>
+        <button type="button" class="pi2-send" id="pi2-play-send" data-pi-act="play-send" style="white-space:nowrap;padding:7px 14px;">${playtest.state.running ? "生成中…" : "发送试聊"}</button>
+      </div></div>
+    </div>`;
   }
 
   function renderBranchSyncBannerHtml() {
@@ -749,7 +930,12 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
   function renderAll() {
     if (!refs.primary || !refs.secondary) return;
     const desk = (state.lastIsDesktop = isDesktop());
-    if (desk) {
+    if (state.mobileTab === "play") {
+      refs.primary.innerHTML = renderPlaytestStageHtml();
+      refs.secondary.innerHTML = desk
+        ? `<div class="pi2-desk-tabs">${[["card", "角色卡"], ["context", "上下文"]].map(([k, l]) => `<button type="button" class="pi2-desk-tab ${state.deskRightTab === k ? "active" : ""}" data-pi-desk="${k}">${l}</button>`).join("")}</div><div style="flex:1;min-height:0;display:flex;flex-direction:column;">${state.deskRightTab === "context" ? `<div class="pi2-scroll">${renderContextBodyHtml()}</div>` : renderCardHtml()}</div>`
+        : "";
+    } else if (desk) {
       refs.primary.innerHTML = renderChatHtml();
       refs.secondary.innerHTML = `<div class="pi2-desk-tabs">${[["card", "角色卡"], ["context", "上下文"]].map(([k, l]) => `<button type="button" class="pi2-desk-tab ${state.deskRightTab === k ? "active" : ""}" data-pi-desk="${k}">${l}</button>`).join("")}</div><div style="flex:1;min-height:0;display:flex;flex-direction:column;">${state.deskRightTab === "context" ? `<div class="pi2-scroll">${renderContextBodyHtml()}</div>` : renderCardHtml()}</div>`;
     } else {
@@ -758,6 +944,8 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     }
     const cs = refs.container?.querySelector("#pi2-chat-scroll");
     if (cs) cs.scrollTop = cs.scrollHeight;
+    const hs = refs.container?.querySelector("#pi2-hud-feed");
+    if (hs) hs.scrollTop = hs.scrollHeight;
     renderPatchSheet(); renderContextSheet(); renderSessionsDrawer();
     if (state.piSettingsOpen) renderPiSettingsSheet().catch(() => {});
   }
@@ -802,6 +990,9 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
       const deltas = Array.isArray(changedFields) ? changedFields : (prevFallback ? summarizeDiffFields(prevFallback, fresh.data) : []);
       const bucket = getCardDeltas(id);
       for (const d of deltas) { const idx = bucket.findIndex((x) => x.field === d.field); if (idx >= 0) bucket[idx] = d; else bucket.push(d); }
+      await playtest.onCardCommitted(fresh, deltas).catch(() => {});
+    } else {
+      await playtest.onCardCommitted(fresh, changedFields || []).catch(() => {});
     }
     const ae = document.activeElement;
     if (!(ae && refs.root?.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) renderAll();
@@ -823,6 +1014,12 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     }
     for (const s of store.sessions.slice(0, 16)) {
       items.push({ insert: `@session:${s.id}`, tag: "会话正文", title: s.title || s.id, desc: `${s.messageCount || 1} 节点 · 仅提纯正文` });
+    }
+    if (playtest.state.floors.length) {
+      items.push({ insert: "@play", tag: "试聊", title: "最新试聊楼层指针", desc: "按需由 Agent 读取，不预塞全文" });
+      for (const fl of playtest.state.floors.slice(-6).reverse()) {
+        items.push({ insert: `@play:${fl.floor}`, tag: "试聊", title: `试聊 #${fl.floor} 楼 (${fl.role})`, desc: "轻量指针 · 按需取正文/思考链" });
+      }
     }
     const filtered = q ? items.filter((it) => it.insert.toLowerCase().includes(q) || it.title.toLowerCase().includes(q) || it.tag.includes(q)) : items;
     return { token: m[0], list: filtered.slice(0, 12) };
@@ -929,6 +1126,28 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     "close-branch-pop": () => { state.branchPopOpen = false; renderAll(); },
     "toggle-chat-agents": () => { state.chatAgentsOpen = !state.chatAgentsOpen; renderAll(); },
     "cycle-model": async () => { if (!state.modelList.length || !ctx.ai?.setModel) return; const idx = state.modelList.findIndex((m) => m.id === state.activeModel); await ctx.ai.setModel(state.modelList[(idx + 1) % state.modelList.length].id); await syncModelFromHost(); renderAll(); },
+    "toggle-agent-hud": () => { state.agentHudOpen = !state.agentHudOpen; renderAll(); if (state.agentHudOpen) refs.container?.querySelector("#pi-hud-input")?.focus(); },
+    "hud-send": async () => {
+      const inp = refs.container?.querySelector("#pi-hud-input"), val = (inp?.value ?? state.inputDraft).trim();
+      if (!val) return;
+      state.inputDraft = ""; if (inp) inp.value = "";
+      renderHudFeedOnly();
+      await runTurn(val);
+    },
+    "play-send": async () => {
+      const inp = refs.container?.querySelector("#pi2-play-input"), val = (inp?.value ?? state.playInputDraft).trim();
+      if (!val || playtest.state.running) return;
+      state.playInputDraft = ""; if (inp) inp.value = "";
+      await playtest.sendUserMessage(val);
+    },
+    "play-abort": () => playtest.abort(),
+    "play-reset": async () => { await playtest.resetSession(state.card, { greetingIdx: playtest.state.greetingIdx }); renderAll(); },
+    "play-dismiss-notice": () => { playtest.state.hotReloadNotice = null; renderPlaytestAreaOnly(); },
+    "play-toggle-presets": () => { state.playPresetBarOpen = !state.playPresetBarOpen; renderAll(); },
+    "play-toggle-autoreplay": async () => { playtest.state.config.autoReplayOnPatch = !playtest.state.config.autoReplayOnPatch; await ctx.kv.set("rphub_play_cfg", playtest.state.config).catch(() => {}); renderAll(); },
+    "play-cycle-pov": async () => { const order = ["third", "second", "card"]; playtest.state.config.pov = order[(order.indexOf(playtest.state.config.pov) + 1) % 3]; await ctx.kv.set("rphub_play_cfg", playtest.state.config).catch(() => {}); renderAll(); },
+    "play-preset-all": async () => { for (const m of RPHUB_PLAYTEST_PRESET_META) playtest.state.config.presets[m.key] = true; await ctx.kv.set("rphub_play_cfg", playtest.state.config).catch(() => {}); renderAll(); },
+    "play-preset-bare": async () => { for (const m of RPHUB_PLAYTEST_PRESET_META) playtest.state.config.presets[m.key] = false; await ctx.kv.set("rphub_play_cfg", playtest.state.config).catch(() => {}); renderAll(); },
   };
 
   const onClick = async (e) => {
@@ -987,7 +1206,55 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     if (t === refs.contextSheet) { state.contextSheetOpen = false; return renderContextSheet(); }
     if (t === refs.settingsSheet) { state.piSettingsOpen = false; return refs.settingsSheet.classList.remove("open"); }
     let el;
-    if ((el = cl("[data-pi-nav]"))) { state.mobileTab = el.dataset.piNav; return renderAll(); }
+    if ((el = cl("[data-pi-play-preset]"))) {
+      const k = el.getAttribute("data-pi-play-preset");
+      if (k && playtest.state.config.presets) {
+        playtest.state.config.presets[k] = !playtest.state.config.presets[k];
+        await ctx.kv.set("rphub_play_cfg", playtest.state.config).catch(() => {});
+        renderAll();
+      }
+      return;
+    }
+    if ((el = cl("[data-pi-play-ver]"))) {
+      const [fStr, dStr] = String(el.getAttribute("data-pi-play-ver") || "").split(":");
+      if (playtest.switchFloorVersion(Number(fStr), Number(dStr))) renderPlaytestAreaOnly();
+      return;
+    }
+    if ((el = cl("[data-pi-play-greet]"))) {
+      const openings = playtest.getOpeningTexts(state.card?.data || {});
+      if (openings.length > 1) {
+        const nextIdx = (playtest.state.greetingIdx + Number(el.getAttribute("data-pi-play-greet")) + openings.length) % openings.length;
+        await playtest.resetSession(state.card, { greetingIdx: nextIdx });
+        renderAll();
+      }
+      return;
+    }
+    if ((el = cl("[data-pi-play-replay]"))) {
+      await playtest.replayFloor(Number(el.getAttribute("data-pi-play-replay")), { reasonLabel: "手动重演" });
+      return;
+    }
+    if ((el = cl("[data-pi-play-ask]"))) {
+      const flNum = el.getAttribute("data-pi-play-ask");
+      const token = `@play:${flNum}`;
+      if (!state.inputDraft.includes(token)) state.inputDraft = `${token} ${state.inputDraft}`.trim() + " ";
+      state.agentHudOpen = true;
+      renderAll();
+      refs.container?.querySelector("#pi-hud-input")?.focus();
+      return;
+    }
+    if ((el = cl("[data-pi-play-think]"))) {
+      const tk = el.getAttribute("data-pi-play-think");
+      if (state.playExpandedThink.has(tk)) state.playExpandedThink.delete(tk); else state.playExpandedThink.add(tk);
+      renderPlaytestAreaOnly();
+      return;
+    }
+    if ((el = cl("[data-pi-play-hits]"))) {
+      const hk = el.getAttribute("data-pi-play-hits");
+      if (state.playExpandedHits.has(hk)) state.playExpandedHits.delete(hk); else state.playExpandedHits.add(hk);
+      renderPlaytestAreaOnly();
+      return;
+    }
+    if ((el = cl("[data-pi-nav]"))) { return switchView(el.dataset.piNav); }
     if ((el = cl("[data-pi-desk]"))) { state.deskRightTab = el.dataset.piDesk; return renderAll(); }
     if ((el = cl("[data-pi-jump]"))) return switchView(el.dataset.piJump);
     if ((el = cl("[data-pi-set-tab]"))) { state.settingsTab = el.dataset.piSetTab; return renderPiSettingsSheet(); }
@@ -1045,6 +1312,9 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
       return;
     }
     if (id === "pi-input") { state.inputDraft = val; state.slashMenuIdx = 0; state.atMenuIdx = 0; renderSlashMenu(); renderAtMenu(); }
+    else if (id === "pi-hud-input") { state.inputDraft = val; }
+    else if (id === "pi2-play-input") { state.playInputDraft = val; }
+    else if (id === "pi2-play-username") { playtest.state.config.userName = val || "旅行者"; ctx.kv.set("rphub_play_cfg", playtest.state.config).catch(() => {}); }
     else if (id === "pi2-sess-search") { state.sessionQuery = val; renderSessionsListOnly(); }
     else if (id === "pi2-pstack-sample") state.promptStackSample = val;
     else if (id === "pi2-agents-md" || id === "pi2-chat-agents-md") {
@@ -1099,6 +1369,14 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     }
     if (!wsCtrl.isActive()) return;
     if (e.key === "Escape") { if (state.running) { e.preventDefault(); return abortCurrentRun(); } if (state.piSettingsOpen || state.contextSheetOpen || state.stagedSheetOpen || state.piSessionsOpen) { e.preventDefault(); state.piSettingsOpen = state.contextSheetOpen = state.stagedSheetOpen = state.piSessionsOpen = false; renderContextSheet(); renderPatchSheet(); renderSessionsDrawer(); refs.settingsSheet?.classList.remove("open"); return; } }
+    if (e.target?.id === "pi2-play-input" && e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      return ACT["play-send"]();
+    }
+    if (e.target?.id === "pi-hud-input" && e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      return ACT["hud-send"]();
+    }
     if (e.target?.id !== "pi-input") return;
     if (e.altKey && e.key === "ArrowUp") { const pulled = state.followupQueue.pop() || state.steeringQueue.pop(); if (pulled) { e.preventDefault(); state.inputDraft = e.target.value = pulled; renderAll(); } }
     else if (e.key === "Enter" && e.altKey) { e.preventDefault(); const val = e.target.value.trim(); if (!val) return; state.inputDraft = e.target.value = ""; if (state.running) { state.followupQueue.push(val); updateChatChrome(); } else await runTurn(val); }
@@ -1119,18 +1397,21 @@ globalScope.CWPluginHost?.register("pi-harness", function activatePiAgentV41(ctx
     state.abortCtrl?.abort(); clearTimeout(state.wiSearchTimer); store.dispose();
   });
 
-  Promise.all([ctx.kv.get("agents_md:global"), ctx.kv.get("agents_md"), ctx.kv.get("auto_compact"), ctx.kv.get("vision_enabled"), ctx.kv.get("verify_profile"), ensureBuiltinSkillsSeeded(), syncFromKernel(true)])
-    .then(([g, leg, ac, vis, vp]) => {
+  Promise.all([ctx.kv.get("agents_md:global"), ctx.kv.get("agents_md"), ctx.kv.get("auto_compact"), ctx.kv.get("vision_enabled"), ctx.kv.get("verify_profile"), ctx.kv.get("rphub_play_cfg"), ensureBuiltinSkillsSeeded(), syncFromKernel(true)])
+    .then(([g, leg, ac, vis, vp, playCfg]) => {
       if (disposed) return;
       state.agentsGlobal = state.agentsDraftGlobal = typeof g === "string" ? g : (typeof leg === "string" ? leg : "");
       if (typeof ac === "boolean") state.autoCompact = ac;
       if (typeof vis === "boolean") state.visionEnabled = vis;
       if (vp === "rphub" || vp === "st" || vp === "core") state.verifyProfile = vp;
+      if (playCfg && typeof playCfg === "object") {
+        playtest.state.config = { ...playtest.state.config, ...playCfg, presets: { ...playtest.state.config.presets, ...(playCfg.presets || {}) } };
+      }
       renderAll();
     }).catch(() => {});
 
   return {
-    workspace: wsCtrl, tools, runTurn, submitAskAnswers, handleSlashCommand, renderMarkdown,
+    workspace: wsCtrl, tools, playtest, runTurn, submitAskAnswers, handleSlashCommand, renderMarkdown,
     createSession, loadSession, assignSessionProject, deleteSession, syncModelFromHost, buildSystemPrompt,
     restoreBuiltinSkills: () => ensureBuiltinSkillsSeeded({ forceReset: true }),
     BUILTIN_PI_SKILLS,

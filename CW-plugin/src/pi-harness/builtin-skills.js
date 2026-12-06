@@ -258,6 +258,11 @@ export const BUILTIN_PI_SKILLS = Object.freeze([
 - **建议修（体验痛点）**：抢话风险、关键词漏别名、常驻过胖、手机端溢出。
 - **可选润色**：文风收紧、补充备选开场白、视觉细节微调。
 
-若有多项修复方向存在创作取舍，调用 \`workspace_act({ op: "ask_user", questions })\` 让作者拍板；确认范围后仅用 \`stage_patch\` 做最小化精准补丁，并在修完后复跑 \`verify\` / \`sim\` / \`render\` 验收。`,
+若有多项修复方向存在创作取舍，调用 \`workspace_act({ op: "ask_user", questions })\` 让作者拍板；确认范围后仅用 \`stage_patch\` 做最小化精准补丁，并在修完后复跑 \`verify\` / \`sim\` / \`render\` 验收。
+
+## Step 4：试聊联调按需取证与代跑验证（零预塞污染）
+当作者围绕内置 RP-Hub 试聊台的某轮表现（如“这楼伏笔漏了”“说话太端着”）发话时：
+1. **先读目录再按需取切片**：先用 \`batch_read({ ops: [{ op: "playtest", target: "summary" }] })\` 看楼层与命中的世界书；再针对目标楼层传 \`target: "floor", index: -1, field: "prose"\` 读正文，仅当需要查明模型为何误判规则或泄底时再传 \`field: "think"\` 读取思考链（节省上下文）。
+2. **改完主动代跑验证**：提交 \`stage_patch\` 修改设定或世界书后，可调用 \`workspace_act({ op: "playtest_probe", action: "replay_last" })\` 自动在原楼层生成新版本对比回复并自检，省去作者手动反复重刷的心力。`,
   },
 ]);

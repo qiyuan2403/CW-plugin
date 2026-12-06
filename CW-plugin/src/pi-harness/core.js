@@ -6,6 +6,7 @@ import {
   flexFind, extractBalancedJsonObject, createTokenTracker,
 } from "./primitives.js";
 import { createSessionStore } from "./store.js";
+import { createRphubPlaytestEngine } from "./rphub-playtest.js";
 
 // ============================================================================
 // LAYER 4: HEADLESS PRODUCTION IDEAL CORE v4.1 (CapabilityBus + AgentEngine)
@@ -31,9 +32,9 @@ const PI_OPENAI_TOOLS = [
         items: {
           type: "object",
           properties: {
-            op: P.str("操作名", ["ls", "cat", "grep", "verify", "sim", "render", "stack", "skill", "docs_list", "doc_read", "global_read", "test_regex", "session_prose"]),
-            target: P.str("目标（card/wi/rx/ui/field/worldbook/regex/depth_prompt/global_agents）"),
-            field: P.str("字段名或文档名"),
+            op: P.str("操作名", ["ls", "cat", "grep", "verify", "sim", "render", "stack", "skill", "docs_list", "doc_read", "global_read", "test_regex", "session_prose", "playtest"]),
+            target: P.str("目标（card/wi/rx/ui/field/worldbook/regex/depth_prompt/global_agents 或 playtest 的 summary/floor）"),
+            field: P.str("字段名、文档名，或 playtest 的读取范围(prose/think/both)"),
             query: P.str("搜索词或正则"),
             scope: P.str("检索范围", ["card", "refs", "rphub"]),
             useRegex: P.bool("是否按正则匹配"),
@@ -98,7 +99,10 @@ const PI_OPENAI_TOOLS = [
     "workspace_act",
     "更新改卡步骤(update_plan)、发起关键剧情二选一澄清(ask_user：当用户用大白话要求直接做卡时请直接代偿完成全卡，严禁反问世界书条数/Token等技术问题)、项目文档写入、全局写入或回滚。",
     {
-      op: P.str("动作类型", ["update_plan", "ask_user", "write_project_doc", "write_global_resource", "rollback_snapshot"]),
+      op: P.str("动作类型", ["update_plan", "ask_user", "write_project_doc", "write_global_resource", "rollback_snapshot", "playtest_probe"]),
+      action: P.str("playtest_probe 动作（replay_last 按新卡重演上一轮对比版 / send 发送测试句）", ["replay_last", "send"]),
+      text: P.str("playtest_probe send 时的测试输入"),
+      index: P.int("playtest_probe 指定重演楼层（默认 -1 最新回复楼）"),
       steps: { type: "array", items: { type: "object", properties: { step: P.str(), status: P.str("", ["pending", "in_progress", "completed"]) } } },
       questions: {
         type: "array",
@@ -161,7 +165,14 @@ function createProductionIdealCore(ctx, hooks = {}) {
     approvalMode: "auto-edit", verifyProfile: "rphub", toolExecutionMode: "parallel", queueMode: "all",
     planSteps: [], planCollapsed: false, pendingAsk: null, askDraft: {}, pendingBranchSync: null,
     slashMenuOpen: false, slashMenuIdx: 0, atMenuOpen: false, atMenuIdx: 0, nativeToolsUnsupported: false,
+    agentHudOpen: false, playPresetBarOpen: false, playExpandedThink: new Set(), playExpandedHits: new Set(), playInputDraft: "",
   };
+
+  const playtest = createRphubPlaytestEngine({
+    ctx,
+    getCard: () => state.card,
+    onUpdate: () => hooks.onPlaytestUpdate?.(),
+  });
 
   const getCardStaged = (cid = state.cardId) => (cid ? (state.stagedByCard[cid] ||= []) : []);
   const setCardStaged = (list, cid = state.cardId) => { if (cid) state.stagedByCard[cid] = list; };
@@ -288,7 +299,8 @@ function createProductionIdealCore(ctx, hooks = {}) {
         uiDetails: { ok, summary, appliedCount, matchedScripts, wipedOut, unclosedTags, domProbe, screenshot, renderedSnippet: pruneForLlm(renderedSnippet || "", 500) },
       };
     }
-    return { llmContent: pruneForLlm(JSON.stringify(result), 2400), uiDetails: result };
+    const maxLen = (toolName === "batch_read" && Array.isArray(result?.results) && result.results.some((r) => r?.op === "skill" || r?.op === "playtest" || r?.op === "cat")) ? 6500 : 2800;
+    return { llmContent: pruneForLlm(JSON.stringify(result), maxLen), uiDetails: result };
   }
 
   function computeBranchCacheStats(path) {
@@ -702,8 +714,10 @@ function createProductionIdealCore(ctx, hooks = {}) {
         }
         recordToolActivity("card.apply_patch", `已确认写入 ${picked.length} 项修改 (v${updated.rev})`, "已写入");
         const sysNode = store.appendNode(targetSid, { role: "system", text: `已将 ${picked.length} 项暂存修改写入角色卡（v${updated.rev}），写入前快照已保存。`, snapshotId: state.lastSnapId });
+        const patchedKinds = picked.map((p) => p.field || p.type);
+        await playtest.onCardCommitted(updated, patchedKinds).catch(() => {});
         hooks.onNodesPatched?.(updatedNodes, sysNode);
-        return { ok: true, appliedCount: picked.length, rev: updated.rev, snapshotId: state.lastSnapId, updatedNodes, sysNode };
+        return { ok: true, appliedCount: picked.length, rev: updated.rev, patchedKinds, snapshotId: state.lastSnapId, updatedNodes, sysNode };
       } finally { state.aiMutating = false; }
     }, { bypassCache: true }),
 
@@ -771,6 +785,35 @@ function createProductionIdealCore(ctx, hooks = {}) {
       if (!res.ok) return res;
       recordToolActivity("session.prose", `引用会话「${res.title}」正文 (${res.turnCount} 段)`);
       return { ...res, summary: `已读取会话「${res.title}」纯正文（${res.turnCount} 段，${res.totalChars} 字，已剥离工具与思考过程）` };
+    },
+
+    inspect_playtest: async (args = {}) => {
+      const res = playtest.inspectForAgent(args);
+      if (res.ok) {
+        recordToolActivity("playtest.read", args.target === "floor" ? `按需读取试聊 #${res.floor} 楼 (${args.field || "prose"})` : `读取试聊目录 (${res.floorCount} 楼)`);
+      }
+      return res;
+    },
+
+    playtest_probe: async ({ action = "replay_last", text = "", index = -1 } = {}) => {
+      const act = String(action || "replay_last").toLowerCase();
+      const r = act === "send" && String(text || "").trim()
+        ? await playtest.sendUserMessage(text)
+        : await playtest.replayFloor(index, { reasonLabel: "修后验证" });
+      if (!r.ok) return r;
+      const v = r.version || {};
+      recordToolActivity("playtest.probe", `试聊 #${r.floor} 楼已按 v${v.cardRev} 生成对比版 (${String(v.text || "").length} 字)`, "已重演");
+      return {
+        ok: true,
+        floor: r.floor,
+        cardRev: v.cardRev,
+        versionCount: r.versionCount || 1,
+        hitEntries: (v.hitEntries || []).map((h) => `${h.comment}${h.constant ? "(常驻)" : `[${(h.matchedKeys || []).join(",")}]`}`),
+        proseChars: String(v.text || "").length,
+        thinkChars: String(v.think || "").length,
+        prosePreview: pruneForLlm(v.text || "", 420),
+        summary: `已在试聊第 #${r.floor} 楼挂上 v${v.cardRev} 修后对比版（正文 ${String(v.text || "").length} 字，思考链 ${String(v.think || "").length} 字；如需细查可再用 batch_read playtest 读取）`,
+      };
     },
 
     rollback_snapshot: async ({ snapId } = {}, runCtx = null) => {
@@ -969,6 +1012,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
         if (op === "global_read") return { op, ...(await tools.read_global_resource(item, scopedCtx)) };
         if (op === "test_regex") return { op, ...(await tools.test_regex(item, scopedCtx)) };
         if (op === "session_prose") return { op, ...(await tools.read_session_prose(item)) };
+        if (op === "playtest") return { op, ...(await tools.inspect_playtest(item)) };
         return { op, ok: false, error: `UNKNOWN_BATCH_OP: ${op}` };
       };
       const results = await Promise.all(list.map(execOp));
@@ -984,6 +1028,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
       if (op === "write_project_doc") return tools.write_project_doc(rest, runCtx);
       if (op === "write_global_resource") return tools.write_global_resource(rest, runCtx);
       if (op === "rollback_snapshot") return tools.rollback_snapshot(rest, runCtx);
+      if (op === "playtest_probe") return tools.playtest_probe(rest, runCtx);
       return { ok: false, error: `UNKNOWN_WORKSPACE_ACT: ${op}` };
     },
 
@@ -1043,11 +1088,11 @@ function createProductionIdealCore(ctx, hooks = {}) {
 
   async function resolveAtMentions(rawText, runCtx = null) {
     const src = String(rawText || "");
-    const re = /@(field|wi|rx|ref|session):([^\s@]+)/gi;
+    const re = /@(field|wi|rx|ref|session|play)(?::([^\s@]+))?/gi;
     const seen = new Set(), mentions = [], blocks = [];
     let m;
     while ((m = re.exec(src)) !== null && blocks.length < 6) {
-      const kind = m[1].toLowerCase(), target = m[2].trim();
+      const kind = m[1].toLowerCase(), target = String(m[2] ?? (kind === "play" ? "latest" : "")).trim();
       const key = `${kind}:${target.toLowerCase()}`;
       if (!target || seen.has(key)) continue;
       seen.add(key);
@@ -1091,6 +1136,12 @@ function createProductionIdealCore(ctx, hooks = {}) {
           mentions.push({ kind, target: res.title, label: `@session:${res.title}` });
           blocks.push(`[引用会话正文「${res.title}」（已过滤工具调用与思考过程，仅正文）]\n${res.prose || "（空会话）"}`);
         }
+      } else if (kind === "play") {
+        // Lightweight pointer ONLY — NEVER auto-dump playtest prose or thinking!
+        const flArg = target && target !== "latest" ? Number(target) : -1;
+        const label = flArg >= 0 ? `@play:${flArg}` : "@play";
+        mentions.push({ kind: "play", target: String(flArg), label });
+        blocks.push(`[试聊楼层指针 ${label}：当前试聊台共 ${playtest.state.floors.length} 楼（卡片 v${playtest.state.lastSyncedRev}）。正文与思考链未预塞入上下文，请主动调用 batch_read({ ops: [{ op: "playtest", target: "floor", index: ${Number.isFinite(flArg) ? flArg : -1}, field: "prose" }] }) 读取正文与命中世界书；排查推理冲突或泄底原因时再传 field: "think" 读取思考链]`);
       }
     }
     if (!blocks.length) return { mentions: [], llmContent: null };
@@ -1165,6 +1216,9 @@ function createProductionIdealCore(ctx, hooks = {}) {
       role: "user", text,
       ...(resolvedMentions.mentions.length ? { mentions: resolvedMentions.mentions, llmContent: resolvedMentions.llmContent } : {}),
     });
+    if (!userNode.llmContent && playtest.state.floors.length > 1 && /试聊|这楼|上一轮|刚才那句|刚才她|刚才他|回复里|思考链|重演/.test(text)) {
+      userNode.llmContent = `${text}\n\n[环境提示：RP-Hub 试聊台当前已有 ${playtest.state.floors.length} 楼对话（最新为 #${playtest.state.floors.length - 1} 楼）；切勿猜测试聊内容，请主动用 batch_read({ ops: [{ op: "playtest" }] }) 先看摘要再按需读取对应楼层的 prose 或 think]`;
+    }
     yield { type: "node", node: userNode, runCtx };
 
     if (typeof ctx.skills?.getCatalog === "function") {
@@ -1176,6 +1230,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
 
     const seenFp = new Map();
     let step = 0, lengthContinuations = 0, consecutiveErrors = 0;
+    let promptAffectingPatched = false, ranPlaytestProbe = false;
 
     try {
       while (!state.abortCtrl?.signal?.aborted) {
@@ -1353,6 +1408,12 @@ function createProductionIdealCore(ctx, hooks = {}) {
         consecutiveErrors = allFailed ? consecutiveErrors + 1 : 0;
 
         for (const { call: c, sec, result } of executed) {
+          if (c.tool === "workspace_act" && c.args?.op === "playtest_probe" && result?.ok) ranPlaytestProbe = true;
+          if (c.tool === "stage_patch" && result?.autoApplied && Array.isArray(result.patchedKinds)) {
+            if (result.patchedKinds.some((k) => k !== "regex" && k !== "regexScripts" && k !== "creator_notes" && k !== "avatar_prompt")) {
+              promptAffectingPatched = true;
+            }
+          }
           const isStage = c.tool === "stage_patch" && (result.stagedCount || 0) > 0 && !result.autoApplied;
           const toolSummary = result.autoApplied ? `auto-edit 自动写入 ${result.stagedCount} 项修改 · ${sec}s` : isStage ? `已暂存 ${result.stagedCount} 项修改（待审阅）` : `${c.tool} · ${result.summary || (result.ok ? "成功" : result.error)} · ${sec}s`;
           const splitRes = splitToolResultForStorage(c.tool, result);
@@ -1385,6 +1446,20 @@ function createProductionIdealCore(ctx, hooks = {}) {
           yield { type: "node", node: steerNode, runCtx };
         }
       }
+
+      // Zero-fatigue auto-replay: runs ONCE after Agent turn finishes if prompt-affecting fields were modified during active playtest!
+      if (promptAffectingPatched && !ranPlaytestProbe && playtest.state.config.autoReplayOnPatch && playtest.state.floors.length >= 2 && !state.abortCtrl?.signal?.aborted) {
+        state.runningLabel = "正在试聊台自动生成修卡后对比版...";
+        yield { type: "status", running: true, label: state.runningLabel, runCtx };
+        const autoRep = await playtest.replayFloor(-1, { reasonLabel: "修后对比" }).catch(() => null);
+        if (autoRep?.ok) {
+          const tipNode = store.appendNode(runCtx.sessionId, {
+            role: "system",
+            text: `已自动将新卡片 (v${autoRep.version.cardRev}) 热重载至试聊第 #${autoRep.floor} 楼，生成「${autoRep.version.label}」（共 ${autoRep.versionCount} 版可左右切换对比，无需手动重刷）。`,
+          });
+          yield { type: "node", node: tipNode, runCtx };
+        }
+      }
     } catch (err) {
       yield { type: "stream_clear", runCtx };
       const errNode = (err?.name === "AbortError" || state.abortCtrl?.signal?.aborted)
@@ -1400,7 +1475,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
   }
 
   return {
-    state, store, tokenTracker, tools, PI_OPENAI_TOOLS,
+    state, store, tokenTracker, tools, playtest, PI_OPENAI_TOOLS,
     resolveCard, ensureStableUid, findEntryIndex, buildSystemPrompt, getEffectiveAgentsText, getContextMessagesFromPath,
     computeBranchCacheStats, extractCompactionOps, buildStructuredInvariants, runCompaction, runTurnStream,
     resolveAtMentions, formatAskAnswers, clearPendingAsk, togglePlanStep, clearPlanSteps,
