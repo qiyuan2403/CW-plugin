@@ -210,7 +210,33 @@ test("CraftPolish-7: RP-Hub NSFW增强 rules align with upstream <nsfw_rules>, e
   assert.ok(rep.slopAudit.hits.some((h) => h.pattern.includes("NSFW委婉酸词")), "verifier must flag banned RP-Hub NSFW euphemisms");
 
   const sanitized = sanitizeGeneratedWorldbookKeys([
-    { comment: "私密反差", keys: ["亲吻", "腰侧"], constant: false },
+    { comment: "私密反差", keys: ["亲吻", "腰侧", "{{user}}"], constant: false },
   ]);
   assert.ok(sanitized[0].keys.includes("喘息") && sanitized[0].keys.includes("衣领"));
+  assert.ok(!sanitized[0].keys.includes("{{user}}"), "macro placeholders must be stripped from trigger keys");
+  assert.equal(sanitized[0].preventRecursion, true, "AI-generated dynamic entries must default preventRecursion=true to prevent domino cascades");
+});
+
+test("CraftPolish-8: Dynamic preventRecursion=true isolates onion layers (1 probe hits 1 entry, not domino cascade) & verifier catches adverb/beat slop", async () => {
+  const kernel = createKernel({ storage: createMemoryStorageHAL() });
+  const card = await kernel.cards.create({
+    name: "测试隔离卡",
+    first_mes: "【2021年10月17日 18时】\n\n他猛地回头，死死攥住门把，呼吸漏了一拍。『{{user}}来了。』（先稳住。）",
+    creator_notes: "#测试",
+    regexScripts: [{ scriptName: "正文阅读面板", findRegex: "/^([\\s\\S]+)$/g", replaceString: "<div>$1</div>", markdownOnly: true }],
+    worldInfo: sanitizeGeneratedWorldbookKeys([
+      { comment: "样式规范·自定义后缀", keys: ["样式规范"], content: "规范", constant: true, position: "after_char" },
+      { comment: "大局封路", keys: ["封路", "市政"], content: "市政封路牵扯到旧怀表与抽屉账本", constant: false, position: "at_depth", order: 10 },
+      { comment: "旧怀表伏笔", keys: ["怀表", "表盖"], content: "旧怀表里藏着抽屉账本编号", constant: false, position: "at_depth", order: 20 },
+      { comment: "抽屉账本", keys: ["账本", "抽屉"], content: "地契副本", constant: false, position: "at_depth", order: 30 },
+    ]),
+  });
+  const sim = simulateCardWorldbook(card.data, "市政下周是不是要封路");
+  const dynHits = sim.hits.filter((h) => h.reason !== "constant");
+  assert.equal(dynHits.length, 1, "asking about 封路 must ONLY hit 大局封路 and NOT domino-trigger 怀表 & 账本");
+  assert.equal(dynHits[0].comment, "大局封路");
+
+  const rep = verifyCardDomain(card.data, { profile: "rphub" });
+  assert.ok(rep.slopAudit.hits.some((h) => h.pattern.includes("用力副词与读秒八股")), "must flag 死死/猛地/漏了一拍");
+  assert.equal(rep.issues.some((i) => i.message.includes("样式规范")), false, "样式规范 prefix title must be recognized");
 });

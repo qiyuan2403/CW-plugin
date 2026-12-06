@@ -26,8 +26,11 @@ const SAFE_COLLOQUIAL_KEY_EXPANSIONS = [
   ["算命", ["算一卦", "算卦", "多少钱"]],
   ["茶钱", ["铜钱", "多少钱", "赏钱"]],
   ["赏钱", ["铜钱", "多少钱", "茶钱"]],
-  ["亲吻", ["喘息", "贴近", "衣领", "触碰"]],
+  ["亲吻", ["喘息", "贴近", "衣领", "触碰", "脱下"]],
+  ["喘息", ["亲吻", "贴近", "触碰", "脱下"]],
   ["床笫", ["亲吻", "喘息", "贴近", "脱下"]],
+  ["折射镜", ["望远镜", "星星", "观测"]],
+  ["望远镜", ["星星", "星空", "观测"]],
   ["法器", ["桃木剑", "铜钱", "符纸"]],
   ["桃木剑", ["法器", "兵器"]],
   ["裱花", ["烘焙", "甜品", "手艺"]],
@@ -44,6 +47,7 @@ const VERIFY_AI_SLOP_PATTERNS = [
   ["报告腔(生理性/几不可察/近乎虔诚)", /生理性[的地]?|几不可察|近乎虔诚|条件反射般/],
   ["陈腐隐喻(石子涟漪/手术刀/困兽)", /石子投入湖|泛起(?:层层)?涟漪|精准的手术刀|受惊的小兽|炸毛的猫|像一潭死水|空气仿佛凝固/],
   ["五官微动作八股(喉结滚动/嘴角勾起/瞳孔微缩)", /喉结滚动|瞳孔微?缩|指节泛?发?白|嘴角勾起|眼底闪过一丝|不易察觉/],
+  ["用力副词与读秒八股(死死/猛地/骤然/漏了一拍)", /死死|猛地|骤然|猝然|漏了一拍|漏跳一拍|顿了一拍/],
   ["预告片假伏笔套话(他不知道的是/命运的齿轮/殊不知)", /不知道的是|命运的齿轮|殊不知|暴风雨前的宁静|似乎隐藏着.{0,6}秘密/],
   ["NSFW委婉酸词八股(幽径/甬道/蜜液/肉柱/爱液)", /幽径|甬道|蜜液|肉柱|精气|爱液|电流窜过四肢百骸/],
 ];
@@ -63,27 +67,35 @@ export const DAILY_CHATTER_PROBES = Object.freeze([
 export function sanitizeGeneratedWorldbookKeys(worldInfo = []) {
   if (!Array.isArray(worldInfo)) return worldInfo;
   return worldInfo.map((entry) => {
-    if (!entry || typeof entry !== "object" || entry.constant || entry.useRegex || entry.use_regex) return entry;
+    if (!entry || typeof entry !== "object") return entry;
+    if (entry.constant) return { ...entry, preventRecursion: entry.preventRecursion ?? true };
+    // Prevent dynamic lore/foreshadowing entries from domino-triggering the entire worldbook unless delayUntilRecursion is explicitly used
+    const nextPrevent = entry.delayUntilRecursion ? Boolean(entry.preventRecursion) : true;
+    if (entry.useRegex || entry.use_regex) return { ...entry, preventRecursion: nextPrevent };
     const rawKeys = Array.isArray(entry.keys) ? entry.keys : [];
-    if (!rawKeys.length) return entry;
+    if (!rawKeys.length) return { ...entry, preventRecursion: nextPrevent };
     const hasSec = Boolean(entry.selective && ((Array.isArray(entry.keysecondary) && entry.keysecondary.length) || (Array.isArray(entry.secondary_keys) && entry.secondary_keys.length)));
-    let clean = rawKeys.length < 2 ? rawKeys.slice() : rawKeys.filter((k) => {
+    let clean = rawKeys.filter((k) => {
       const s = String(k || "").trim();
-      if (!s) return false;
-      if ([...s].length === 1) return false;
-      if (!hasSec && VERIFY_GENERIC_STOPWORD_KEYS.has(s.toLowerCase())) return false;
+      if (!s || /\{\{.*?\}\}/.test(s)) return false;
+      if (rawKeys.length >= 2 && [...s].length === 1) return false;
+      if (rawKeys.length >= 2 && !hasSec && VERIFY_GENERIC_STOPWORD_KEYS.has(s.toLowerCase())) return false;
       return true;
     });
-    if (!clean.length) clean = rawKeys.slice();
-    // Expand separable Chinese V-O & category synonyms (strictly specific >=2-char terms, 0 false-positive risk)
+    if (!clean.length) clean = rawKeys.filter((k) => !/\{\{.*?\}\}/.test(String(k || "")));
     const expanded = new Set(clean);
     for (const k of clean) {
       for (const [trigger, extras] of SAFE_COLLOQUIAL_KEY_EXPANSIONS) {
         if (k.includes(trigger)) extras.forEach((ex) => expanded.add(ex));
       }
     }
-    const finalKeys = [...expanded].slice(0, 14);
-    return { ...entry, keys: finalKeys, ...(typeof entry.keyInput === "string" ? { keyInput: finalKeys.join(", ") } : {}) };
+    const finalKeys = [...expanded].slice(0, 12);
+    return {
+      ...entry,
+      preventRecursion: nextPrevent,
+      keys: finalKeys,
+      ...(typeof entry.keyInput === "string" ? { keyInput: finalKeys.join(", ") } : {}),
+    };
   });
 }
 
@@ -186,6 +198,18 @@ export function verifyCardDomain(cardData = {}, { profile = "rphub" } = {}) {
         add("warning", "first_mes", `开场白检测到模型八股特征「${label}」（命中：${m[0]}），建议改写为平实具体的动作或物象细节`, "profile");
       }
     }
+    if (isRphub && firstMes.length >= 260) {
+      if (!/（[^）]+）/.test(firstMes)) {
+        add("warning", "first_mes", "RP-Hub 开场白缺少全角（）当下心理闪念，心理独白正则将无法渲染", "profile");
+      }
+      if (!Array.isArray(cardData?.regexScripts) || cardData.regexScripts.length === 0) {
+        add("warning", "regexScripts", "RP-Hub 角色卡尚未配置阅读排版美化正则（建议包含正文面板、心理独白卡、对白引语）", "profile");
+      }
+      const cn = String(cardData?.creator_notes || "").trim();
+      if (cn && !cn.includes("#")) {
+        add("warning", "creator_notes", "RP-Hub 作者备注建议使用空格分隔的 #关键词 标签格式", "profile");
+      }
+    }
   }
 
   const wiList = Array.isArray(cardData?.worldInfo) ? cardData.worldInfo : [];
@@ -198,7 +222,7 @@ export function verifyCardDomain(cardData = {}, { profile = "rphub" } = {}) {
       const len = String(e.content || "").length;
       if (e.constant) constantWiChars += len; else dynamicWiChars += len;
     }
-    if (e.comment === "样式规范" && e.enabled !== false && e.constant) hasStyleEntry = true;
+    if (/^样式规范/.test(String(e.comment || "").trim()) && e.enabled !== false && e.constant) hasStyleEntry = true;
     if (e.enabled !== false && !e.constant && !e.keys?.length) {
       deadEntryCount++;
       if (isRphub && pos === "at_depth") add("error", "worldInfo", `世界书「${label}」为 at_depth 非常驻条目，但缺少触发关键词 keys`, "core");

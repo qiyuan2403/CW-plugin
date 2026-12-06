@@ -1049,8 +1049,11 @@ function createProductionIdealCore(ctx, hooks = {}) {
     ["算命", ["算一卦", "算卦", "多少钱"]],
     ["茶钱", ["铜钱", "多少钱", "赏钱"]],
     ["赏钱", ["铜钱", "多少钱", "茶钱"]],
-    ["亲吻", ["喘息", "贴近", "衣领", "触碰"]],
+    ["亲吻", ["喘息", "贴近", "衣领", "触碰", "脱下"]],
+    ["喘息", ["亲吻", "贴近", "触碰", "脱下"]],
     ["床笫", ["亲吻", "喘息", "贴近", "脱下"]],
+    ["折射镜", ["望远镜", "星星", "观测"]],
+    ["望远镜", ["星星", "星空", "观测"]],
     ["法器", ["桃木剑", "铜钱", "符纸"]],
     ["桃木剑", ["法器", "兵器"]],
     ["铜钱", ["法器", "铜板"]],
@@ -1082,17 +1085,18 @@ function createProductionIdealCore(ctx, hooks = {}) {
     let keys = parseKeys(src.keys ?? src.key, prev.keys || []);
     const keysecondary = parseKeys(src.keysecondary ?? src.secondary_keys, prev.keysecondary || prev.secondary_keys || []);
     if (sanitizeStopwords && !constant && !src.useRegex && keys.length >= 1) {
-      const filtered = keys.length >= 2
-        ? keys.filter((k) => [...k].length >= 2 && (keysecondary.length > 0 || !PI_GENERIC_STOPWORDS.has(k.toLowerCase())))
-        : keys;
-      const baseKeys = filtered.length > 0 ? filtered : keys;
+      const noMacros = keys.filter((k) => !/\{\{.*?\}\}/.test(k));
+      const filtered = noMacros.length >= 2
+        ? noMacros.filter((k) => [...k].length >= 2 && (keysecondary.length > 0 || !PI_GENERIC_STOPWORDS.has(k.toLowerCase())))
+        : noMacros;
+      const baseKeys = filtered.length > 0 ? filtered : noMacros;
       const expanded = new Set(baseKeys);
       for (const k of baseKeys) {
         for (const [trig, extras] of PI_SAFE_KEY_EXPANSIONS) {
           if (k.includes(trig)) extras.forEach((ex) => expanded.add(ex));
         }
       }
-      keys = [...expanded].slice(0, 14);
+      keys = [...expanded].slice(0, 12);
     }
     const numOr = (v, fb) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : fb);
     const order = numOr(src.order ?? src.insertion_order, numOr(prev.order ?? prev.insertion_order, fallbackOrder));
@@ -1105,7 +1109,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
         ? Boolean(src.prevent_recursion)
         : prev.preventRecursion !== undefined
           ? Boolean(prev.preventRecursion)
-          : constant; // Constant entries default to preventRecursion=true so they never cascade-pollute dynamic entries!
+          : !src.delayUntilRecursion; // Default true on both constant & onion-layer entries to prevent domino cascades!
     return {
       ...prev,
       uid: prev.uid ?? fallbackUid ?? uid("wb"),
@@ -1155,13 +1159,22 @@ function createProductionIdealCore(ctx, hooks = {}) {
             ? normalizePatchedWorldbook({}, p.wbObj, autoOrder, p.wbUid)
             : normalizePatchedWorldbook({}, { comment: p.comment, keys: p.keys, content: p.content, enabled: p.enabled }, autoOrder, p.wbUid);
           if (p.wbObj?.order === undefined && usedOrders.has(built.order)) built.order = autoOrder;
-          nextData.worldInfo.push(built);
+          const dupIdx = built.comment
+            ? nextData.worldInfo.findIndex((w, i) => !wbDeleteIdxs.has(i) && String(w?.comment || "").trim() === built.comment.trim())
+            : -1;
+          if (dupIdx >= 0) nextData.worldInfo[dupIdx] = { ...nextData.worldInfo[dupIdx], ...built, uid: nextData.worldInfo[dupIdx].uid, order: nextData.worldInfo[dupIdx].order };
+          else nextData.worldInfo.push(built);
         }
       } else if (p.type === "regex") {
         const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.regexScripts, { uid: p.rxUid, index: p.rxIndex }, "rx");
         if (p.action === "delete" && resolvedIdx >= 0) rxDeleteIdxs.add(resolvedIdx);
         else if (resolvedIdx >= 0) Object.assign(nextData.regexScripts[resolvedIdx], p.rxObj);
-        else if (p.rxObj) nextData.regexScripts.push({ id: p.rxUid || uid("rx"), placement: [2], ...p.rxObj });
+        else if (p.rxObj) {
+          const sName = String(p.rxObj.scriptName || p.rxObj.name || "").trim();
+          const dupRx = sName ? nextData.regexScripts.findIndex((r, i) => !rxDeleteIdxs.has(i) && String(r?.scriptName || r?.name || "").trim() === sName) : -1;
+          if (dupRx >= 0) Object.assign(nextData.regexScripts[dupRx], p.rxObj);
+          else nextData.regexScripts.push({ id: p.rxUid || uid("rx"), placement: [2], ...p.rxObj });
+        }
       } else if (p.type === "array_field" && (p.field === "alternate_greetings" || p.field === "tags")) {
         nextData[p.field] = Array.isArray(p.values) ? p.values.slice() : [];
       } else if (p.type === "field") {
@@ -2086,8 +2099,8 @@ const BUILTIN_PI_SKILLS = Object.freeze([
 
 ## 0. 极简三步成卡流（一次成卡，全面对齐 RP-Hub 预设全开）
 1. **第 1 步（1 次 \`batch_read\`）**：并发执行 \`ls\` + 加载 \`card-persona-voice\` + \`worldbook-architecture\` + \`rphub-ecosystem\`。
-2. **第 2 步（1 次合并 \`stage_patch\`）**：在一个 \`patches\` 数组里一次性提交全部主字段（含 \`first_mes\` 首行明确历法时间戳 \`【…XX时】\`，正文禁写解释性破折号 \`——\`）+ 常驻「样式规范」（含前AI小说白话与伏笔保密纪律）+ 5～7 条洋葱式 \`at_depth\` 世界书（含大局暗流时间表 + 至少 2 条草蛇灰线伏笔卷宗）+ **必填 4 条贴合题材媒介的单行 \`regexScripts\`**（「正文阅读面板」「心理独白卡」「对白引语」「时间/信物点缀」）。
-3. **第 3 步（1 次 \`batch_read\` 盲测验收）**：并发跑 \`verify\` + **4 句模仿玩家追问开场伏笔线头与外部风声的 \`sim\`** + 390px \`render\`；若有漏触发或告警，1 次 \`stage_patch\` 补齐词根后交付。
+2. **第 2 步（1 次合并 \`stage_patch\`）**：在一个 \`patches\` 数组里一次性提交全部主字段（\`personality\` 精炼在 **450～650 字**以防常驻超预算；\`first_mes\` 写足 **620～850 字**、首行带 \`【…XX时】\` 整点时间戳**禁写分钟**、必含 **2～3 处全角（）当下闪念**、禁写解释破折号 \`——\`；\`creator_notes\` 为单行空格分隔 \`#标签\`，**用户未提成人/R18 需求时严禁擅标 \`#R18\`**）+ 常驻条目（comment 精确命名为 \`"样式规范"\`）+ 5～6 条互不重复的洋葱式 \`at_depth\` 世界书（**全部 \`preventRecursion: true\`，确保开场出现的每个道具与旧案都有对应条目认领词根且跨条不串词**）+ **必填 4 条贴合题材媒介的单行 \`regexScripts\`**。
+3. **第 3 步（1 次 \`batch_read\` 盲测验收）**：并发跑 \`verify\`（确保 \`coreErrorCount===0\` 且 \`profileIssueCount===0\`）+ **4 句模仿玩家分别追问不同线索的 \`sim\`**（确保每问精准命中 1～2 条对应条目，不漏触发也不全书串爆）+ 390px \`render\`；若有告警，1 次 \`stage_patch\` 修正后交付。
 
 ## 1. 前 AI 时代真实人类小说文风锚点（零 AI 污染原文标尺）
 仅取下列前 AI 人类名作的白话节拍、克制留白与器物留痕镜头法，严禁照搬原著人名与设定：
@@ -2100,12 +2113,12 @@ const BUILTIN_PI_SKILLS = Object.freeze([
 
 ## 2. 小说级人物双层纵深与拒绝同质化
 - **表层日常动机 vs 水下执念 + 认知边界**：在 \`personality\`（480～750 字）写清人物眼前忙活的生计（表层）、心底没翻篇的旧账或不得不守的秘密（暗线），以及**他目前知道什么、不知道什么**（严丝合缝咬合 RP-Hub 全开预设的防神化 \`<R-LOGIC>\` 与 \`[信息边界]\`）。
-- **拉开脾气温度光谱**：害羞笨拙者结巴拿错东西，元气跳脱者抢话使唤人，市井滑头者满脸堆笑讨价还价，慵懒迷糊者慢半拍跑题——**严禁把所有角色都写成抱臂、抬下巴、敲桌子算账的冷面模板**；标题禁含「与」「和」的并列公式，禁林/苏姓。
+- **拉开脾气温度光谱 + 打破网文烂姓扎堆**：害羞笨拙者结巴拿错东西，元气跳脱者抢话使唤人，市井滑头者满脸堆笑讨价还价，慵懒迷糊者慢半拍跑题——**严禁把所有角色都写成抱臂、抬下巴、敲桌子算账的冷面模板**；**避开「林、苏、沈、顾、陆、江、温、谢、周、柳」十大网文高频姓氏与「晚、砚、烬、昼、辞、妄、照」文青字及「X三娘/X三更」绰号**，标题禁含「与」「和」并列公式。
 
 ## 3. 正向白话去八股语法（守护制卡与玩卡全程）
 1. **直陈取代翻案对举**：停用「不是 A，而是 B」「没有 A，只有 B」；停用「他不知道的是/殊不知/命运的齿轮」等低劣预告假悬念。
-2. **单主语统领动作链 + 呼吸错落**：同一人连续动作单主语逗号顺承，不切电报短句段；保留平实过场句。
-3. **器物留痕取代报告腔与套话喻体**：停用「生理性、几不可察、石子投入湖中泛起涟漪、精准手术刀、受惊小兽」；破折号仅表话被打断；\`（）\` 只写当下闪过的一句嘀咕或嘴硬，严禁在括号里背背景或泄底伏笔。`,
+2. **单主语统领动作链 + 呼吸错落**：同一人连续动作单主语逗号顺承，不切电报短句段；停用「死死、猛地、骤然、猝然、漏了一拍、顿了一拍」等用力副词与读秒套话。
+3. **器物留痕取代报告腔与套话喻体**：停用「生理性、几不可察、石子投入湖中泛起涟漪、精准手术刀、受惊小兽」；破折号仅表话被打断；\`（）\` 只写当下闪过的一句嘀咕或嘴硬（开场白必含 2～3 处 \`（）\`），严禁在括号里背背景或泄底伏笔。`,
   },
 
   {
@@ -2144,9 +2157,10 @@ const BUILTIN_PI_SKILLS = Object.freeze([
 3. **【角色行当规矩 / 旧账】（1～2 条）** + **【玩家处境暗扣】（1 条）**。
 4. **【私密体态与亲密反应反差】（成人/张力卡必配 1 条）**：写清成年角色的私密身体特征、敏感带、衣物穿脱层次以及**动情失守时如何延续原有性格口吻（防变同款工具人 OOC）**，并把身上的旧伤疤/印记/贴身信物与主线伏笔挂钩；\`keys\` 绑 \`"亲吻"\`、\`"喘息"\`、\`"贴近"\`、\`"衣领"\`、\`"脱下"\` 等 2 字词，平时跑剧情零干扰，进入 RP-Hub \`NSFW增强\` 场景时精准挂载。
 
-## 3. 线头高召回绑定与零误触词根
-- **线头必入 Keys**：把 \`first_mes\` 里那两处伏笔的器物名、2 字上位统称词（如 \`"法器"\`、\`"账本"\`、\`"怀表"\`、\`"告示"\`）及离合词口语变体（如 \`"算一卦"\`、\`"多少钱"\`）写进对应伏笔条目的 \`keys\`（7～10 个 2～4 字词），让玩家一追问线头立刻唤醒水下卷宗！
-- **严禁单字与日常泛词**：禁单字（\`"糖"\`、\`"困"\`、\`"钱"\`、\`"鬼"\`）与日常泛词（\`"过去"\`、\`"今天"\`、\`"这里"\`、\`"东西"\`、\`"事情"\`、\`"客人"\`、\`"秘密"\`、\`"记忆"\`、\`"下雨"\`）。写完必跑 4 句玩家追问线头的 \`sim\` 盲测！`,
+## 3. 「对内给足同义词 · 对外跨条不串词」黄金平衡法则
+- **所有条目设 \`preventRecursion: true\`**：防止命中 1 条世界书时把正文里提到的其他词连带全部引爆！
+- **开场道具与旧案 100% 认领**：用户提示词与 \`first_mes\` 里登场的每一个重要器物、吃食、行当与旧案名（如沉船、漕帮、烤红薯、望远镜），都必须归入对应 \`at_depth\` 条目的 \`keys\`（每条配 8～11 个 2～3 字同维度词根），而跨条目之间不塞主角名、城镇名等公共词！
+- **严禁单字与日常泛词**：禁单字（\`"糖"\`、\`"困"\`、\`"钱"\`、\`"鬼"\`）与日常泛词（\`"过去"\`、\`"今天"\`、\`"这里"\`、\`"东西"\`、\`"事情"\`、\`"客人"\`、\`"秘密"\`、\`"记忆"\`、\`"下雨"\`）。写完必跑 4 句 \`sim\` 核验“4 问全命中，每问 1～2 条”！`,
   },
 
   {

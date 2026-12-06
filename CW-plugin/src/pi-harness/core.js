@@ -379,8 +379,11 @@ function createProductionIdealCore(ctx, hooks = {}) {
     ["算命", ["算一卦", "算卦", "多少钱"]],
     ["茶钱", ["铜钱", "多少钱", "赏钱"]],
     ["赏钱", ["铜钱", "多少钱", "茶钱"]],
-    ["亲吻", ["喘息", "贴近", "衣领", "触碰"]],
+    ["亲吻", ["喘息", "贴近", "衣领", "触碰", "脱下"]],
+    ["喘息", ["亲吻", "贴近", "触碰", "脱下"]],
     ["床笫", ["亲吻", "喘息", "贴近", "脱下"]],
+    ["折射镜", ["望远镜", "星星", "观测"]],
+    ["望远镜", ["星星", "星空", "观测"]],
     ["法器", ["桃木剑", "铜钱", "符纸"]],
     ["桃木剑", ["法器", "兵器"]],
     ["铜钱", ["法器", "铜板"]],
@@ -412,17 +415,18 @@ function createProductionIdealCore(ctx, hooks = {}) {
     let keys = parseKeys(src.keys ?? src.key, prev.keys || []);
     const keysecondary = parseKeys(src.keysecondary ?? src.secondary_keys, prev.keysecondary || prev.secondary_keys || []);
     if (sanitizeStopwords && !constant && !src.useRegex && keys.length >= 1) {
-      const filtered = keys.length >= 2
-        ? keys.filter((k) => [...k].length >= 2 && (keysecondary.length > 0 || !PI_GENERIC_STOPWORDS.has(k.toLowerCase())))
-        : keys;
-      const baseKeys = filtered.length > 0 ? filtered : keys;
+      const noMacros = keys.filter((k) => !/\{\{.*?\}\}/.test(k));
+      const filtered = noMacros.length >= 2
+        ? noMacros.filter((k) => [...k].length >= 2 && (keysecondary.length > 0 || !PI_GENERIC_STOPWORDS.has(k.toLowerCase())))
+        : noMacros;
+      const baseKeys = filtered.length > 0 ? filtered : noMacros;
       const expanded = new Set(baseKeys);
       for (const k of baseKeys) {
         for (const [trig, extras] of PI_SAFE_KEY_EXPANSIONS) {
           if (k.includes(trig)) extras.forEach((ex) => expanded.add(ex));
         }
       }
-      keys = [...expanded].slice(0, 14);
+      keys = [...expanded].slice(0, 12);
     }
     const numOr = (v, fb) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : fb);
     const order = numOr(src.order ?? src.insertion_order, numOr(prev.order ?? prev.insertion_order, fallbackOrder));
@@ -435,7 +439,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
         ? Boolean(src.prevent_recursion)
         : prev.preventRecursion !== undefined
           ? Boolean(prev.preventRecursion)
-          : constant; // Constant entries default to preventRecursion=true so they never cascade-pollute dynamic entries!
+          : !src.delayUntilRecursion; // Default true on both constant & onion-layer entries to prevent domino cascades!
     return {
       ...prev,
       uid: prev.uid ?? fallbackUid ?? uid("wb"),
@@ -485,13 +489,22 @@ function createProductionIdealCore(ctx, hooks = {}) {
             ? normalizePatchedWorldbook({}, p.wbObj, autoOrder, p.wbUid)
             : normalizePatchedWorldbook({}, { comment: p.comment, keys: p.keys, content: p.content, enabled: p.enabled }, autoOrder, p.wbUid);
           if (p.wbObj?.order === undefined && usedOrders.has(built.order)) built.order = autoOrder;
-          nextData.worldInfo.push(built);
+          const dupIdx = built.comment
+            ? nextData.worldInfo.findIndex((w, i) => !wbDeleteIdxs.has(i) && String(w?.comment || "").trim() === built.comment.trim())
+            : -1;
+          if (dupIdx >= 0) nextData.worldInfo[dupIdx] = { ...nextData.worldInfo[dupIdx], ...built, uid: nextData.worldInfo[dupIdx].uid, order: nextData.worldInfo[dupIdx].order };
+          else nextData.worldInfo.push(built);
         }
       } else if (p.type === "regex") {
         const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.regexScripts, { uid: p.rxUid, index: p.rxIndex }, "rx");
         if (p.action === "delete" && resolvedIdx >= 0) rxDeleteIdxs.add(resolvedIdx);
         else if (resolvedIdx >= 0) Object.assign(nextData.regexScripts[resolvedIdx], p.rxObj);
-        else if (p.rxObj) nextData.regexScripts.push({ id: p.rxUid || uid("rx"), placement: [2], ...p.rxObj });
+        else if (p.rxObj) {
+          const sName = String(p.rxObj.scriptName || p.rxObj.name || "").trim();
+          const dupRx = sName ? nextData.regexScripts.findIndex((r, i) => !rxDeleteIdxs.has(i) && String(r?.scriptName || r?.name || "").trim() === sName) : -1;
+          if (dupRx >= 0) Object.assign(nextData.regexScripts[dupRx], p.rxObj);
+          else nextData.regexScripts.push({ id: p.rxUid || uid("rx"), placement: [2], ...p.rxObj });
+        }
       } else if (p.type === "array_field" && (p.field === "alternate_greetings" || p.field === "tags")) {
         nextData[p.field] = Array.isArray(p.values) ? p.values.slice() : [];
       } else if (p.type === "field") {
