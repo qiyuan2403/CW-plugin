@@ -8,11 +8,12 @@ export function buildCardData(c = {}) {
   const baseExt = c.extensions && typeof c.extensions === "object" ? { ...c.extensions } : {};
   delete baseExt.regex_scripts;
   delete baseExt.ui_templates;
+  const exportedUiTemplates = Array.isArray(c.uiTemplates) ? c.uiTemplates.filter(Boolean).map(exportUiTemplate) : [];
   const extensions = {
     ...baseExt,
     talkativeness: c.talkativeness, fav: c.fav, avatar_prompt: c.avatar_prompt, depth_prompt: c.depth_prompt,
     ...(c.regexScripts?.length ? { regex_scripts: c.regexScripts.map(exportRegexScript) } : {}),
-    rp_hub_ui_templates: (c.uiTemplates || []).map(exportUiTemplate),
+    rp_hub_ui_templates: exportedUiTemplates,
     rp_hub_watermark: c.extensions?.rp_hub_watermark || "rp-hub",
   };
   return {
@@ -24,6 +25,7 @@ export function buildCardData(c = {}) {
       tags: c.tags,
       creator: String(c.creator || "").trim() || "角色卡工坊",
       character_version: String(c.character_version || "").trim() || "1.0",
+      ...(exportedUiTemplates.length ? { uiTemplates: exportedUiTemplates } : {}),
       ...(Array.isArray(c.alternate_greetings) && c.alternate_greetings.length ? { alternate_greetings: c.alternate_greetings.map((g) => String(g ?? "")) } : {}),
       ...(Array.isArray(c.group_only_greetings) && c.group_only_greetings.length ? { group_only_greetings: c.group_only_greetings.map((g) => String(g ?? "")) } : {}),
       ...(Array.isArray(c.htmlPluginPages) && c.htmlPluginPages.length ? { htmlPluginPages: structuredClone(c.htmlPluginPages) } : {}),
@@ -36,12 +38,13 @@ export function buildCardData(c = {}) {
             const scanDepth = toNumber(e.scanDepth, toNumber(e.scan_depth, 2));
             const sec = Array.isArray(e.keysecondary) ? e.keysecondary : Array.isArray(e.secondary_keys) ? e.secondary_keys : [];
             const useProb = e.useProbability !== false, useRx = !!e.useRegex;
+            const exportedPos = exportWorldbookPosition(e.position);
             return {
               ...(e.uid != null ? { uid: e.uid } : {}),
               keys: e.keys, content: e.content, enabled: e.enabled !== false, insertion_order: order,
               name: e.name || e.keys?.[0] || "Entry", priority: order, id, comment: e.comment,
               selective: e.selective, secondary_keys: sec, constant: e.constant,
-              position: exportWorldbookPosition(e.position), depth: toNumber(e.depth, 0),
+              position: exportedPos, depth: toNumber(e.depth, exportedPos === "at_depth" ? 4 : 0),
               scanDepth, scan_depth: scanDepth, probability: toNumber(e.probability, 100),
               useProbability: useProb, use_probability: useProb, useRegex: useRx, use_regex: useRx,
               group: e.group, context_percent: e.contextPercent, budget_cap: e.budgetCap,

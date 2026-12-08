@@ -489,6 +489,8 @@ button { cursor: pointer; }
   .two-col { grid-template-columns: 1fr 2fr; }
   .diff-modal-hd { flex-direction: row; align-items: center; justify-content: space-between; }
   #pane-world.active { display: flex; flex-direction: column; }
+}
+@media (min-width: 1024px) {
   .wi-split { display: flex; flex: 1; min-height: 0; width: 100%; height: calc(100vh - 160px); border: 1px solid var(--bd); border-radius: var(--r-lg); overflow: hidden; }
   .wi-sidebar {
     width: clamp(280px, 23vw, 360px); min-width: 260px; flex-shrink: 0; border-right: 1px solid var(--bd); overflow-y: auto;
@@ -549,9 +551,11 @@ button { cursor: pointer; }
 #wi-pagination, #rx-pagination { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-top: 1px solid var(--bd); background: var(--bg-card); }
 #wi-pagination.hidden, #rx-pagination.hidden { display: none !important; }
 .pg-status { font-size: 12px; color: var(--tx2); font-family: ui-monospace, monospace; }
+@media (max-width: 1023px) {
+  #pane-world .wi-sidebar { width: 100%; min-width: 0; border-right: 0; }
+}
 @media (max-width: 767px) {
   .core2-pagination { justify-content: center; margin-top: 8px; min-height: 50px; box-sizing: border-box; }
-  #pane-world .wi-sidebar { width: 100%; min-width: 0; border-right: 0; }
   .content-scroll:has(#pane-world.active), .content-scroll:has(#pane-regex.active) { padding-top: 12px; padding-bottom: 12px; }
 }
 .s-tabs { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; gap: 4px; }
@@ -572,7 +576,7 @@ button { cursor: pointer; }
   .ui-modal-meta-grid > .form-row:first-child { grid-column: auto; }
   .ui-modal-vars-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
-@media (min-width: 768px) { #pane-world .wi-sidebar { flex: 0 0 clamp(280px, 23vw, 360px) !important; width: clamp(280px, 23vw, 360px) !important; } }
+@media (min-width: 1024px) { #pane-world .wi-sidebar { flex: 0 0 clamp(280px, 23vw, 360px) !important; width: clamp(280px, 23vw, 360px) !important; } }
 .header {
   padding-top: env(safe-area-inset-top, 0px);
   height: calc(56px + env(safe-area-inset-top, 0px));
@@ -597,3 +601,33 @@ button, .btn, .tab-item, .s-tab { touch-action: manipulation; }
   .header-right { flex-shrink: 0 !important; gap: 2px !important; }
   .header-right .btn-icon { width: 28px !important; height: 28px !important; }
 }
+.greeting-tabs-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; padding: 6px 8px;
+  border-radius: var(--r-sm); background: var(--bg-inset); border: 1px solid var(--bd);
+}
+.greeting-tabs-scroll {
+  display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+  flex: 1; min-width: 0; -webkit-overflow-scrolling: touch;
+}
+.greeting-tabs-scroll::-webkit-scrollbar { display: none; }
+.greeting-tab-btn {
+  display: inline-flex; align-items: center; justify-content: center; height: 24px; padding: 0 9px;
+  border-radius: var(--r-xs); font-size: 11px; font-weight: 700; color: var(--tx2); background: transparent;
+  border: 1px solid transparent; white-space: nowrap; flex-shrink: 0; cursor: pointer;
+  transition: background .14s, color .14s, border-color .14s;
+}
+.greeting-tab-btn:hover { background: var(--bg-hover); color: var(--tx); }
+.greeting-tab-btn.active { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.greeting-tabs-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; flex-shrink: 0; }
+.greeting-hint {
+  margin-top: 6px; padding: 4px 8px; border-radius: var(--r-xs); font-size: 11px; font-weight: 600;
+  color: var(--tx2); background: var(--accent-soft); border: 1px solid var(--bd); line-height: 1.4;
+}
+.fe-diff-view {
+  margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.6;
+  max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: var(--r-sm);
+  background: var(--bg-card); border: 1px solid var(--bd);
+}
+.fe-diff-view del { background: var(--err-s); color: var(--err); text-decoration: line-through; padding: 0 2px; border-radius: 2px; }
+.fe-diff-view ins { background: var(--ok-s); color: var(--ok); text-decoration: none; padding: 0 2px; border-radius: 2px; }
+

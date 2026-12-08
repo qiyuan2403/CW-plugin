@@ -39,7 +39,7 @@ const COMPARE_FIELDS = [
 ];
 const summarizeVal = (k, v) => (k === "worldInfo" ? `${Array.isArray(v) ? v.length : 0} 条世界书` : k === "regexScripts" ? `${Array.isArray(v) ? v.length : 0} 条正则` : k === "tags" ? (Array.isArray(v) ? v.join(", ") : "") : String(v || ""));
 
-export function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCommitted }) {
+export function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCommitted, askConfirm }) {
   let modal = null, cmpModal = null, rstModal = null, cachedSnaps = [], activeSnap = null, searchQ = "";
 
   function makeModal(id, html) {
@@ -66,7 +66,18 @@ export function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCo
       if (act === "manual") { await kernel.snapshots.create(card.id, "manual"); toast("已创建手动快照"); return refresh(); }
       const snap = cachedSnaps.find((s) => s.id === btn.dataset.snapId);
       if (!snap) return;
-      if (act === "rollback") { onCommitted?.(await kernel.snapshots.rollback(card.id, snap.id)); toast(`已整卡恢复至存档 v${snap.rev}`); modal.classList.remove("open"); }
+      if (act === "rollback") {
+        const doRollback = async () => {
+          onCommitted?.(await kernel.snapshots.rollback(card.id, snap.id));
+          toast(`已整卡恢复至存档 v${snap.rev}`);
+          modal.classList.remove("open");
+        };
+        if (typeof askConfirm === "function") {
+          askConfirm("整卡回滚存档", `确定将当前角色卡整卡回滚至存档 v${snap.rev}？当前未存档的修改将被覆盖。`, doRollback);
+        } else {
+          await doRollback();
+        }
+      }
       else if (act === "compare") openCompare(snap);
       else if (act === "selective") openSelectiveRestore(snap);
       else if (act === "export") {
@@ -143,7 +154,7 @@ export function createVersionHistoryFeature({ kernel, getActiveCard, toast, onCo
 }
 
 export function mountVersionHistory({ kernel, ui, store }) {
-  const feat = createVersionHistoryFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, onCommitted: (c) => ui.setActiveCard(c) });
+  const feat = createVersionHistoryFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, askConfirm: ui.askConfirm, onCommitted: (c) => ui.setActiveCard(c) });
   store?.registerActions({
     "open-version-history": async () => { ui.closeDrawer?.(); await feat.open(); },
     "run-legacy-migrate": async () => {

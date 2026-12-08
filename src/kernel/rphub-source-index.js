@@ -1,7 +1,16 @@
 const RPHUB_SRC_KV_NS = "rphub_source";
 const RPHUB_SRC_DEFAULT_REPO = "STA1N156/RP-Hub";
 const RPHUB_SRC_DEFAULT_BRANCH = "main";
-const RPHUB_SRC_FILES = ["character/index.html", "assets/js/built-in-content.js"];
+export const RPHUB_SRC_FILES = Object.freeze([
+  "assets/js/built-in-content.js",
+  "assets/js/core-utils.js",
+  "assets/js/data-services.js",
+  "assets/js/runtime-services.js",
+  "assets/js/api-utils.js",
+  "assets/js/ui-components.js",
+  "assets/js/app.js",
+  "character/index.html",
+]);
 
 function rphubSrcShortHash(str) {
   let h = 2166136261 >>> 0;
@@ -10,9 +19,19 @@ function rphubSrcShortHash(str) {
   return h.toString(16).padStart(8, "0");
 }
 
-const rphubSrcExtractVersion = (html) => (String(html || "").match(/\bv?(\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?)\b/) || [])[1] || "";
+export function rphubSrcExtractVersion(text) {
+  const s = String(text || "");
+  const rphubMatch = s.match(/RP-Hub\s+v?(\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?)/i);
+  if (rphubMatch) return rphubMatch[1];
+  const constMatch = s.match(/(?:APP_VERSION|RPHUB_VERSION|\bversion)\s*[:=]\s*['"]v?(\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?)['"]/i);
+  if (constMatch) return constMatch[1];
+  const scrubbed = s
+    .replace(/https?:\/\/[^\s"'<>`]+/gi, " ")
+    .replace(/\b[a-zA-Z0-9._-]+(?:@|-)\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?\b/g, " ");
+  return (scrubbed.match(/\bv(\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?)\b/) || [])[1] || "";
+}
 
-function rphubSrcChunkText(filename, text, maxChunkChars = 1400) {
+export function rphubSrcChunkText(filename, text, maxChunkChars = 1400) {
   const raw = String(text || "");
   if (!raw.trim()) return [];
   const lines = raw.split(/\r?\n/), chunks = [];
@@ -24,7 +43,7 @@ function rphubSrcChunkText(filename, text, maxChunkChars = 1400) {
   };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const isBoundary = /^(?:export\s+)?(?:async\s+)?function\s+|^(?:const|let|var)\s+[A-Z0-9_]{3,}\s*=|^<!--|^##+\s+/.test(line.trim());
+    const isBoundary = /^(?:export\s+)?(?:async\s+)?function\s+|^(?:export\s+)?(?:const|let|var)\s+[A-Z0-9_]{3,}\s*=|^(?:export\s+)?(?:const|let|var)\s+[a-zA-Z_$][\w$]*\s*=\s*(?:async\s*)?(?:\([^)]*\)\s*=>|[a-zA-Z_$][\w$]*\s*=>|function\b)|^<!--|^##+\s+/.test(line.trim());
     if (bufLen > 400 && (isBoundary || bufLen + line.length > maxChunkChars)) { flush(i); startLine = i + 1; }
     buf.push(line); bufLen += line.length + 1;
   }
@@ -88,17 +107,23 @@ export function createRphubSourceIndex({ kv }) {
       return { repo, branch, via, localSha: localTag, remoteSha: remoteTag, remoteShortSha: remoteTag.slice(0, 8), remoteDate, remoteMsg, hasUpdate: Boolean(remoteTag && remoteTag !== localTag) };
     },
     sync({ repo = RPHUB_SRC_DEFAULT_REPO, branch = RPHUB_SRC_DEFAULT_BRANCH, files = RPHUB_SRC_FILES } = {}) { return withWriteLock(async () => {
-      const allChunks = [], fetchedFiles = [];
-      let totalChars = 0, primaryEtag = "", detectedVersion = "", seed = "";
+      const allChunks = [], fetchedFiles = [], skippedFiles = [];
+      let totalChars = 0, primaryEtag = "", detectedVersion = "", seed = "", lastErr = null;
       for (const rel of files) {
-        const { text, url, etag } = await rphubSrcFetchWithMirror(repo, branch, rel);
-        totalChars += text.length;
-        if (!primaryEtag && etag) primaryEtag = String(etag).replace(/^W\//i, "").replace(/"/g, "");
-        if (!detectedVersion && rel.endsWith(".html")) detectedVersion = rphubSrcExtractVersion(text);
-        seed += `${rel}:${text.length}:${rphubSrcShortHash(text.slice(0, 4096))}|`;
-        fetchedFiles.push({ path: rel, chars: text.length, url });
-        allChunks.push(...rphubSrcChunkText(rel, text));
+        try {
+          const { text, url, etag } = await rphubSrcFetchWithMirror(repo, branch, rel);
+          totalChars += text.length;
+          if (!primaryEtag && etag) primaryEtag = String(etag).replace(/^W\//i, "").replace(/"/g, "");
+          if (!detectedVersion) detectedVersion = rphubSrcExtractVersion(text);
+          seed += `${rel}:${text.length}:${rphubSrcShortHash(text.slice(0, 4096))}|`;
+          fetchedFiles.push({ path: rel, chars: text.length, url });
+          allChunks.push(...rphubSrcChunkText(rel, text));
+        } catch (err) {
+          lastErr = err;
+          skippedFiles.push({ path: rel, error: String(err?.message || err) });
+        }
       }
+      if (!fetchedFiles.length) throw lastErr || new Error("Failed to sync any RP-Hub source file");
       const sha = rphubSrcShortHash(seed);
       let githubSha = "";
       if (!primaryEtag) {
@@ -109,7 +134,7 @@ export function createRphubSourceIndex({ kv }) {
       }
       await kv.set(RPHUB_SRC_KV_NS, "meta", { repo, branch, sha, remoteTag: primaryEtag || sha, githubSha, version: detectedVersion, updatedAt: Date.now(), files: fetchedFiles, totalChars });
       await kv.set(RPHUB_SRC_KV_NS, "chunks", allChunks);
-      return { ok: true, sha, shortSha: sha.slice(0, 8), version: detectedVersion, fileCount: fetchedFiles.length, chunkCount: allChunks.length, totalChars };
+      return { ok: true, sha, shortSha: sha.slice(0, 8), version: detectedVersion, fileCount: fetchedFiles.length, skippedFiles, chunkCount: allChunks.length, totalChars };
     }); },
     importLocal(filename, rawText) { return withWriteLock(async () => {
       const name = String(filename || "local-rphub.html").trim(), text = String(rawText || "");

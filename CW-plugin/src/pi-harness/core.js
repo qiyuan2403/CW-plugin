@@ -33,11 +33,12 @@ const PI_OPENAI_TOOLS = [
           type: "object",
           properties: {
             op: P.str("操作名", ["ls", "cat", "grep", "verify", "sim", "render", "stack", "skill", "docs_list", "doc_read", "global_read", "test_regex", "session_prose", "playtest"]),
-            target: P.str("目标（card/wi/rx/ui/field/worldbook/regex/depth_prompt/global_agents 或 playtest 的 summary/floor）"),
+            target: P.str("目标（card/wi/rx/ui/ui_template/field/worldbook/regex/depth_prompt/global_agents 或 playtest 的 summary/floor）"),
             field: P.str("字段名、文档名，或 playtest 的读取范围(prose/think/both)"),
             query: P.str("搜索词或正则"),
-            scope: P.str("检索范围", ["card", "refs", "rphub"]),
+            scope: P.str("检索范围", ["card", "refs", "rphub", "ui_template", "uiTemplates"]),
             useRegex: P.bool("是否按正则匹配"),
+            id: P.str("UI模板或条目 ID"),
             index: P.int("0-based 索引"),
             indices: { type: "array", items: { type: "integer" } },
             keyword: P.str("世界书关键词"),
@@ -72,17 +73,35 @@ const PI_OPENAI_TOOLS = [
         items: {
           type: "object",
           properties: {
-            type: P.str("补丁类型", ["field", "depth_prompt", "worldbook", "regex"]),
-            field: P.str("字段名（支持文本字段、alternate_greetings、tags）"),
+            type: P.str("补丁类型", ["field", "depth_prompt", "worldbook", "regex", "ui_template"]),
+            field: P.str("字段名（支持文本字段、alternate_greetings、tags，或 ui_template 的 htmlTemplate/cssTemplate/jsTemplate）"),
             find: P.str("查找片段"), replace: P.str("替换文本"), value: P.str("整字段覆盖值"),
+            allowShrink: P.bool("仅当用户明确要求大幅删减长文本时设为 true"),
             values: { type: "array", items: { type: "string" }, description: "用于 alternate_greetings 或 tags 数组" },
-            action: P.str("集合操作", ["add", "update", "delete"]),
-            uid: P.str("世界书/正则稳定 UID（推荐）"), index: P.int("0-based 下标（无 uid 时回退）"),
-            entry: { type: "object" }, script: { type: "object" },
+            action: P.str("集合操作", ["add", "update", "delete", "remove"]),
+            uid: P.str("世界书/正则/UI模板稳定 UID（推荐）"), id: P.str("UI模板稳定 ID"), name: P.str("UI模板名称"), index: P.int("0-based 下标（无 uid/id 时回退）"),
             comment: P.str(), keys: { type: "array", items: { type: "string" } },
             keysecondary: { type: "array", items: { type: "string" } },
             content: P.str(), enabled: P.bool(), constant: P.bool(), selective: P.bool(),
-            position: P.str("世界书位置", ["before_char", "after_char", "at_depth", "system_top", "global_note", "user_top", "assistant_top"]),
+            position: P.str("世界书位置或UI模板位置", ["before_char", "after_char", "at_depth", "system_top", "global_note", "user_top", "assistant_top", "top", "bottom"]),
+            placement: P.str("UI模板展示位置", ["top", "bottom"]),
+            htmlTemplate: P.str("UI模板 HTML"), html: P.str("UI模板 HTML 别名"),
+            cssTemplate: P.str("UI模板 CSS"), css: P.str("UI模板 CSS 别名"),
+            jsTemplate: P.str("UI模板 JS"), js: P.str("UI模板 JS 别名"),
+            initialVariableState: P.str("UI模板初始变量 JSON 字符串（支持任意自定义字段，例如 '{\"affection\":20,\"gold\":150,\"bag\":[\"旧车票\"]}'）"),
+            variables: P.str("UI模板初始变量 JSON 字符串别名"),
+            variableSchema: {
+              type: "array",
+              description: "UI模板变量 Schema",
+              items: {
+                type: "object",
+                properties: {
+                  key: P.str("变量键名"),
+                  label: P.str("显示名称"),
+                  type: P.str("字段类型"),
+                },
+              },
+            },
             order: P.int("排序权重（各条不重复）"), depth: P.int("注入深度（at_depth 常用 1-3）"),
             scanDepth: P.int("扫描对话轮数（建议 3）"), probability: P.int("触发概率 0-100"),
             useRegex: P.bool(), preventRecursion: P.bool("常驻条目必设为 true 防连带误触发"), excludeRecursion: P.bool(),
@@ -153,6 +172,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
     activeModel: "", modelList: [],
     modelMeta: { contextWindow: 128000, maxTokens: 0, vision: false, reasoning: false, source: "default" },
     skillCatalogBlock: "",
+    pinnedSkills: [],
     piSettingsOpen: false, piSessionsOpen: false, skillComposerOpen: false,
     showThinking: false, branchPopOpen: false, chatAgentsOpen: false,
     steeringQueue: [], followupQueue: [],
@@ -163,9 +183,12 @@ function createProductionIdealCore(ctx, hooks = {}) {
     lastIsDesktop: typeof window !== "undefined" ? window.innerWidth >= 860 : true,
     aiMutating: false, recentTools: [],
     approvalMode: "auto-edit", verifyProfile: "rphub", toolExecutionMode: "parallel", queueMode: "all",
-    planSteps: [], planCollapsed: false, pendingAsk: null, askDraft: {}, pendingBranchSync: null,
+    planSteps: [], planCollapsed: false, capsulesOpen: false, pendingAsk: null, askDraft: {}, pendingBranchSync: null,
     slashMenuOpen: false, slashMenuIdx: 0, atMenuOpen: false, atMenuIdx: 0, nativeToolsUnsupported: false,
+    unsupportedNativeToolModels: new Set(),
+    pacingMode: "direct",
     agentHudOpen: false, playPresetBarOpen: false, playExpandedThink: new Set(), playExpandedHits: new Set(), playInputDraft: "",
+    playPendingInteraction: "", playPersonaOpen: false, playEditingFloor: null, playEditingText: "",
   };
 
   const playtest = createRphubPlaytestEngine({
@@ -177,6 +200,14 @@ function createProductionIdealCore(ctx, hooks = {}) {
   const getCardStaged = (cid = state.cardId) => (cid ? (state.stagedByCard[cid] ||= []) : []);
   const setCardStaged = (list, cid = state.cardId) => { if (cid) state.stagedByCard[cid] = list; };
   const getCardDeltas = (cid = state.cardId) => (cid ? (state.humanDeltasByCard[cid] ||= []) : []);
+  const togglePinnedSkill = (skillName) => {
+    const clean = String(skillName || "").trim();
+    if (!clean) return [...state.pinnedSkills];
+    const idx = state.pinnedSkills.indexOf(clean);
+    if (idx >= 0) state.pinnedSkills.splice(idx, 1);
+    else state.pinnedSkills.push(clean);
+    return [...state.pinnedSkills];
+  };
   const isVisionActive = () => (state.visionUserOverride !== null ? Boolean(state.visionUserOverride) : (Boolean(state.visionEnabled) || Boolean(state.modelMeta?.vision)));
   const recordToolActivity = (toolName, summary, status = "完成") => {
     state.recentTools.unshift({ toolName, summary, status, at: Date.now() });
@@ -235,7 +266,35 @@ function createProductionIdealCore(ctx, hooks = {}) {
     ].filter(Boolean).join("\n\n");
   }
 
-  function buildSystemPrompt(runCtx = null) {
+  const NATIVE_TOOLS_UNSUPPORTED_RE = /(?:tool|function)[s_ -]*(?:call|calling|use|choice)?[^.\n]{0,40}(?:not support|unsupport|unrecognized|invalid|unknown|disallow)|unknown field[^.\n]{0,25}(?:tools|tool_choice)/i;
+
+  const FALLBACK_TOOL_ENVELOPE_SPEC = [
+    "",
+    "[非原生工具调用协议]",
+    "当前模型不支持原生 tool_calls。需要调用工具时，请仅输出单段 JSON 对象（不要包裹多余文字）：",
+    '{"tool":"batch_read|stage_patch|workspace_act","args":{...}}',
+    "可用工具参数摘要：",
+    '- batch_read: {"ops":[{"op":"ls|cat|grep|verify|sim|render|stack|skill|docs_list|doc_read|global_read|test_regex|session_prose|playtest","target?":"...","field?":"...","query?":"...","index?":0,"name?":"...","text?":"..."}]}',
+    '- stage_patch: {"patches":[{"type":"field|depth_prompt|worldbook|regex|ui_template","action?":"add|update|remove","field?":"...","find?":"...","replace?":"...","value?":"...","uid?":"...","id?":"...","name?":"...","index?":0,"comment?":"...","keys?":[],"content?":"...","findRegex?":"...","replaceString?":"...","htmlTemplate?":"...","cssTemplate?":"...","jsTemplate?":"...","initialVariableState?":{}}]}',
+    '- workspace_act: {"op":"update_plan|ask_user|write_project_doc|write_global_resource|rollback_snapshot|playtest_probe"}',
+    "工具完成后直接以普通中文回复用户。",
+  ].join("\n");
+
+  function getNativeToolModelKey(cfg = null) {
+    const base = String(cfg?.baseUrl || "").trim();
+    const model = String(cfg?.model || state.activeModel || "").trim();
+    return `${base}::${model}`;
+  }
+
+  function isNativeToolsUnsupported(cfg = null) {
+    return state.nativeToolsUnsupported === true || state.unsupportedNativeToolModels.has(getNativeToolModelKey(cfg));
+  }
+
+  function markNativeToolsUnsupported(cfg = null) {
+    state.unsupportedNativeToolModels.add(getNativeToolModelKey(cfg));
+  }
+
+  function buildSystemPrompt(runCtx = null, opts = null) {
     const agentsText = getEffectiveAgentsText();
     const agentsBlock = agentsText ? `\n\n[AGENTS.md]\n${agentsText}` : "";
     const skillsBlock = state.skillCatalogBlock ? `\n\n<available_skills>\n（按需通过 batch_read({ ops: [{ op: "skill", name }] }) 加载完整指令）\n${state.skillCatalogBlock}\n</available_skills>` : "";
@@ -247,19 +306,35 @@ function createProductionIdealCore(ctx, hooks = {}) {
       plan: "执行策略=plan（只读规划，禁止写入）。",
       suggest: "执行策略=suggest（改卡经 stage_patch 暂存，用户审阅后写入）。",
     }[activeMode] || "执行策略=auto-edit（项目内静默读写，改卡前自动留快照；跨项目或全局读写需用户永久授权）。";
-    return [
+    const basePrompt = [
       "你是嵌入「角色卡工坊」的做卡 Agent。",
       scopeLine,
       modeRule,
       "工作方式：只读探测/检索/校验/仿真/渲染/技能加载统一用 batch_read（一次可串联 1–8 项操作）；改卡统一用 stage_patch（世界书与正则优先携带 uid 字段以防下标漂移）；计划更新、项目文档写入、全局写入与回滚用 workspace_act。需要工具时直接发起 tool_calls，完成后直接回复用户。",
     ].join("\n") + agentsBlock + skillsBlock;
+    const useFallback = opts && typeof opts.fallbackTools === "boolean"
+      ? opts.fallbackTools
+      : isNativeToolsUnsupported(opts?.aiConfig || null);
+    return useFallback ? `${basePrompt}${FALLBACK_TOOL_ENVELOPE_SPEC}` : basePrompt;
   }
 
-  function getContextMessagesFromPath(path) {
+  function getContextMessagesFromPath(path, { useNativeTools = null } = {}) {
     let startIdx = 0;
     for (let i = path.length - 1; i >= 0; i--) if (path[i].role === "compact") { startIdx = i; break; }
-    const msgs = [], useNative = !state.nativeToolsUnsupported;
+    const msgs = [], useNative = useNativeTools !== null ? Boolean(useNativeTools) : !isNativeToolsUnsupported();
+    let pendingImages = [];
+    const flushPendingImages = () => {
+      if (!pendingImages.length) return;
+      const parts = [];
+      for (const item of pendingImages) {
+        parts.push({ type: "text", text: `[${item.toolName || "tool"} 渲染截图]` });
+        parts.push({ type: "image_url", image_url: { url: item.imgUrl } });
+      }
+      msgs.push({ role: "user", content: parts });
+      pendingImages = [];
+    };
     for (const n of path.slice(startIdx)) {
+      if (n.role !== "tool") flushPendingImages();
       if (n.role === "compact") {
         msgs.push({ role: "user", content: `[历史对话压缩摘要]\n${n.text}` });
         if (Array.isArray(n.tailTurns) && n.tailTurns.length) {
@@ -272,7 +347,21 @@ function createProductionIdealCore(ctx, hooks = {}) {
       else if (n.role === "user") msgs.push({ role: "user", content: n.llmContent || n.text });
       else if (n.role === "assistant") {
         if (useNative && Array.isArray(n.nativeToolCalls) && n.nativeToolCalls.length) {
-          msgs.push({ role: "assistant", content: n.text || null, tool_calls: n.nativeToolCalls.map((tc) => ({ id: tc.id, type: "function", function: { name: tc.name, arguments: typeof tc.rawArguments === "string" ? tc.rawArguments : JSON.stringify(tc.args || {}) } })) });
+          const msgObj = {
+            role: "assistant",
+            content: n.text || null,
+            tool_calls: n.nativeToolCalls.map((tc) => ({
+              id: tc.id,
+              type: "function",
+              function: { name: tc.name, arguments: typeof tc.rawArguments === "string" ? tc.rawArguments : JSON.stringify(tc.args || {}) },
+              ...(tc.extra_content !== undefined ? { extra_content: tc.extra_content } : {}),
+              ...(tc.thought_signature !== undefined ? { thought_signature: tc.thought_signature } : {}),
+            })),
+          };
+          if (n.hasNativeReasoning || n.nativeThink) {
+            msgObj.reasoning_content = String(n.nativeThink || n.think || "");
+          }
+          msgs.push(msgObj);
         } else msgs.push({ role: "assistant", content: n.rawJson || n.text || "" });
       } else if (n.role === "coedit") msgs.push({ role: "user", content: `[人机共编同步] ${n.text}` });
       else if (n.role === "tool") {
@@ -281,12 +370,14 @@ function createProductionIdealCore(ctx, hooks = {}) {
         const imgUrl = isVisionActive() && shotObj ? shotObj.dataUrl : (n.wireImageUrl || null);
         if (useNative && n.toolCallId) {
           msgs.push({ role: "tool", tool_call_id: n.toolCallId, content: body });
-          if (imgUrl) msgs.push({ role: "user", content: [{ type: "text", text: `[${n.toolName || "tool"} 渲染截图]` }, { type: "image_url", image_url: { url: imgUrl } }] });
+          if (imgUrl) pendingImages.push({ toolName: n.toolName, imgUrl });
         } else {
+          flushPendingImages();
           msgs.push(imgUrl ? { role: "user", content: [{ type: "text", text: `[工具 ${n.toolName || ""} 返回]\n${body}` }, { type: "image_url", image_url: { url: imgUrl } }] } : { role: "user", content: `[工具 ${n.toolName || ""} 返回]\n${body}` });
         }
       }
     }
+    flushPendingImages();
     return msgs;
   }
 
@@ -303,7 +394,10 @@ function createProductionIdealCore(ctx, hooks = {}) {
     return { llmContent: pruneForLlm(JSON.stringify(result), maxLen), uiDetails: result };
   }
 
-  function computeBranchCacheStats(path) {
+  function computeBranchCacheStats(pathOrSessionId) {
+    const path = typeof pathOrSessionId === "string"
+      ? store.getActivePath(pathOrSessionId)
+      : (Array.isArray(pathOrSessionId) ? pathOrSessionId : store.getActivePath());
     let prev = null, totalPrompt = 0, totalCached = 0, missedTokens = 0, missCount = 0, reported = false;
     for (const n of path) {
       if (n.role === "compact") { prev = null; continue; }
@@ -321,7 +415,8 @@ function createProductionIdealCore(ctx, hooks = {}) {
         prev = { promptTok, reported: reported || hasSig };
       }
     }
-    return { reported, totalPrompt, totalCached, missedTokens, missCount, hitRatePct: totalPrompt > 0 ? Math.round((totalCached / totalPrompt) * 100) : 0 };
+    const hitRatePct = totalPrompt > 0 ? Math.round((totalCached / totalPrompt) * 100) : 0;
+    return { reported, totalPrompt, totalCached, cacheRead: totalCached, missedTokens, missCount, hitRatePct, hitPct: hitRatePct };
   }
 
   // A1: Extract readTargets from BOTH legacy read_slice AND unified batch_read!
@@ -484,16 +579,92 @@ function createProductionIdealCore(ctx, hooks = {}) {
     };
   }
 
+  function findUiTemplateIndex(list, { id, uid: targetUid, name, index } = {}) {
+    if (!Array.isArray(list)) return -1;
+    const idNeedle = String(id ?? targetUid ?? "").trim();
+    if (idNeedle) {
+      const hit = list.findIndex((u) => u && (String(u.id ?? "") === idNeedle || String(u.uid ?? "") === idNeedle));
+      if (hit >= 0) return hit;
+    }
+    const nameNeedle = String(name ?? "").trim().toLowerCase();
+    if (nameNeedle) {
+      const hit = list.findIndex((u) => u && String(u.name ?? "").trim().toLowerCase() === nameNeedle);
+      if (hit >= 0) return hit;
+    }
+    if (index !== undefined && index !== null && Number.isInteger(Number(index)) && Number(index) >= 0 && Number(index) < list.length) {
+      return Number(index);
+    }
+    return -1;
+  }
+
+  function normalizePatchedUiTemplate(prev = {}, src = {}, fallbackId = null) {
+    const isDict = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+    const stripFence = (val) => {
+      const t = String(val || "").trim();
+      const m = t.match(/^```[a-zA-Z0-9_-]*\s*\n?([\s\S]*?)\s*```$/);
+      return (m ? m[1] : t).trim();
+    };
+    const rawPos = src.placement ?? src.position ?? prev.placement ?? prev.position ?? "bottom";
+    const placement = rawPos === "top" ? "top" : "bottom";
+    const parseDict = (v) => {
+      if (isDict(v)) return structuredClone(v);
+      if (typeof v === "string") {
+        const s = stripFence(v);
+        if (s.startsWith("{")) {
+          try { const p = JSON.parse(s); if (isDict(p)) return p; } catch {}
+        }
+      }
+      return null;
+    };
+    const initVars = parseDict(src.initialVariableState)
+      || parseDict(src.variables)
+      || parseDict(src.variableState)
+      || parseDict(prev.initialVariableState)
+      || parseDict(prev.variables)
+      || {};
+    const htmlRaw = src.htmlTemplate !== undefined ? src.htmlTemplate
+      : src.html !== undefined ? src.html
+      : (typeof src.template === "string" ? src.template : (prev.htmlTemplate ?? prev.html ?? ""));
+    const cssRaw = src.cssTemplate !== undefined ? src.cssTemplate
+      : src.css !== undefined ? src.css
+      : (prev.cssTemplate ?? prev.css ?? "");
+    const jsRaw = src.jsTemplate !== undefined ? src.jsTemplate
+      : (typeof src.script === "string" ? src.script
+        : src.js !== undefined ? src.js
+        : (prev.jsTemplate ?? (typeof prev.script === "string" ? prev.script : "") ?? prev.js ?? ""));
+    const cssTemplate = stripFence(cssRaw);
+    const jsTemplate = stripFence(jsRaw);
+    const resolvedId = String(src.id ?? src.uid ?? prev.id ?? fallbackId ?? uid("ui"));
+    const orderNum = src.order !== undefined && Number.isFinite(Number(src.order)) ? Number(src.order) : (Number.isFinite(Number(prev.order)) ? Number(prev.order) : 100);
+    return {
+      ...prev,
+      id: resolvedId,
+      name: String(src.name ?? prev.name ?? "UI模板"),
+      enabled: src.enabled !== undefined ? Boolean(src.enabled) : (src.disabled !== undefined ? !src.disabled : (prev.enabled !== false)),
+      scope: src.scope === "global" ? "global" : (prev.scope === "global" ? "global" : "character"),
+      order: orderNum,
+      placement,
+      htmlTemplate: stripFence(htmlRaw),
+      ...(cssTemplate ? { cssTemplate } : {}),
+      ...(jsTemplate ? { jsTemplate } : {}),
+      initialVariableState: initVars,
+      variableState: isDict(src.variableState) ? structuredClone(src.variableState) : (isDict(prev.variableState) ? structuredClone(prev.variableState) : structuredClone(initVars)),
+      variableSchema: src.variableSchema ?? src.schema ?? prev.variableSchema ?? Object.keys(initVars).map((k) => ({ key: k, label: k, type: "text" })),
+      updateMode: src.updateMode || prev.updateMode || "merge",
+    };
+  }
+
   function applyPatchListToCardData(baseData, picked) {
     const nextData = structuredClone(baseData || {});
-    const wbDeleteIdxs = new Set(), rxDeleteIdxs = new Set();
+    const wbDeleteIdxs = new Set(), rxDeleteIdxs = new Set(), uiDeleteIdxs = new Set();
     if (!Array.isArray(nextData.regexScripts)) nextData.regexScripts = [];
     if (!Array.isArray(nextData.worldInfo)) nextData.worldInfo = [];
+    if (!Array.isArray(nextData.uiTemplates)) nextData.uiTemplates = [];
     for (const p of picked) {
       if (p.type === "depth_prompt" && p.depthPrompt) nextData.depth_prompt = p.depthPrompt;
       else if (p.type === "worldbook") {
         const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.worldInfo, { uid: p.wbUid, index: p.wbIndex });
-        if (p.action === "delete" && resolvedIdx >= 0) wbDeleteIdxs.add(resolvedIdx);
+        if ((p.action === "delete" || p.action === "remove") && resolvedIdx >= 0) wbDeleteIdxs.add(resolvedIdx);
         else if (resolvedIdx >= 0) {
           nextData.worldInfo[resolvedIdx] = p.wbObj
             ? normalizePatchedWorldbook(nextData.worldInfo[resolvedIdx], p.wbObj, nextData.worldInfo[resolvedIdx].order ?? 10, p.wbUid)
@@ -514,13 +685,27 @@ function createProductionIdealCore(ctx, hooks = {}) {
         }
       } else if (p.type === "regex") {
         const resolvedIdx = p.action === "add" ? -1 : findEntryIndex(nextData.regexScripts, { uid: p.rxUid, index: p.rxIndex }, "rx");
-        if (p.action === "delete" && resolvedIdx >= 0) rxDeleteIdxs.add(resolvedIdx);
+        if ((p.action === "delete" || p.action === "remove") && resolvedIdx >= 0) rxDeleteIdxs.add(resolvedIdx);
         else if (resolvedIdx >= 0) Object.assign(nextData.regexScripts[resolvedIdx], p.rxObj);
         else if (p.rxObj) {
           const sName = String(p.rxObj.scriptName || p.rxObj.name || "").trim();
           const dupRx = sName ? nextData.regexScripts.findIndex((r, i) => !rxDeleteIdxs.has(i) && String(r?.scriptName || r?.name || "").trim() === sName) : -1;
           if (dupRx >= 0) Object.assign(nextData.regexScripts[dupRx], p.rxObj);
           else nextData.regexScripts.push({ id: p.rxUid || uid("rx"), placement: [2], ...p.rxObj });
+        }
+      } else if (p.type === "ui_template") {
+        const resolvedIdx = p.action === "add" ? -1 : findUiTemplateIndex(nextData.uiTemplates, { id: p.uiId, name: p.uiName, index: p.uiIndex });
+        if ((p.action === "delete" || p.action === "remove") && resolvedIdx >= 0) uiDeleteIdxs.add(resolvedIdx);
+        else if (resolvedIdx >= 0 && p.uiObj) {
+          nextData.uiTemplates[resolvedIdx] = normalizePatchedUiTemplate(nextData.uiTemplates[resolvedIdx], p.uiObj, nextData.uiTemplates[resolvedIdx].id);
+        } else if (p.uiObj) {
+          const built = normalizePatchedUiTemplate({}, p.uiObj, p.uiId);
+          const dupIdx = nextData.uiTemplates.findIndex((u, i) => !uiDeleteIdxs.has(i) && (
+            (built.id && String(u?.id || "") === built.id) ||
+            (built.name && String(u?.name || "").trim().toLowerCase() === built.name.trim().toLowerCase())
+          ));
+          if (dupIdx >= 0) nextData.uiTemplates[dupIdx] = normalizePatchedUiTemplate(nextData.uiTemplates[dupIdx], built, nextData.uiTemplates[dupIdx].id);
+          else nextData.uiTemplates.push(built);
         }
       } else if (p.type === "array_field" && (p.field === "alternate_greetings" || p.field === "tags")) {
         nextData[p.field] = Array.isArray(p.values) ? p.values.slice() : [];
@@ -531,6 +716,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
     }
     if (wbDeleteIdxs.size) nextData.worldInfo = nextData.worldInfo.filter((_, i) => !wbDeleteIdxs.has(i));
     if (rxDeleteIdxs.size) nextData.regexScripts = nextData.regexScripts.filter((_, i) => !rxDeleteIdxs.has(i));
+    if (uiDeleteIdxs.size) nextData.uiTemplates = nextData.uiTemplates.filter((_, i) => !uiDeleteIdxs.has(i));
     return nextData;
   }
 
@@ -546,13 +732,14 @@ function createProductionIdealCore(ctx, hooks = {}) {
         regexCount: rx.length,
         regexIndex: rx.map((r, i) => ({ index: i, uid: ensureStableUid(r, "rx"), scriptName: r.scriptName || r.name || `正则 #${i + 1}`, disabled: !!r.disabled, markdownOnly: !!r.markdownOnly, promptOnly: !!r.promptOnly })),
         uiTemplateCount: ui.length,
-        uiIndex: ui.map((u, i) => ({ index: i, name: u.name || `模板 #${i + 1}`, enabled: u.enabled !== false })),
+        uiIndex: ui.map((u, i) => ({ index: i, id: u.id || ensureStableUid(u, "ui", i), name: u.name || `模板 #${i + 1}`, enabled: u.enabled !== false, placement: u.placement || "bottom", order: u.order ?? 100, hasCss: Boolean(u.cssTemplate || u.css), hasJs: Boolean(u.jsTemplate || u.script) })),
       };
     }),
 
-    read_slice: withScopedCard(async (card, { target = "field", field = "description", index = 0, indices = null, keyword = "", offset = 0, limit = 2400 } = {}) => {
+    read_slice: withScopedCard(async (card, { target = "field", scope = "", field = "description", id = "", name = "", index = undefined, indices = null, keyword = "", offset = 0, limit = 2400 } = {}) => {
       const lim = Math.min(8000, Math.max(100, Number(limit) || 2400)), start = Math.max(0, Number(offset) || 0);
-      if (target === "worldbook") {
+      const normTarget = (scope === "ui_template" || scope === "uiTemplates" || target === "ui_template" || target === "uiTemplates") ? "ui" : target;
+      if (normTarget === "worldbook") {
         const wi = Array.isArray(card.data.worldInfo) ? card.data.worldInfo : [];
         if (Array.isArray(indices) && indices.length) {
           const batch = indices.slice(0, 12).map((rawIdx) => { const i = Number(rawIdx), e = wi[i]; return e ? { index: i, uid: ensureStableUid(e, "wb"), comment: e.comment || e.name || "", keys: e.keys || [], enabled: e.enabled !== false, position: e.position, order: e.order, content: pruneForLlm(e.content || "", lim) } : { index: i, error: "OUT_OF_RANGE" }; });
@@ -564,25 +751,46 @@ function createProductionIdealCore(ctx, hooks = {}) {
           recordToolActivity("worldbook.search", `检索「${keyword}」· 命中 ${matched.length} 条`);
           return { ok: true, target: "worldbook", keyword, count: matched.length, entries: matched.slice(0, 12).map((e) => ({ index: wi.findIndex((x) => x && ((e.uid != null && x.uid === e.uid) || (x.comment === e.comment && x.content === e.content))), uid: ensureStableUid(e, "wb"), comment: e.comment || e.name || "", keys: e.keys || [], enabled: e.enabled !== false, content: pruneForLlm(e.content || "", lim) })) };
         }
-        const e = wi[Number(index)];
-        if (!e) return { ok: false, error: `WORLDBOOK_INDEX_OUT_OF_RANGE: ${index}` };
-        recordToolActivity("worldbook.read", `读取条目 #${Number(index) + 1} (${e.comment || "未命名"})`);
-        return { ok: true, target: "worldbook", index: Number(index), uid: ensureStableUid(e, "wb"), comment: e.comment || e.name || "", keys: e.keys || [], keysecondary: e.keysecondary || [], enabled: e.enabled !== false, constant: !!e.constant, position: e.position, order: e.order, depth: e.depth ?? 0, scanDepth: e.scanDepth ?? 2, preventRecursion: !!e.preventRecursion, content: String(e.content || "").slice(start, start + lim) };
+        const wiIdx = index !== undefined && index !== null ? Number(index) : 0;
+        const e = wi[wiIdx];
+        if (!e) return { ok: false, error: `WORLDBOOK_INDEX_OUT_OF_RANGE: ${wiIdx}` };
+        recordToolActivity("worldbook.read", `读取条目 #${wiIdx + 1} (${e.comment || "未命名"})`);
+        return { ok: true, target: "worldbook", index: wiIdx, uid: ensureStableUid(e, "wb"), comment: e.comment || e.name || "", keys: e.keys || [], keysecondary: e.keysecondary || [], enabled: e.enabled !== false, constant: !!e.constant, position: e.position, order: e.order, depth: e.depth ?? 0, scanDepth: e.scanDepth ?? 2, preventRecursion: !!e.preventRecursion, content: String(e.content || "").slice(start, start + lim) };
       }
-      if (target === "regex") {
+      if (normTarget === "regex") {
         const rx = Array.isArray(card.data.regexScripts) ? card.data.regexScripts : [];
-        const idxs = Array.isArray(indices) && indices.length ? indices.slice(0, 12).map(Number) : [Number(index)];
+        const idxs = Array.isArray(indices) && indices.length ? indices.slice(0, 12).map(Number) : [index !== undefined && index !== null ? Number(index) : 0];
         const items = idxs.map((i) => rx[i] ? { index: i, uid: ensureStableUid(rx[i], "rx"), ...rx[i] } : { index: i, error: "REGEX_OUT_OF_RANGE" });
         recordToolActivity("regex.read", `读取 ${items.length} 条正则脚本`);
         return { ok: true, target: "regex", count: items.length, scripts: items };
       }
-      if (target === "ui") {
-        const ui = Array.isArray(card.data.uiTemplates) ? card.data.uiTemplates : [], u = ui[Number(index)];
+      if (normTarget === "ui") {
+        const ui = Array.isArray(card.data.uiTemplates) ? card.data.uiTemplates : [];
+        if (Array.isArray(indices) && indices.length) {
+          const batch = indices.slice(0, 12).map((rawIdx) => {
+            const i = Number(rawIdx), u = ui[i];
+            return u ? { index: i, id: u.id || ensureStableUid(u, "ui", i), ...u } : { index: i, error: "UI_INDEX_OUT_OF_RANGE" };
+          });
+          recordToolActivity("ui.read", `批量读取 ${batch.length} 条 UI 模板`);
+          return { ok: true, target: "ui", count: batch.length, templates: batch };
+        }
+        if (id || name) {
+          const hitIdx = findUiTemplateIndex(ui, { id, name });
+          if (hitIdx < 0) return { ok: false, error: `UI_TEMPLATE_NOT_FOUND: ${id || name}` };
+          const u = ui[hitIdx];
+          recordToolActivity("ui.read", `读取 UI 模板「${u.name || `#${hitIdx + 1}`}」`);
+          return { ok: true, target: "ui", index: hitIdx, id: u.id || ensureStableUid(u, "ui", hitIdx), template: u };
+        }
+        if (index === undefined || index === null) {
+          recordToolActivity("ui.read", `读取全部 ${ui.length} 条 UI 模板`);
+          return { ok: true, target: "ui", count: ui.length, templates: ui.map((u, i) => ({ index: i, id: u.id || ensureStableUid(u, "ui", i), ...u })) };
+        }
+        const uiIdx = Number(index), u = ui[uiIdx];
         if (!u) return { ok: false, error: `UI_INDEX_OUT_OF_RANGE: ${index}` };
-        recordToolActivity("ui.read", `读取 UI 模板 #${Number(index) + 1}`);
-        return { ok: true, target: "ui", index: Number(index), template: u };
+        recordToolActivity("ui.read", `读取 UI 模板 #${uiIdx + 1}`);
+        return { ok: true, target: "ui", index: uiIdx, id: u.id || ensureStableUid(u, "ui", uiIdx), template: u };
       }
-      if (target === "depth_prompt") { recordToolActivity("card.get", "读取 depth_prompt"); return { ok: true, target: "depth_prompt", depth_prompt: card.data.depth_prompt || { depth: 4, role: "system", prompt: "" } }; }
+      if (normTarget === "depth_prompt") { recordToolActivity("card.get", "读取 depth_prompt"); return { ok: true, target: "depth_prompt", depth_prompt: card.data.depth_prompt || { depth: 4, role: "system", prompt: "" } }; }
       const val = String(card.data[field] || "");
       recordToolActivity("card.get", `读取字段 ${fieldLabel(field)} (${val.length} 字)`);
       return { ok: true, target: "field", field, rev: card.rev, offset: start, totalChars: val.length, content: val.slice(start, start + lim) };
@@ -591,13 +799,26 @@ function createProductionIdealCore(ctx, hooks = {}) {
     stage_patch: withScopedCard((card, { patches = [] } = {}) => {
       const items = Array.isArray(patches) ? patches : [patches], stagedList = getCardStaged(card.id), batchId = uid("batch"), added = [], errors = [];
       const pushEntry = (e) => { stagedList.push(e); added.push(e); };
+      const checkLongTextShrinkGuard = (prevText, nextText, { isReplace = false, allowShrink = false } = {}) => {
+        const prevLen = String(prevText || "").length;
+        const nextLen = String(nextText || "").length;
+        if (prevLen < 1600 || allowShrink === true) return null;
+        const threshold = isReplace ? 0.75 : 0.8;
+        if (nextLen < prevLen * threshold) {
+          const pct = Math.round((nextLen / prevLen) * 100);
+          const minPct = Math.round(threshold * 100);
+          return `防洗稿保护：目标原长 ${prevLen} 字，修改后仅 ${nextLen} 字（保留率 ${pct}% < ${minPct}%）。禁止整段重写浓缩作者长文！请改用 find/replace 局部精修；若用户明确要求大幅删减，请显式传入 allowShrink: true`;
+        }
+        return null;
+      };
       for (const raw of items) {
         if (!raw || typeof raw !== "object") continue;
-        const pType = raw.type
-          || ((raw.findRegex !== undefined || raw.scriptName !== undefined || raw.script) ? "regex"
+        const pType = raw.type === "uiTemplates" ? "ui_template" : (raw.type
+          || ((raw.htmlTemplate !== undefined || raw.cssTemplate !== undefined || raw.jsTemplate !== undefined || (raw.template && typeof raw.template === "object")) ? "ui_template"
+            : (raw.findRegex !== undefined || raw.scriptName !== undefined || (raw.script && typeof raw.script === "object")) ? "regex"
             : (raw.keys !== undefined || raw.comment !== undefined || raw.entry) ? "worldbook"
             : (raw.prompt !== undefined && !raw.field) ? "depth_prompt"
-            : "field");
+            : "field"));
         if (pType === "depth_prompt") {
           const cur = card.data.depth_prompt || { depth: 4, role: "system", prompt: "" };
           const nextDp = { depth: raw.depth !== undefined ? Number(raw.depth) : (cur.depth ?? 4), role: raw.role || cur.role || "system", prompt: raw.prompt !== undefined ? String(raw.prompt) : String(cur.prompt || "") };
@@ -614,12 +835,36 @@ function createProductionIdealCore(ctx, hooks = {}) {
             continue;
           }
           const prevEntry = idx >= 0 && wi[idx] ? wi[idx] : {};
-          const resolvedUid = action === "add" ? (src.uid != null ? src.uid : uid("wb")) : (idx >= 0 ? ensureStableUid(wi[idx], "wb") : (targetUid ? String(targetUid) : uid("wb")));
+          const prevContent = idx >= 0 && wi[idx] ? String(wi[idx].content || "") : "";
+          const wbSrc = { ...src };
+          let wbUsedReplace = false;
+          if (action === "update" && idx >= 0 && wbSrc.find !== undefined && String(wbSrc.find).length > 0) {
+            const m = flexFind(prevContent, wbSrc.find);
+            if (m.ambiguous) {
+              const lineText = (m.lines || []).join("、");
+              errors.push({ field: `worldInfo[${idx}].content`, reason: "AMBIGUOUS_FIND", count: m.count, lines: m.lines, hint: `find 片段在目标世界书正文中匹配到 ${m.count} 处（第 ${lineText} 行），请补充前后上下文使其唯一` });
+              continue;
+            }
+            if (!m.ok) {
+              errors.push({ field: `worldInfo[${idx}].content`, reason: "FIND_NOT_FOUND", hint: "请先用 batch_read cat(target:'wi') 核对世界书正文片段" });
+              continue;
+            }
+            wbSrc.content = prevContent.replace(m.matched, () => String(wbSrc.replace ?? ""));
+            wbUsedReplace = true;
+          }
+          const resolvedUid = action === "add" ? (wbSrc.uid != null ? wbSrc.uid : uid("wb")) : (idx >= 0 ? ensureStableUid(wi[idx], "wb") : (targetUid ? String(targetUid) : uid("wb")));
           const nextOrder = (wi.length + added.filter((a) => a.type === "worldbook").length + 1) * 10;
-          const wbObj = normalizePatchedWorldbook(prevEntry, src, nextOrder, resolvedUid, true);
-          if (src.order === undefined && src.insertion_order === undefined && action === "add") delete wbObj.order; // let applyPatchListToCardData assign non-colliding ascending order
-          const before = idx >= 0 && wi[idx] ? String(wi[idx].content || "") : "", after = wbObj.content;
-          pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "worldbook", action, wbUid: String(resolvedUid), wbIndex: action === "add" ? -1 : idx, label: `世界书 · ${wbObj.comment}`, comment: wbObj.comment, keys: wbObj.keys, content: after, enabled: wbObj.enabled, wbObj: { ...src, comment: wbObj.comment, keys: wbObj.keys, keysecondary: wbObj.keysecondary, content: after, enabled: wbObj.enabled, constant: wbObj.constant, position: wbObj.position, depth: wbObj.depth, scanDepth: wbObj.scanDepth, probability: wbObj.probability, preventRecursion: wbObj.preventRecursion, ...(src.order !== undefined || src.insertion_order !== undefined ? { order: wbObj.order } : {}) }, before, after, diff: myersLineDiff(before, after), selected: true });
+          const wbObj = normalizePatchedWorldbook(prevEntry, wbSrc, nextOrder, resolvedUid, true);
+          if (wbSrc.order === undefined && wbSrc.insertion_order === undefined && action === "add") delete wbObj.order; // let applyPatchListToCardData assign non-colliding ascending order
+          const before = prevContent, after = wbObj.content;
+          if (action === "update" && idx >= 0 && before !== after) {
+            const shrinkErr = checkLongTextShrinkGuard(before, after, { isReplace: wbUsedReplace, allowShrink: raw.allowShrink === true || wbSrc.allowShrink === true });
+            if (shrinkErr) {
+              errors.push({ field: `worldInfo[${idx}].content`, reason: "LONG_TEXT_SHRINK_GUARD", hint: shrinkErr });
+              continue;
+            }
+          }
+          pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "worldbook", action, wbUid: String(resolvedUid), wbIndex: action === "add" ? -1 : idx, label: `世界书 · ${wbObj.comment}`, comment: wbObj.comment, keys: wbObj.keys, content: after, enabled: wbObj.enabled, wbObj: { ...wbSrc, comment: wbObj.comment, keys: wbObj.keys, keysecondary: wbObj.keysecondary, content: after, enabled: wbObj.enabled, constant: wbObj.constant, position: wbObj.position, depth: wbObj.depth, scanDepth: wbObj.scanDepth, probability: wbObj.probability, preventRecursion: wbObj.preventRecursion, ...(wbSrc.order !== undefined || wbSrc.insertion_order !== undefined ? { order: wbObj.order } : {}) }, before, after, diff: myersLineDiff(before, after), selected: true });
         } else if (pType === "regex") {
           const rx = Array.isArray(card.data.regexScripts) ? card.data.regexScripts : [];
           const src = (raw.script && typeof raw.script === "object") ? { ...raw, ...raw.script } : (raw.entry && typeof raw.entry === "object") ? { ...raw, ...raw.entry } : raw;
@@ -660,6 +905,52 @@ function createProductionIdealCore(ctx, hooks = {}) {
           };
           const before = idx >= 0 ? `${cur.findRegex || ""}\n->\n${cur.replaceString || ""}` : "", after = `${nextRx.findRegex}\n->\n${nextRx.replaceString}`;
           pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "regex", action, rxUid: resolvedUid, rxIndex: action === "add" ? -1 : idx, label: `正则 · ${nextRx.scriptName}`, rxObj: nextRx, before, after, diff: myersLineDiff(before, after), selected: true });
+        } else if (pType === "ui_template") {
+          const uiList = Array.isArray(card.data.uiTemplates) ? card.data.uiTemplates : [];
+          const src = (raw.template && typeof raw.template === "object") ? { ...raw, ...raw.template } : (raw.entry && typeof raw.entry === "object") ? { ...raw, ...raw.entry } : raw;
+          const targetId = src.id ?? src.uid ?? raw.id ?? raw.uid ?? null;
+          const targetName = src.name ?? raw.name ?? null;
+          const idx = findUiTemplateIndex(uiList, { id: targetId, name: targetName, index: src.index ?? raw.index });
+          const action = String(raw.action || (idx >= 0 ? "update" : "add")).toLowerCase();
+          if (action === "delete" || action === "remove") {
+            if (idx < 0 || !uiList[idx]) { errors.push({ field: "uiTemplates", reason: "UI_TEMPLATE_TARGET_NOT_FOUND" }); continue; }
+            const cur = uiList[idx];
+            const before = `${cur.name || ""}\n${cur.htmlTemplate || ""}`;
+            pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "ui_template", action: "remove", uiId: cur.id || ensureStableUid(cur, "ui", idx), uiName: cur.name || "", uiIndex: idx, label: `删除 UI模板 · ${cur.name || "#" + (idx + 1)}`, before, after: "", diff: myersLineDiff(before, ""), selected: true });
+            continue;
+          }
+          const cur = idx >= 0 && uiList[idx] ? uiList[idx] : {};
+          const patchSrc = { ...src };
+          if (src.find !== undefined && String(src.find).length > 0) {
+            const explicitSub = String(raw.field || src.field || "").trim();
+            const subMap = {
+              html: "htmlTemplate", htmlTemplate: "htmlTemplate",
+              css: "cssTemplate", cssTemplate: "cssTemplate",
+              js: "jsTemplate", script: "jsTemplate", jsTemplate: "jsTemplate",
+            };
+            const candidates = subMap[explicitSub] ? [subMap[explicitSub]] : ["htmlTemplate", "cssTemplate", "jsTemplate"];
+            let matchedSub = null, matchRes = null;
+            for (const subKey of candidates) {
+              const curText = String(cur[subKey] || "");
+              const m = flexFind(curText, src.find);
+              if (m.ok || m.ambiguous) { matchedSub = subKey; matchRes = m; break; }
+            }
+            if (matchRes?.ambiguous) {
+              const lineText = (matchRes.lines || []).join("、");
+              errors.push({ field: `uiTemplates.${matchedSub}`, reason: "AMBIGUOUS_FIND", count: matchRes.count, lines: matchRes.lines, hint: `find 片段在目标字段中匹配到 ${matchRes.count} 处（第 ${lineText} 行），请补充前后上下文使其唯一` });
+              continue;
+            }
+            if (!matchRes?.ok || !matchedSub) {
+              errors.push({ field: "uiTemplates", reason: "FIND_NOT_FOUND", hint: "请先用 batch_read cat(target:'ui') 核对 UI 模板源码片段，或直接传入完整 htmlTemplate/cssTemplate/jsTemplate" });
+              continue;
+            }
+            patchSrc[matchedSub] = String(cur[matchedSub] || "").replace(matchRes.matched, () => String(src.replace ?? ""));
+          }
+          const resolvedId = action === "add" ? (targetId ? String(targetId) : uid("ui")) : (cur.id || (targetId ? String(targetId) : uid("ui")));
+          const nextUi = normalizePatchedUiTemplate(action === "add" ? {} : cur, patchSrc, resolvedId);
+          const before = idx >= 0 ? [cur.htmlTemplate || "", cur.cssTemplate || "", cur.jsTemplate || "", JSON.stringify(cur.initialVariableState || {})].filter(Boolean).join("\n---\n") : "";
+          const after = [nextUi.htmlTemplate || "", nextUi.cssTemplate || "", nextUi.jsTemplate || "", JSON.stringify(nextUi.initialVariableState || {})].filter(Boolean).join("\n---\n");
+          pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "ui_template", action, uiId: nextUi.id, uiName: nextUi.name, uiIndex: action === "add" ? -1 : idx, label: `UI模板 · ${nextUi.name}`, uiObj: nextUi, before, after, diff: myersLineDiff(before, after), selected: true });
         } else {
           const field = raw.field;
           if (field === "alternate_greetings" || field === "tags") {
@@ -673,11 +964,23 @@ function createProductionIdealCore(ctx, hooks = {}) {
           let after = before, mode = raw.mode || (raw.find !== undefined ? "replace" : "set"), matchedFind = raw.find;
           if (mode === "replace" && raw.find) {
             const m = flexFind(before, raw.find);
+            if (m.ambiguous) {
+              const lineText = (m.lines || []).join("、");
+              errors.push({ field, reason: "AMBIGUOUS_FIND", count: m.count, lines: m.lines, hint: `find 片段在目标字段中匹配到 ${m.count} 处（第 ${lineText} 行），请补充前后上下文使其唯一` });
+              continue;
+            }
             if (m.ok) { matchedFind = m.matched; after = before.replace(m.matched, () => String(raw.replace ?? "")); }
             else if (raw.value !== undefined) { mode = "set"; after = String(raw.value); }
             else { errors.push({ field, reason: "FIND_NOT_FOUND", hint: "请先用 batch_read cat 核对原文片段，或改用 value 覆盖" }); continue; }
           } else { mode = "set"; after = String(raw.value ?? raw.replace ?? ""); }
-          if (before !== after) pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "field", field, label: fieldLabel(field), mode, find: matchedFind, replace: raw.replace, value: after, before, after, diff: myersLineDiff(before, after), selected: true });
+          if (before !== after) {
+            const shrinkErr = checkLongTextShrinkGuard(before, after, { isReplace: mode === "replace", allowShrink: raw.allowShrink === true });
+            if (shrinkErr) {
+              errors.push({ field, reason: "LONG_TEXT_SHRINK_GUARD", hint: shrinkErr });
+              continue;
+            }
+            pushEntry({ id: uid("p"), batchId, cardId: card.id, type: "field", field, label: fieldLabel(field), mode, find: matchedFind, replace: raw.replace, value: after, before, after, diff: myersLineDiff(before, after), selected: true });
+          }
         }
       }
       let preApplyCheck = null;
@@ -691,7 +994,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
       const checkSuffix = preApplyCheck
         ? `（体检：常驻 Token ${preApplyCheck.alwaysActiveTokensDelta >= 0 ? "+" : ""}${preApplyCheck.alwaysActiveTokensDelta}${preApplyCheck.newCoreErrors.length ? `，新增 ${preApplyCheck.newCoreErrors.length} 项硬错误` : "，0 新增硬错误"}${preApplyCheck.unclosedTags.length ? `，未闭合标签 ${preApplyCheck.unclosedTags.join("/")}` : ""}）`
         : "";
-      return { ok: added.length > 0 || !errors.length, batchId, stagedCount: added.length, totalPending: stagedList.length, preApplyCheck, stagedItems: added.map((p) => ({ id: p.id, label: p.label, diff: p.diff, before: p.before, after: p.after })), errors, summary: added.length ? `已暂存 ${added.length} 项修改（当前共 ${stagedList.length} 项待确认）${checkSuffix}` : `未暂存任何修改：${errors.map((e) => `${e.field}:${e.reason}`).join("；") || "内容无变化"}` };
+      return { ok: added.length > 0 || !errors.length, batchId, stagedCount: added.length, totalPending: stagedList.length, preApplyCheck, stagedItems: added.map((p) => ({ id: p.id, label: p.label, diff: p.diff, before: p.before, after: p.after })), errors, summary: added.length ? `已暂存 ${added.length} 项修改（当前共 ${stagedList.length} 项待确认）${checkSuffix}` : `未暂存任何修改：${errors.map((e) => `${e.field}:${e.hint || e.reason}`).join("；") || "内容无变化"}` };
     }, { bypassCache: true }),
 
     apply_staged_patches: withScopedCard(async (card, { batchId, triggerAutoReplay = false } = {}, runCtx = null) => {
@@ -766,6 +1069,8 @@ function createProductionIdealCore(ctx, hooks = {}) {
         status: ["pending", "in_progress", "completed"].includes(s?.status) ? s.status : "pending",
       })).filter((s) => s.step);
       state.planSteps = normalized;
+      if (normalized.length > 0 && normalized.every((s) => s.status === "completed")) state.planCollapsed = true;
+      else if (normalized.some((s) => s.status !== "completed")) state.planCollapsed = false;
       const sid = runCtx?.sessionId || store.activeSessionId;
       const tree = store.getTree(sid);
       if (tree) { tree.planSteps = normalized.map((x) => ({ ...x })); store.scheduleHeadFlush(sid); }
@@ -871,6 +1176,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
       if (d.depth_prompt?.prompt) pushHit({ target: "depth_prompt", field: "depth_prompt" }, d.depth_prompt.prompt);
       (d.worldInfo || []).forEach((e, i) => pushHit({ target: "worldbook", index: i, uid: ensureStableUid(e, "wb"), comment: e?.comment || "", keys: e?.keys || [], position: e?.position || "" }, `${e?.comment || ""} | ${(e?.keys || []).join(", ")} | ${e?.content || ""}`));
       (d.regexScripts || []).forEach((s, i) => pushHit({ target: "regex", index: i, uid: ensureStableUid(s, "rx"), scriptName: s?.scriptName || "" }, `${s?.scriptName || ""} | ${s?.findRegex || ""} | ${s?.replaceString || ""}`));
+      (d.uiTemplates || []).forEach((u, i) => pushHit({ target: "ui", index: i, id: u?.id || ensureStableUid(u, "ui", i), name: u?.name || "" }, `${u?.name || ""} | ${u?.htmlTemplate || ""} | ${u?.cssTemplate || ""} | ${u?.jsTemplate || ""}`));
       recordToolActivity("card.search", `全卡检索「${ellipsize(q, 18)}」· ${hits.length} 处命中`);
       return { ok: true, query: q, totalHits: hits.length, truncated: hits.length >= limit, hits };
     }),
@@ -910,11 +1216,166 @@ function createProductionIdealCore(ctx, hooks = {}) {
       return { ok: true, summary: `共 ${stack.blockCount} 块（约 ${stack.totalApproxTokens} tokens，静态前缀占比 ${Math.round(stack.staticPrefixRatio * 100)}%${stack.cacheBustWarnings.length ? `，${stack.cacheBustWarnings.length} 处缓存破坏警告` : ""}）`, ...stack };
     }),
 
-    search_workspace_refs: async ({ query = "", maxHits = 8 } = {}) => {
-      if (typeof ctx.workspaces?.searchRefs !== "function") return { ok: false, error: "WORKSPACES_NOT_SUPPORTED" };
-      const res = await ctx.workspaces.searchRefs(String(query || ""), { maxHits: Math.max(1, Math.min(20, Number(maxHits) || 8)) });
-      recordToolActivity("workspace.search", `参考资料检索「${ellipsize(query, 16)}」· ${res.totalHits || 0} 命中`);
-      return { summary: `命名空间「${res.namespace || "默认"}」命中 ${res.totalHits || 0} 条参考片段`, ...res };
+    search_workspace_refs: async ({ query = "", maxHits = 8, useRegex = false } = {}, runCtx = null) => {
+      const q = String(query || "").trim();
+      if (!q) return { ok: false, error: "EMPTY_QUERY", hits: [] };
+      const lim = Math.max(1, Math.min(20, Number(maxHits) || 8));
+      const ns = (runCtx?.projectId && ctx.workspaces?.get ? await ctx.workspaces.get(runCtx.projectId) : null)
+        || (ctx.workspaces?.getActive ? await ctx.workspaces.getActive() : null);
+      const refs = Array.isArray(ns?.refs) ? ns.refs : [];
+
+      if (useRegex) {
+        let re;
+        try { re = new RegExp(q, "i"); } catch (e) { return { ok: false, error: `INVALID_REGEX: ${e.message}`, hits: [] }; }
+        const regexHits = [];
+        for (const ref of refs) {
+          if (regexHits.length >= lim) break;
+          const text = String(ref.content || "");
+          const m = re.exec(text);
+          if (m) {
+            regexHits.push({
+              refId: ref.id, name: ref.name, kind: ref.kind || "text", offset: m.index,
+              snippet: text.slice(Math.max(0, m.index - 80), Math.min(text.length, m.index + m[0].length + 220)),
+            });
+          }
+        }
+        recordToolActivity("workspace.search", `参考资料正则检索「${ellipsize(q, 16)}」· ${regexHits.length} 命中`);
+        return { ok: true, namespace: ns?.name || "默认", mode: "regex", totalHits: regexHits.length, hits: regexHits, summary: `命名空间「${ns?.name || "默认"}」正则命中 ${regexHits.length} 条参考片段` };
+      }
+
+      const tokenizeCjk = (text) => {
+        const s = String(text || "").toLowerCase(), toks = [];
+        for (const w of s.match(/[a-z0-9_]+/g) || []) toks.push(w);
+        for (const run of s.match(/[\u4e00-\u9fff]+/g) || []) {
+          for (let i = 0; i < run.length; i++) {
+            toks.push(run[i]);
+            if (i < run.length - 1) toks.push(run.slice(i, i + 2));
+          }
+        }
+        return toks;
+      };
+
+      // Build/reuse chunked BM25 index for active workspace refs (~600-char overlapping chunks)
+      const localHits = [];
+      if (refs.length) {
+        const sig = refs.map((r) => `${r.id}:${String(r.content || "").length}:${r.updatedAt || 0}`).join("|");
+        if (!state._refBm25Cache || state._refBm25Cache.sig !== sig) {
+          const chunks = [], df = new Map(), postings = new Map();
+          const CHUNK = 600, STEP = 500;
+          for (const ref of refs) {
+            const text = String(ref.content || "");
+            if (!text.trim()) continue;
+            for (let off = 0; off < text.length; off += STEP) {
+              const slice = text.slice(off, off + CHUNK);
+              const idx = chunks.length;
+              const toks = tokenizeCjk(slice);
+              const tf = new Map();
+              for (const t of toks) tf.set(t, (tf.get(t) || 0) + 1);
+              for (const [t, f] of tf) {
+                df.set(t, (df.get(t) || 0) + 1);
+                let arr = postings.get(t);
+                if (!arr) { arr = []; postings.set(t, arr); }
+                arr.push(idx, f);
+              }
+              chunks.push({ refId: ref.id, name: ref.name, kind: ref.kind || "text", offset: off, text: slice, len: toks.length || 1 });
+              if (off + CHUNK >= text.length) break;
+            }
+          }
+          const avgDl = chunks.length ? chunks.reduce((s, c) => s + c.len, 0) / chunks.length : 1;
+          state._refBm25Cache = { sig, chunks, df, postings, avgDl };
+        }
+        const { chunks, df, postings, avgDl } = state._refBm25Cache;
+        const N = chunks.length;
+        const qToks = tokenizeCjk(q);
+        if (N && qToks.length) {
+          const scores = new Float32Array(N);
+          const qLow = q.toLowerCase();
+          for (const qt of qToks) {
+            const list = postings.get(qt);
+            if (!list) continue;
+            const dFreq = df.get(qt) || 1;
+            const idf = Math.log(1 + (N - dFreq + 0.5) / (dFreq + 0.5));
+            const weight = qt.length >= 2 ? 1.5 : 0.6;
+            for (let p = 0; p < list.length; p += 2) {
+              const ci = list[p], f = list[p + 1];
+              scores[ci] += weight * idf * ((f * 2.2) / (f + 1.2 * (0.25 + 0.75 * (chunks[ci].len / avgDl))));
+            }
+          }
+          const order = [];
+          for (let i = 0; i < N; i++) {
+            if (scores[i] > 0) {
+              if (chunks[i].text.toLowerCase().includes(qLow)) scores[i] *= 1.35;
+              order.push(i);
+            }
+          }
+          order.sort((a, b) => scores[b] - scores[a]);
+          for (const ci of order.slice(0, lim * 2)) {
+            const c = chunks[ci];
+            localHits.push({ refId: c.refId, name: c.name, kind: c.kind, offset: c.offset, snippet: c.text, score: Number(scores[ci].toFixed(4)), source: "bm25" });
+          }
+        }
+      } else if (typeof ctx.workspaces?.searchRefs === "function") {
+        const res = await ctx.workspaces.searchRefs(q, { maxHits: lim });
+        if (Array.isArray(res?.hits)) localHits.push(...res.hits.map((h) => ({ ...h, source: "exact" })));
+      }
+
+      // Check CWVectorRagBridge (vector-db-plugin.js Int8 + BM25) and fuse via Reciprocal Rank Fusion (RRF)
+      const bridge = typeof globalThis !== "undefined" ? globalThis.CWVectorRagBridge : null;
+      let bridgeHits = [];
+      if (bridge && typeof bridge.searchRefs === "function") {
+        try {
+          const bRes = await bridge.searchRefs(q, { maxHits: lim * 2, nsId: ns?.id || null });
+          if (Array.isArray(bRes?.hits)) bridgeHits = bRes.hits;
+        } catch {}
+      }
+
+      let finalHits = localHits.slice(0, lim);
+      let mode = "bm25";
+      if (bridgeHits.length) {
+        mode = "hybrid-rrf";
+        const fusedMap = new Map();
+        const addRanked = (list, srcTag) => {
+          list.forEach((h, rank) => {
+            const snippet = String(h.snippet || h.text || "");
+            const key = `${h.refId || h.name || h.title || ""}|${h.offset ?? snippet.slice(0, 48)}`;
+            const prev = fusedMap.get(key);
+            const rrfInc = 1 / (61 + rank);
+            if (prev) {
+              prev.rrfScore += rrfInc;
+              if (!prev.sources.includes(srcTag)) prev.sources.push(srcTag);
+              if (h.cosine != null) prev.cosine = h.cosine;
+            } else {
+              fusedMap.set(key, {
+                refId: h.refId || h.id || "",
+                name: h.name || h.title || "向量库片段",
+                kind: h.kind || h.sourceType || "ref",
+                offset: h.offset ?? 0,
+                snippet,
+                rrfScore: rrfInc,
+                bm25: h.bm25 ?? h.score ?? 0,
+                cosine: h.cosine ?? 0,
+                sources: [srcTag],
+              });
+            }
+          });
+        };
+        addRanked(bridgeHits, "vector-bridge");
+        addRanked(localHits, "bm25");
+        finalHits = [...fusedMap.values()]
+          .sort((a, b) => b.rrfScore - a.rrfScore)
+          .slice(0, lim)
+          .map((h) => ({ ...h, rrfScore: Number(h.rrfScore.toFixed(5)) }));
+      }
+
+      recordToolActivity("workspace.search", `参考资料${mode === "hybrid-rrf" ? "混合向量" : "BM25"}检索「${ellipsize(q, 16)}」· ${finalHits.length} 命中`);
+      return {
+        ok: true,
+        namespace: ns?.name || "默认",
+        mode,
+        totalHits: finalHits.length,
+        hits: finalHits,
+        summary: `命名空间「${ns?.name || "默认"}」(${mode}) 命中 ${finalHits.length} 条参考片段`,
+      };
     },
 
     search_rphub_source: async ({ query = "", maxHits = 6 } = {}) => {
@@ -1015,12 +1476,12 @@ function createProductionIdealCore(ctx, hooks = {}) {
           if (!full.ok) return { op, ...full };
           if (w === "wi" || w === "worldbook") return { op, ok: true, worldbookCount: full.worldbookCount, worldbookIndex: full.worldbookIndex };
           if (w === "rx" || w === "regex") return { op, ok: true, regexCount: full.regexCount, regexIndex: full.regexIndex };
-          if (w === "ui") return { op, ok: true, uiTemplateCount: full.uiTemplateCount, uiIndex: full.uiIndex };
+          if (w === "ui" || w === "ui_template" || w === "uitemplates") return { op, ok: true, uiTemplateCount: full.uiTemplateCount, uiIndex: full.uiIndex };
           return { op, ...full };
         }
         if (op === "cat") return { op, ...(await tools.read_slice(item, scopedCtx)) };
         if (op === "grep") {
-          if (item.scope === "refs") return { op, ...(await tools.search_workspace_refs(item)) };
+          if (item.scope === "refs") return { op, ...(await tools.search_workspace_refs(item, scopedCtx)) };
           if (item.scope === "rphub") return { op, ...(await tools.search_rphub_source(item)) };
           return { op, ...(await tools.search_card(item, scopedCtx)) };
         }
@@ -1102,7 +1563,18 @@ function createProductionIdealCore(ctx, hooks = {}) {
     const tailTurns = proseTurns.slice(-4).map((n) => ({ role: n.role, content: pruneForLlm(n.text, 1200) }));
     const tree = store.getTree(sid);
     if (tree) { tree.pinnedSystemPrompt = null; tree.lastSysDelta = null; }
-    const compactNode = store.appendNode(sid, { role: "compact", label: "compact", text: (notes.length ? `${summary || "已压缩历史上下文。"}\n\n[跨窗口保留]\n${notes.map((x) => "• " + x).join("\n")}` : (summary || "已压缩历史上下文。")) + invBlock + skillCarry, tailTurns, compactionDetails: ops, retainAcrossWindows: true });
+    const uiSummary = notes.length
+      ? `${summary || "已压缩历史上下文。"}\n\n${notes.map((x) => "• " + x).join("\n")}`
+      : (summary || "已压缩历史上下文。");
+    const compactNode = store.appendNode(sid, {
+      role: "compact",
+      label: "compact",
+      text: (notes.length ? `${summary || "已压缩历史上下文。"}\n\n[跨窗口保留]\n${notes.map((x) => "• " + x).join("\n")}` : (summary || "已压缩历史上下文。")) + invBlock + skillCarry,
+      uiSummary,
+      tailTurns,
+      compactionDetails: ops,
+      retainAcrossWindows: true,
+    });
     tokenTracker.invalidate();
     if (!silent) ctx.ui?.toast?.("已完成 /compact 上下文压缩（已保留世界书与正则不变量）");
     return compactNode;
@@ -1234,14 +1706,29 @@ function createProductionIdealCore(ctx, hooks = {}) {
       yield { type: "node", node: coNode, runCtx };
     }
 
+    playtest.setReferencedFloor(-1);
     const resolvedMentions = await resolveAtMentions(text, runCtx);
+    const activePinned = Array.isArray(state.pinnedSkills) ? state.pinnedSkills.map((s) => String(s || "").trim()).filter(Boolean) : [];
+    const pinnedPrefix = activePinned.length
+      ? `[已挂载创作胶囊: ${activePinned.join(", ")} — 请先通过 batch_read({ ops: [${activePinned.map((s) => `{ op: "skill", name: "${s}" }`).join(", ")}] }) 按需遵循其规范]\n`
+      : "";
+    const pacingPrefix = state.pacingMode === "sample"
+      ? "[创作节奏: 先打样模式 — 批量写世界书或多开场白前，请先试写 2 条代表性样稿并用 stage_patch 写入或展示，停下等待用户确认文风后再全量扩写]\n"
+      : "";
+    let userLlmContent = resolvedMentions.mentions.length ? resolvedMentions.llmContent : "";
+    if (!userLlmContent && playtest.state.floors.length > 1 && /试聊|这楼|上一轮|刚才那句|刚才她|刚才他|回复里|思考链|重演/.test(text)) {
+      userLlmContent = `${text}\n\n[环境提示：RP-Hub 试聊台当前已有 ${playtest.state.floors.length} 楼对话（最新为 #${playtest.state.floors.length - 1} 楼）；切勿猜测试聊内容，请主动用 batch_read({ ops: [{ op: "playtest" }] }) 先看摘要再按需读取对应楼层的 prose 或 think]`;
+    }
+    if (pinnedPrefix || pacingPrefix) {
+      userLlmContent = `${pacingPrefix}${pinnedPrefix}${userLlmContent || text}`;
+    }
     const userNode = store.appendNode(runCtx.sessionId, {
       role: "user", text,
-      ...(resolvedMentions.mentions.length ? { mentions: resolvedMentions.mentions, llmContent: resolvedMentions.llmContent } : {}),
+      ...(resolvedMentions.mentions.length ? { mentions: resolvedMentions.mentions } : {}),
+      ...(activePinned.length ? { pinnedSkills: [...activePinned] } : {}),
+      ...(state.pacingMode === "sample" ? { pacingMode: "sample" } : {}),
+      ...(userLlmContent ? { llmContent: userLlmContent } : {}),
     });
-    if (!userNode.llmContent && playtest.state.floors.length > 1 && /试聊|这楼|上一轮|刚才那句|刚才她|刚才他|回复里|思考链|重演/.test(text)) {
-      userNode.llmContent = `${text}\n\n[环境提示：RP-Hub 试聊台当前已有 ${playtest.state.floors.length} 楼对话（最新为 #${playtest.state.floors.length - 1} 楼）；切勿猜测试聊内容，请主动用 batch_read({ ops: [{ op: "playtest" }] }) 先看摘要再按需读取对应楼层的 prose 或 think]`;
-    }
     yield { type: "node", node: userNode, runCtx };
 
     if (typeof ctx.skills?.getCatalog === "function") {
@@ -1253,7 +1740,21 @@ function createProductionIdealCore(ctx, hooks = {}) {
 
     const seenFp = new Map();
     let step = 0, lengthContinuations = 0, consecutiveErrors = 0;
-    let promptAffectingPatched = false, ranPlaytestProbe = false;
+    let promptAffectingPatched = false, ranPlaytestProbe = false, samplePatchTouched = false;
+    const finalizePlanOnNormalDone = () => {
+      if (!state.planSteps.length) return;
+      let changed = false;
+      for (const s of state.planSteps) {
+        if (s.status === "in_progress") { s.status = "completed"; changed = true; }
+      }
+      if (state.planSteps.every((s) => s.status === "completed")) {
+        state.planCollapsed = true;
+      }
+      if (changed) {
+        const t = store.getTree(runCtx.sessionId);
+        if (t) { t.planSteps = state.planSteps.map((x) => ({ ...x })); store.scheduleHeadFlush(runCtx.sessionId); }
+      }
+    };
 
     try {
       while (!state.abortCtrl?.signal?.aborted) {
@@ -1264,7 +1765,10 @@ function createProductionIdealCore(ctx, hooks = {}) {
           break;
         }
         step++;
-        const tree = store.getTree(runCtx.sessionId), curSys = buildSystemPrompt(runCtx);
+        let aiCfg = null;
+        try { aiCfg = typeof ctx.ai?.getConfig === "function" ? await ctx.ai.getConfig() : null; } catch {}
+        const fallbackMode = isNativeToolsUnsupported(aiCfg);
+        const tree = store.getTree(runCtx.sessionId), curSys = buildSystemPrompt(runCtx, { fallbackTools: fallbackMode });
         if (tree && !tree.pinnedSystemPrompt) { tree.pinnedSystemPrompt = curSys; tree.lastSysDelta = null; store.scheduleHeadFlush(runCtx.sessionId); }
         const pinnedSys = tree?.pinnedSystemPrompt || curSys;
         if (step === 1 && tree && curSys !== pinnedSys && curSys !== tree.lastSysDelta) {
@@ -1272,7 +1776,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
           tree.lastSysDelta = curSys;
           store.scheduleHeadFlush(runCtx.sessionId);
         }
-        const ctxMsgs = getContextMessagesFromPath(store.getActivePath(runCtx.sessionId));
+        const ctxMsgs = getContextMessagesFromPath(store.getActivePath(runCtx.sessionId), { useNativeTools: !fallbackMode });
         const messages = [{ role: "system", content: pinnedSys }, ...ctxMsgs];
 
         state.runningLabel = `思考中 · Step ${step} · ${runCtx.approvalMode}`;
@@ -1290,14 +1794,22 @@ function createProductionIdealCore(ctx, hooks = {}) {
           },
         };
 
-        let resp;
-        if (!state.nativeToolsUnsupported) {
+        let resp, usedFallback = fallbackMode;
+        if (!fallbackMode) {
           try { resp = await ctx.ai.invoke({ ...invokeBase, tools: PI_OPENAI_TOOLS, tool_choice: "auto" }); }
           catch (e) {
-            if (/400|422|tool|function/i.test(String(e?.message || e)) && !state.abortCtrl?.signal?.aborted) { state.nativeToolsUnsupported = true; resp = await ctx.ai.invoke(invokeBase); }
-            else throw e;
+            if (NATIVE_TOOLS_UNSUPPORTED_RE.test(String(e?.message || e)) && !state.abortCtrl?.signal?.aborted) {
+              markNativeToolsUnsupported(aiCfg);
+              usedFallback = true;
+              const fallbackSys = pinnedSys.includes("[非原生工具调用协议]") ? pinnedSys : `${pinnedSys}${FALLBACK_TOOL_ENVELOPE_SPEC}`;
+              const fallbackCtxMsgs = getContextMessagesFromPath(store.getActivePath(runCtx.sessionId), { useNativeTools: false });
+              resp = await ctx.ai.invoke({ ...invokeBase, messages: [{ role: "system", content: fallbackSys }, ...fallbackCtxMsgs] });
+            } else throw e;
           }
-        } else resp = await ctx.ai.invoke(invokeBase);
+        } else {
+          const fallbackSys = pinnedSys.includes("[非原生工具调用协议]") ? pinnedSys : `${pinnedSys}${FALLBACK_TOOL_ENVELOPE_SPEC}`;
+          resp = await ctx.ai.invoke({ ...invokeBase, messages: [{ role: "system", content: fallbackSys }, ...ctxMsgs] });
+        }
 
         const raw = String(resp.output || resp.text || "").trim(), stripped = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
         let cmd = null, nativeCalls = [];
@@ -1313,11 +1825,19 @@ function createProductionIdealCore(ctx, hooks = {}) {
               try { args = JSON.parse(srcVal); } catch { args = extractBalancedJsonObject(srcVal) || {}; }
             }
             const id = String(tc.id || `call_${step}_${i}_${Date.now().toString(36)}`);
-            return { id, name: String(tc.name), tool: String(tc.name), args, rawArguments: typeof tc.rawArguments === "string" ? tc.rawArguments : JSON.stringify(args) };
+            return {
+              id,
+              name: String(tc.name),
+              tool: String(tc.name),
+              args,
+              rawArguments: typeof tc.rawArguments === "string" ? tc.rawArguments : JSON.stringify(args),
+              ...(tc.extra_content !== undefined ? { extra_content: tc.extra_content } : {}),
+              ...(tc.thought_signature !== undefined ? { thought_signature: tc.thought_signature } : {}),
+            };
           });
           if (nativeCalls.length) cmd = nativeCalls.length === 1 && nativeCalls[0].tool === "done" ? { tool: "done", args: nativeCalls[0].args, thought: raw } : { thought: raw, tool_calls: nativeCalls };
         }
-        if (!cmd && state.nativeToolsUnsupported) { try { cmd = JSON.parse(stripped); } catch { cmd = extractBalancedJsonObject(stripped); } }
+        if (!cmd && usedFallback) { try { cmd = JSON.parse(stripped); } catch { cmd = extractBalancedJsonObject(stripped); } }
         const rawRecord = stripped || (cmd ? JSON.stringify(cmd) : "");
         yield { type: "stream_clear", runCtx };
 
@@ -1333,13 +1853,15 @@ function createProductionIdealCore(ctx, hooks = {}) {
             yield { type: "node", node: midNode, runCtx }; yield { type: "node", node: contNode, runCtx };
             continue;
           }
-          const doneNode = store.appendNode(runCtx.sessionId, { role: "assistant", text: raw || "（模型返回为空）", think: resp.think || "", usage: resp.usage || null, showActions: true });
+          finalizePlanOnNormalDone();
+          const doneNode = store.appendNode(runCtx.sessionId, { role: "assistant", text: raw || "（模型返回为空）", think: resp.think || "", usage: resp.usage || null, showActions: true, ...(state.pacingMode === "sample" && samplePatchTouched ? { sampleReview: true } : {}) });
           yield { type: "node", node: doneNode, runCtx }; yield { type: "done", node: doneNode, runCtx };
           break;
         }
 
         if (cmd.tool === "done") {
-          const doneNode = store.appendNode(runCtx.sessionId, { role: "assistant", text: String(cmd.args?.summary || cmd.thought || "已完成。"), think: resp.think || "", rawJson: rawRecord, usage: resp.usage || null, showActions: true });
+          finalizePlanOnNormalDone();
+          const doneNode = store.appendNode(runCtx.sessionId, { role: "assistant", text: String(cmd.args?.summary || cmd.thought || "已完成。"), think: resp.think || "", rawJson: rawRecord, usage: resp.usage || null, showActions: true, ...(state.pacingMode === "sample" && samplePatchTouched ? { sampleReview: true } : {}) });
           yield { type: "node", node: doneNode, runCtx }; yield { type: "done", node: doneNode, runCtx };
           break;
         }
@@ -1349,7 +1871,8 @@ function createProductionIdealCore(ctx, hooks = {}) {
           : [{ id: `call_${step}_0`, name: cmd.tool, tool: cmd.tool, args: cmd.args || {}, rawArguments: JSON.stringify(cmd.args || {}) }];
 
         if (calls.length === 1 && calls[0].tool === "done") {
-          const doneNode = store.appendNode(runCtx.sessionId, { role: "assistant", text: String(calls[0].args?.summary || cmd.thought || "已完成。"), think: resp.think || "", rawJson: rawRecord, usage: resp.usage || null, showActions: true });
+          finalizePlanOnNormalDone();
+          const doneNode = store.appendNode(runCtx.sessionId, { role: "assistant", text: String(calls[0].args?.summary || cmd.thought || "已完成。"), think: resp.think || "", rawJson: rawRecord, usage: resp.usage || null, showActions: true, ...(state.pacingMode === "sample" && samplePatchTouched ? { sampleReview: true } : {}) });
           yield { type: "node", node: doneNode, runCtx }; yield { type: "done", node: doneNode, runCtx };
           break;
         }
@@ -1358,7 +1881,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
         const repCount = (seenFp.get(fp) || 0) + 1;
         seenFp.set(fp, repCount);
         if (repCount >= 2) {
-          store.appendNode(runCtx.sessionId, { role: "assistant", text: cmd.thought || "", rawJson: rawRecord, nativeToolCalls: nativeCalls.length ? nativeCalls : null, silentToolCall: true, isIntermediate: true });
+          store.appendNode(runCtx.sessionId, { role: "assistant", text: cmd.thought || "", think: resp.think || "", ...(resp.hasNativeReasoning ? { nativeThink: resp.nativeThink || "", hasNativeReasoning: true } : {}), rawJson: rawRecord, nativeToolCalls: nativeCalls.length ? nativeCalls : null, silentToolCall: true, isIntermediate: true });
           for (const c of calls) {
             const lgNode = store.appendNode(runCtx.sessionId, { role: "tool", toolName: "loop.guard", toolCallId: nativeCalls.length ? c.id : null, text: `检测到重复调用（第 ${repCount} 次），已提示模型推进下一步`, llmContent: JSON.stringify({ ok: false, error: "LOOP_GUARD: repeated identical tool call; advance or reply to user." }), statusText: "纠偏", statusCls: "warn" });
             yield { type: "node", node: lgNode, runCtx };
@@ -1372,7 +1895,7 @@ function createProductionIdealCore(ctx, hooks = {}) {
           continue;
         }
 
-        const thoughtNode = store.appendNode(runCtx.sessionId, { role: "assistant", text: cmd.thought || "", think: resp.think || "", rawJson: rawRecord, nativeToolCalls: nativeCalls.length ? nativeCalls : null, usage: resp.usage || null, isIntermediate: true, silentToolCall: !cmd.thought && !resp.think });
+        const thoughtNode = store.appendNode(runCtx.sessionId, { role: "assistant", text: cmd.thought || "", think: resp.think || "", ...(resp.hasNativeReasoning ? { nativeThink: resp.nativeThink || "", hasNativeReasoning: true } : {}), rawJson: rawRecord, nativeToolCalls: nativeCalls.length ? nativeCalls : null, usage: resp.usage || null, isIntermediate: true, silentToolCall: !cmd.thought && !resp.think });
         if (!thoughtNode.silentToolCall) yield { type: "node", node: thoughtNode, runCtx };
 
         // Per-step read-through cache: shared ONLY across parallel read-only ops, cleared before any write
@@ -1383,10 +1906,13 @@ function createProductionIdealCore(ctx, hooks = {}) {
           const isReadOnly = READ_ONLY_CAPABILITIES.has(c.tool) || (c.tool === "workspace_act" && (c.args?.op === "update_plan" || c.args?.op === "ask_user"));
           if (!isReadOnly && runCtx.approvalMode === "plan") return { call: c, sec: "0.0", result: { ok: false, error: `APPROVAL_POLICY_BLOCKED: plan 模式下禁止写操作 ${c.tool}` } };
           if (!isReadOnly) stepCtx._stepReadCache.clear();
+          const effectiveTimeoutMs = (c.tool === "workspace_act" && c.args?.op === "playtest_probe" && overrides.toolTimeoutMs === undefined)
+            ? Math.max(toolTimeoutMs, 120000)
+            : toolTimeoutMs;
           const t0 = Date.now();
           let result;
           try {
-            result = await withTimeout(Promise.resolve(fn(c.args || {}, stepCtx)), toolTimeoutMs, c.tool);
+            result = await withTimeout(Promise.resolve(fn(c.args || {}, stepCtx)), effectiveTimeoutMs, c.tool);
             if (c.tool === "stage_patch" && runCtx.approvalMode === "auto-edit" && (result.stagedCount || 0) > 0) {
               const targetCid = stepCtx.cardId || state.cardId;
               try {
@@ -1432,6 +1958,15 @@ function createProductionIdealCore(ctx, hooks = {}) {
 
         for (const { call: c, sec, result } of executed) {
           if (c.tool === "workspace_act" && c.args?.op === "playtest_probe" && result?.ok) ranPlaytestProbe = true;
+          if (c.tool === "stage_patch" && result?.ok !== false) {
+            const touchedTypes = [
+              ...(Array.isArray(result.patchedKinds) ? result.patchedKinds : []),
+              ...(Array.isArray(result.stagedItems) ? result.stagedItems.map((it) => it?.type) : []),
+            ];
+            if (touchedTypes.some((k) => k === "worldbook" || k === "worldInfo" || k === "ui_template" || k === "uiTemplates")) {
+              samplePatchTouched = true;
+            }
+          }
           if (c.tool === "stage_patch" && result?.autoApplied && Array.isArray(result.patchedKinds)) {
             if (result.patchedKinds.some((k) => k !== "regex" && k !== "regexScripts" && k !== "creator_notes" && k !== "avatar_prompt")) {
               promptAffectingPatched = true;
@@ -1499,7 +2034,8 @@ function createProductionIdealCore(ctx, hooks = {}) {
 
   return {
     state, store, tokenTracker, tools, playtest, PI_OPENAI_TOOLS,
-    resolveCard, ensureStableUid, findEntryIndex, buildSystemPrompt, getEffectiveAgentsText, getContextMessagesFromPath,
+    resolveCard, ensureStableUid, findEntryIndex, buildSystemPrompt, getEffectiveAgentsText, getContextMessagesFromPath, togglePinnedSkill,
+    getNativeToolModelKey, isNativeToolsUnsupported, markNativeToolsUnsupported,
     computeBranchCacheStats, extractCompactionOps, buildStructuredInvariants, runCompaction, runTurnStream,
     resolveAtMentions, formatAskAnswers, clearPendingAsk, togglePlanStep, clearPlanSteps,
     getCardStaged, setCardStaged, getCardDeltas, isVisionActive, recordToolActivity,

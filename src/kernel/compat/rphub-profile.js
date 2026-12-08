@@ -28,7 +28,7 @@ export function normalizeRphubImport(rawPayload, source = "rphub-import") {
   const regexScripts = firstNonEmpty(root.regexScripts, ext.regex_scripts, root.regex_scripts, root.scripts, raw.regexScripts)
     .map(normalizeRegexScript).filter((s) => s && (String(s.scriptName || "").trim() || String(s.findRegex || "").trim()));
 
-  const uiTemplates = firstNonEmpty(root.uiTemplates, ext.rp_hub_ui_templates, ext.ui_templates, root.ui_templates, root.templates, raw.uiTemplates)
+  const uiTemplates = firstNonEmpty(root.uiTemplates, ext.rp_hub_ui_templates, ext.myrp_ui_templates, ext.ui_templates, root.ui_templates, root.templates, raw.uiTemplates)
     .map((t) => {
       if (!t || typeof t !== "object") return null;
       const { changeLog, model, version, ...cleaned } = t;

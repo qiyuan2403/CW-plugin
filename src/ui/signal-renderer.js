@@ -6,11 +6,18 @@ import { effect } from "../runtime/signal.js";
 import { fixAndParse, parseFindReplaceDiffs, diffText, compactDiffParts } from "../kernel/patch-engine.js";
 import { parseWorldInfoKeysText, normalizeWorldbookPosition } from "../kernel/compat/worldbook.js";
 import { applySafeRegex, getRegexParts, normalizeRegexModifiers, isPotentiallyUnsafeRegex } from "../kernel/compat/regex.js";
-import { extractCharaDataFromPng, injectCharacterIntoPng } from "../storage/png-chara.js";
+import { extractCharaDataFromPng, injectCharacterIntoPng, ensurePngBytes, isPngBytes } from "../storage/png-chara.js";
+import { compileCardForSillyTavern, buildRphubProtectedPng } from "../kernel/compat/st-compiler.js";
 import { runTavilyActiveToolLoop } from "../features/prompt-lab.js";
 import { renderUiTemplateString, wrapSandboxPreviewHtml } from "../features/ui-template-engine.js";
 import { runInComputeWorker } from "../runtime/compute-worker.js";
-import { createWorkshopStore } from "./workshop-store.js";
+import {
+  createWorkshopStore,
+  getGreetingText,
+  addAlternateGreeting,
+  promoteGreetingToPrimary,
+  deleteAlternateGreeting,
+} from "./workshop-store.js";
 
 const $ = (id) => document.getElementById(id);
 const setT = (id, v) => { const el = $(id); if (el) el.textContent = String(v ?? ""); };
@@ -36,7 +43,7 @@ const BACKUP_KV_KEYS = [
   ["presets_fw", "presets", "frameworks"], ["presets_ext", "presets", "ext_prompts"],
   ["profiles", "profiles", "list"], ["prompt_lab", "prompt_lab", "segments"],
   ["avatar_gallery", "media", "avatar_gallery"], ["seed_list", "media", "seed_list"],
-  ["nai_mode", "image", "nai_mode"],
+  ["nai_mode", "image", "nai_mode"], ["nai_config", "nai", "config"],
 ];
 const DIFF_FIELDS = [
   ["description", "角色描述"], ["personality", "性格"], ["scenario", "场景"], ["first_mes", "开场白"],
@@ -78,6 +85,23 @@ export function remapPluginRegistryItemsForUrl(items = [], registryUrl = "") {
   });
 }
 
+export function createImeCompositionGuard(onFieldInput) {
+  let composing = false;
+  return {
+    isComposing: () => composing,
+    onCompositionStart() { composing = true; },
+    onCompositionEnd(target) {
+      composing = false;
+      if (target) onFieldInput(target, { fromCompositionEnd: true });
+    },
+    onInput(event) {
+      if (composing || event?.isComposing) return false;
+      if (event?.target) onFieldInput(event.target, { fromCompositionEnd: false });
+      return true;
+    },
+  };
+}
+
 export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, store: externalStore = null }) {
   const store = externalStore || createWorkshopStore({ kernel, aiConfigSignal });
   await store.hydratePersistedStore();
@@ -86,7 +110,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     metaList, activeId, activeCard, activeTab, activeStab, mode, drawerOpen,
     filterText, pendingDiffs, diffTargets, theme, apiStatus,
     wiFilter, rxFilter, wiPage, rxPage, customWiPageSize, customRxPageSize,
-    viewportTick, editingWiIndex, editingRxIndex, editingUiIndex, cardOrderSignal,
+    viewportTick, editingWiIndex, editingRxIndex, editingUiIndex, activeGreetingIdx, cardOrderSignal,
   } = store;
   const flushPendingFieldCommit = () => store.flushPendingFieldCommit();
   const queueFieldCommit = (f, v) => store.queueFieldCommit(f, v);
@@ -154,16 +178,41 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
   const modelsEndpoint = (u) => { const s = normalizeApiBaseUrl(u); return !s ? "" : `${s}/models`; };
   const currentActiveModel = (cfg) => cfg.slots?.[cfg.slot || "balanced"] || cfg.model || "未选择模型";
   const openModal = (id) => $(id)?.classList.add("open");
+  const modalSnapshots = new Map();
+  const serializeModalInputs = (id) => {
+    const root = $(id);
+    if (!root) return "";
+    return [...root.querySelectorAll("input, textarea, select")]
+      .map((el) => `${el.id || el.name || ""}:${el.type === "checkbox" || el.type === "radio" ? el.checked : el.value}`)
+      .join("\u0001");
+  };
+  const captureModalSnapshot = (id) => { if (id) modalSnapshots.set(id, serializeModalInputs(id)); };
+  const isModalDirty = (id) => modalSnapshots.has(id) && modalSnapshots.get(id) !== serializeModalInputs(id);
   const closeModal = (id) => {
     if (id) {
+      modalSnapshots.delete(id);
       $(id)?.classList.remove("open");
       document.dispatchEvent(new CustomEvent("cw:modal-closed", { detail: { id } }));
     } else {
+      modalSnapshots.clear();
       document.querySelectorAll(".modal-backdrop.open").forEach((m) => {
         m.classList.remove("open");
         document.dispatchEvent(new CustomEvent("cw:modal-closed", { detail: { id: m.id } }));
       });
     }
+  };
+  const dismissModal = (id, { confirmDirty = false } = {}) => {
+    if (!id) return false;
+    if (confirmDirty && (id === "modal-wi" || id === "modal-rx") && isModalDirty(id)) {
+      if (typeof window !== "undefined" && typeof window.confirm === "function") {
+        if (!window.confirm("当前编辑内容尚未保存，确定放弃修改并关闭弹窗吗？")) return false;
+      }
+    }
+    if (id === "modal-wi") editingWiIndex.set(-1);
+    else if (id === "modal-rx") editingRxIndex.set(-1);
+    else if (id === "modal-ui") editingUiIndex.set(-1);
+    closeModal(id);
+    return true;
   };
   const closeDropdowns = (except = null) => document.querySelectorAll(".dropdown.open").forEach((w) => { if (w !== except) w.classList.remove("open"); });
   const askConfirm = (title, message, onOk) => { setT("confirm-title", title || "确认操作"); setT("confirm-msg", message || ""); confirmCallback = onOk; openModal("modal-confirm"); };
@@ -404,6 +453,8 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
 
   let editingWiCardId = null, editingRxCardId = null, editingUiCardId = null;
 
+  const isDesktopWiSplit = () => typeof window !== "undefined" && window.innerWidth >= 1024;
+
   function openWiEditor(idx) {
     const card = activeCard.peek(), e = card?.data?.worldInfo?.[idx];
     if (!e) return;
@@ -421,7 +472,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     setV("wi-e-group", e.group || ""); setV("wi-e-ctxpct", e.contextPercent ?? e.context_percent ?? 100); setV("wi-e-budget", e.budgetCap ?? e.budget_cap ?? 0);
 
     const detailWrap = $("wi-detail"), detailEmpty = $("wi-detail-empty"), detailEditor = $("wi-detail-editor");
-    if (window.innerWidth >= 1024 && detailWrap && detailEditor && getComputedStyle(detailWrap).display !== "none") {
+    if (isDesktopWiSplit() && detailWrap && detailEditor && getComputedStyle(detailWrap).display !== "none") {
       detailEmpty?.classList.add("hidden"); detailEditor.classList.remove("hidden");
       detailEditor.innerHTML = `<div class="flex items-c justify-b gap-8" style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--bd)"><div class="flex items-c gap-8"><span class="badge mono">#${idx + 1}</span><strong style="font-size:14px">${esc(e.comment || e.name || "未命名条目")}</strong></div><div class="flex items-c gap-6"><button type="button" class="btn btn-g btn-xs" id="wi-split-modal-btn">完整弹窗</button><button type="button" class="btn btn-err btn-xs" id="wi-split-del-btn">删除</button><button type="button" class="btn btn-p btn-xs" id="wi-split-save-btn">保存条目</button></div></div>
         <div class="flex flex-col" style="gap:10px">
@@ -429,13 +480,25 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
           <div class="form-row"><label class="lbl">标题 / 备注</label><input class="input input-sm" id="wi-sp-comment" type="text" value="${esc(e.comment || e.name || "")}"></div>
           <div class="form-row"><label class="lbl">触发关键词（逗号分隔）</label><input class="input input-sm mono" id="wi-sp-keys" type="text" value="${esc(keysText)}"></div>
           <div class="grid-2" style="gap:8px">
-            <div class="form-row"><label class="lbl">插入位置</label><select class="select select-sm" id="wi-sp-pos"><option value="0" ${normPos === "0" ? "selected" : ""}>角色定义前</option><option value="1" ${normPos === "1" ? "selected" : ""}>角色定义后</option><option value="4" ${normPos === "4" ? "selected" : ""}>按深度插入</option></select></div>
+            <div class="form-row"><label class="lbl">插入位置</label><select class="select select-sm" id="wi-sp-pos"><option value="system_top" ${normPos === "system_top" ? "selected" : ""}>系统顶部</option><option value="global_note" ${normPos === "global_note" ? "selected" : ""}>全局备注</option><option value="0" ${normPos === "0" ? "selected" : ""}>角色前</option><option value="1" ${normPos === "1" ? "selected" : ""}>角色后</option><option value="4" ${normPos === "4" ? "selected" : ""}>按深度</option><option value="user_top" ${normPos === "user_top" ? "selected" : ""}>用户消息顶部</option><option value="assistant_top" ${normPos === "assistant_top" ? "selected" : ""}>AI消息顶部</option></select></div>
             <div class="form-row"><label class="lbl">排序权重</label><input class="input input-sm mono" id="wi-sp-order" type="number" value="${esc(String(e.insertion_order ?? e.order ?? 100))}"></div>
           </div>
           <div class="flex items-c gap-12" style="font-size:12px"><label class="flex items-c gap-4"><input type="checkbox" id="wi-sp-const" ${e.constant ? "checked" : ""}> 常驻触发</label><label class="flex items-c gap-4"><input type="checkbox" id="wi-sp-regex" ${e.useRegex || e.use_regex ? "checked" : ""}> 正则匹配</label></div>
           <div class="form-row"><label class="lbl">条目内容</label><textarea class="textarea" id="wi-sp-content" rows="10" style="min-height:200px">${esc(e.content || "")}</textarea></div>
         </div>`;
-      detailEditor.querySelector("#wi-split-modal-btn")?.addEventListener("click", () => openModal("modal-wi"));
+      detailEditor.querySelector("#wi-split-modal-btn")?.addEventListener("click", () => {
+        setC("wi-e-enabled", !!detailEditor.querySelector("#wi-sp-enabled")?.checked);
+        setV("wi-e-comment", detailEditor.querySelector("#wi-sp-comment")?.value ?? "");
+        setV("wi-e-keys", detailEditor.querySelector("#wi-sp-keys")?.value ?? "");
+        setC("wi-e-const", !!detailEditor.querySelector("#wi-sp-const")?.checked);
+        setC("wi-e-regex", !!detailEditor.querySelector("#wi-sp-regex")?.checked);
+        setV("wi-e-order", detailEditor.querySelector("#wi-sp-order")?.value ?? "100");
+        setV("wi-e-content", detailEditor.querySelector("#wi-sp-content")?.value ?? "");
+        const spPos = detailEditor.querySelector("#wi-sp-pos")?.value;
+        if ($("wi-e-pos") && spPos !== undefined) $("wi-e-pos").value = spPos;
+        captureModalSnapshot("modal-wi");
+        openModal("modal-wi");
+      });
       const editorCardId = card.id, targetUid = e.uid != null ? String(e.uid) : (e.id != null ? String(e.id) : null);
       const sigOf = (x) => `${x.comment || x.name || ""}\u0000${x.content || ""}\u0000${Array.isArray(x.keys) ? x.keys.join(", ") : String(x.keyInput || "")}`;
       let targetSig = sigOf(e);
@@ -443,13 +506,20 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
         if (targetUid !== null) { const byUid = list.findIndex((x) => (x?.uid != null && String(x.uid) === targetUid) || (x?.id != null && String(x.id) === targetUid)); if (byUid >= 0) return byUid; }
         return list[idx] && sigOf(list[idx]) === targetSig ? idx : list.findIndex((x) => x && sigOf(x) === targetSig);
       };
-      detailEditor.querySelector("#wi-split-del-btn")?.addEventListener("click", async () => {
+      detailEditor.querySelector("#wi-split-del-btn")?.addEventListener("click", () => {
         const c = activeCard.peek();
         if (!c || c.id !== editorCardId) return toast("已切换角色，请重新选择条目", "error");
         const liveIdx = resolveLiveIdx(c.data.worldInfo || []);
         if (liveIdx < 0) return toast("该条目已被移除，请刷新列表", "error");
-        await store.mutateActiveCard([{ type: "worldbook", action: "delete", index: liveIdx }], { reason: "wi-delete", toastMsg: "已删除世界书条目" });
-        editingWiIndex.set(-1); detailEditor.classList.add("hidden"); detailEmpty?.classList.remove("hidden");
+        const entryTitle = c.data.worldInfo?.[liveIdx]?.comment || c.data.worldInfo?.[liveIdx]?.name || `#${liveIdx + 1}`;
+        askConfirm("删除世界书条目", `确定删除世界书条目「${entryTitle}」？此操作不可撤销。`, async () => {
+          const cur = activeCard.peek();
+          if (!cur || cur.id !== editorCardId) return toast("已切换角色，请重新选择条目", "error");
+          const curIdx = resolveLiveIdx(cur.data.worldInfo || []);
+          if (curIdx < 0) return toast("该条目已被移除，请刷新列表", "error");
+          await store.mutateActiveCard([{ type: "worldbook", action: "delete", index: curIdx }], { reason: "wi-delete", toastMsg: "已删除世界书条目" });
+          editingWiIndex.set(-1); detailEditor.classList.add("hidden"); detailEmpty?.classList.remove("hidden");
+        });
       });
       detailEditor.querySelector("#wi-split-save-btn")?.addEventListener("click", async () => {
         const c = activeCard.peek();
@@ -457,6 +527,8 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
         const liveIdx = resolveLiveIdx(c.data.worldInfo || []);
         if (liveIdx < 0) return toast("该条目已被删除或变更，已阻止误覆写", "error");
         const useRx = !!detailEditor.querySelector("#wi-sp-regex")?.checked;
+        const rawPos = detailEditor.querySelector("#wi-sp-pos")?.value ?? "1";
+        const mappedPos = { "0": "before_char", "1": "after_char", "4": "at_depth" }[rawPos] ?? rawPos;
         const entryPatch = {
           enabled: !!detailEditor.querySelector("#wi-sp-enabled")?.checked,
           comment: detailEditor.querySelector("#wi-sp-comment")?.value || "",
@@ -464,7 +536,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
           content: detailEditor.querySelector("#wi-sp-content")?.value || "",
           constant: !!detailEditor.querySelector("#wi-sp-const")?.checked,
           useRegex: useRx,
-          position: Number(detailEditor.querySelector("#wi-sp-pos")?.value || "1"),
+          position: mappedPos,
           order: Number(detailEditor.querySelector("#wi-sp-order")?.value || 100),
         };
         const updated = await store.mutateActiveCard([{ type: "worldbook", action: "update", index: liveIdx, entry: entryPatch }], { reason: "wi-edit", toastMsg: "世界书条目已保存" });
@@ -472,6 +544,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
       });
       return;
     }
+    captureModalSnapshot("modal-wi");
     openModal("modal-wi");
   }
 
@@ -480,6 +553,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     if (!r) return;
     editingRxIndex.set(idx);
     editingRxCardId = card.id;
+    setT("rx-e-idx", `#${idx + 1}`);
     setC("rx-e-disabled", !(r.disabled || r.enabled === false));
     setV("rx-e-name", r.name || r.scriptName || ""); setV("rx-e-find", r.regex || r.findRegex || ""); setV("rx-e-replace", r.replacement ?? r.replaceString ?? "");
     const fl = String(r.flags || "g"), pl = Array.isArray(r.placement) ? r.placement.map(Number) : [2], md = !!(r.markdownOnly ?? r.markdown_only);
@@ -488,6 +562,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     setC("rx-po", !!(r.promptOnly ?? r.prompt_only) && !md); setC("rx-re", r.runOnEdit ?? r.run_on_edit);
     setV("rx-mind", (r.minDepth ?? r.min_depth) != null ? (r.minDepth ?? r.min_depth) : "");
     setV("rx-maxd", (r.maxDepth ?? r.max_depth) != null ? (r.maxDepth ?? r.max_depth) : "");
+    captureModalSnapshot("modal-rx");
     openModal("modal-rx");
   }
 
@@ -633,6 +708,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
       });
     } else { if (imgEl) { imgEl.removeAttribute("src"); imgEl.style.display = "none"; } if (letterEl) letterEl.style.display = ""; }
     for (const [id, f] of Object.entries(FIELD_MAP)) {
+      if (id === "c-first-mes") continue;
       syncInputValue($(id), f === "depth_prompt.prompt" ? (d.depth_prompt?.prompt || "") : f === "depth_prompt.depth" ? (d.depth_prompt?.depth ?? 4) : f === "depth_prompt.role" ? (d.depth_prompt?.role || "system") : d[f]);
     }
     setT("wi-count", card.meta.worldInfoCount || 0); setT("rx-count", card.meta.regexCount || 0); setT("ui-count", card.meta.uiCount || 0);
@@ -642,6 +718,58 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     }
     const t = activeTab.peek();
     if (t === "world") renderWorldbookList(card); else if (t === "regex") renderRegexList(card); else if (t === "uitemplate") renderUiTemplateList(card);
+  });
+
+  let lastRenderedGreetingKey = "";
+  effect(() => {
+    const card = activeCard();
+    if (!card) return;
+    const d = card.data || {};
+    const alts = Array.isArray(d.alternate_greetings) ? d.alternate_greetings : [];
+    const maxIdx = alts.length;
+    let idx = Math.max(0, Number(activeGreetingIdx()) || 0);
+    if (idx > maxIdx) {
+      idx = maxIdx;
+      activeGreetingIdx.set(idx);
+      return;
+    }
+    const bar = $("greeting-tabs-bar");
+    if (bar) {
+      const tabsHtml = [
+        `<button type="button" class="greeting-tab-btn${idx === 0 ? " active" : ""}" data-greeting-idx="0">#1 主开场</button>`,
+        ...alts.map((_, i) => `<button type="button" class="greeting-tab-btn${idx === i + 1 ? " active" : ""}" data-greeting-idx="${i + 1}">#${i + 2}</button>`),
+      ].join("");
+      const actionsHtml = [
+        `<button type="button" class="btn btn-o btn-xs" data-action="greeting-add">+ 新增分支</button>`,
+        ...(idx > 0 ? [
+          `<button type="button" class="btn btn-o btn-xs" data-action="greeting-promote">设为#1主开场</button>`,
+          `<button type="button" class="btn btn-err btn-xs" data-action="greeting-del">删除分支</button>`,
+        ] : []),
+      ].join("");
+      bar.innerHTML = `<div class="greeting-tabs-scroll">${tabsHtml}</div><div class="greeting-tabs-actions">${actionsHtml}</div>`;
+    }
+    const hintEl = $("greeting-rphub-hint");
+    if (hintEl) {
+      if (alts.length > 0) {
+        hintEl.textContent = `共 ${alts.length + 1} 条开场（酒馆/Pi试聊全支持，RP-Hub主站默认读 #1）`;
+        hintEl.classList.remove("hidden");
+      } else {
+        hintEl.textContent = "";
+        hintEl.classList.add("hidden");
+      }
+    }
+    const val = getGreetingText(d, idx);
+    const ta = $("c-first-mes");
+    const renderKey = `${card.id}:${idx}`;
+    if (ta) {
+      if (renderKey !== lastRenderedGreetingKey) {
+        ta.value = val;
+        lastRenderedGreetingKey = renderKey;
+      } else {
+        syncInputValue(ta, val);
+      }
+    }
+    setT("greeting-char-count", `${(ta && document.activeElement === ta ? ta.value : val).length} 字`);
   });
 
   async function handleSendAi() {
@@ -909,11 +1037,82 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     "export-png": async () => {
       await flushPendingFieldCommit();
       const cur = activeCard.peek();
-      if (!cur?.avatarHash) return toast("请先上传一张 PNG 头像", "error");
+      if (!cur?.avatarHash) return toast("请先上传一张头像", "error");
       const rawBytes = await readBlobBytes(cur.avatarHash);
-      if (!rawBytes) return toast("请重新上传 PNG 头像后导出", "error");
-      downloadBlob(new Blob([injectCharacterIntoPng(rawBytes, (await kernel.cards.exportRphub(cur.id)).payload)], { type: "image/png" }), `${cur.data.name || "character"}.png`);
+      if (!rawBytes) return toast("请重新上传头像后导出", "error");
+      const pngBytes = isPngBytes(rawBytes) ? rawBytes : await ensurePngBytes(rawBytes);
+      downloadBlob(new Blob([injectCharacterIntoPng(pngBytes, (await kernel.cards.exportRphub(cur.id)).payload)], { type: "image/png" }), `${cur.data.name || "character"}.png`);
       toast("已导出 PNG 角色卡", "success");
+    },
+    "export-png-locked": async () => {
+      await flushPendingFieldCommit();
+      const cur = activeCard.peek();
+      if (!cur?.avatarHash) return toast("请先上传一张头像", "error");
+      const rawBytes = await readBlobBytes(cur.avatarHash);
+      if (!rawBytes) return toast("请重新上传头像后导出", "error");
+      const pngBytes = isPngBytes(rawBytes) ? rawBytes : await ensurePngBytes(rawBytes);
+      const payload = (await kernel.cards.exportRphub(cur.id)).payload;
+      const locked = buildRphubProtectedPng(pngBytes, payload, { author: cur.data?.creator || "角色卡工坊" });
+      downloadBlob(new Blob([locked], { type: "image/png" }), `${cur.data.name || "character"}.rphub-locked.png`);
+      toast("已导出 RP-Hub 1.6 软锁防盗 PNG", "success");
+    },
+    "export-st-json": async () => {
+      await flushPendingFieldCommit();
+      const cur = activeCard.peek();
+      if (!cur) return;
+      const compiled = compileCardForSillyTavern(cur.data);
+      downloadBlob(new Blob([JSON.stringify(compiled, null, 2)], { type: "application/json" }), `${cur.data.name || "character"}.st-v3.json`);
+      toast("已导出酒馆兼容卡（ST V3 JSON）", "success");
+    },
+    "export-st-png": async () => {
+      await flushPendingFieldCommit();
+      const cur = activeCard.peek();
+      if (!cur?.avatarHash) return toast("请先上传一张头像", "error");
+      const rawBytes = await readBlobBytes(cur.avatarHash);
+      if (!rawBytes) return toast("请重新上传头像后导出", "error");
+      const pngBytes = isPngBytes(rawBytes) ? rawBytes : await ensurePngBytes(rawBytes);
+      const compiled = compileCardForSillyTavern(cur.data);
+      downloadBlob(new Blob([injectCharacterIntoPng(pngBytes, compiled)], { type: "image/png" }), `${cur.data.name || "character"}.st-v3.png`);
+      toast("已导出酒馆兼容卡（ST V3 PNG）", "success");
+    },
+    "greeting-add": async () => {
+      await flushPendingFieldCommit();
+      const cur = activeCard.peek();
+      if (!cur) return;
+      const res = addAlternateGreeting(cur.data, "");
+      await store.mutateActiveCard([{ type: "field", field: "alternate_greetings", value: res.alternate_greetings }], { reason: "greeting-add", toastMsg: `已新增开场白 #${res.nextIdx + 1}` });
+      activeGreetingIdx.set(res.nextIdx);
+      $("c-first-mes")?.focus();
+    },
+    "greeting-promote": async () => {
+      await flushPendingFieldCommit();
+      const cur = activeCard.peek(), idx = activeGreetingIdx.peek();
+      if (!cur || idx <= 0) return;
+      const res = promoteGreetingToPrimary(cur.data, idx);
+      if (!res) return;
+      await store.mutateActiveCard([
+        { type: "field", field: "first_mes", value: res.first_mes },
+        { type: "field", field: "alternate_greetings", value: res.alternate_greetings },
+      ], { reason: "greeting-promote", toastMsg: `已将分支 #${idx + 1} 设为 #1 主开场` });
+      activeGreetingIdx.set(0);
+    },
+    "greeting-del": async () => {
+      await flushPendingFieldCommit();
+      const cur = activeCard.peek(), idx = activeGreetingIdx.peek();
+      if (!cur || idx <= 0) return;
+      askConfirm("删除开场白分支", `确定删除开场白分支 #${idx + 1}？此操作不可撤销。`, async () => {
+        const latest = activeCard.peek();
+        if (!latest || latest.id !== cur.id) return;
+        const res = deleteAlternateGreeting(latest.data, idx);
+        if (!res) return;
+        await store.mutateActiveCard([{ type: "field", field: "alternate_greetings", value: res.alternate_greetings }], { reason: "greeting-del", toastMsg: `已删除开场白分支 #${idx + 1}` });
+        activeGreetingIdx.set(res.nextIdx);
+      });
+    },
+    "cancel-modal": (btn) => {
+      const id = btn?.closest?.(".modal-backdrop")?.id;
+      if (id) dismissModal(id, { confirmDirty: false });
+      else closeModal();
     },
     send: handleSendAi,
     "add-wi": () => store.mutateActiveCard(
@@ -1076,18 +1275,25 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     if (e.key !== "Escape") return;
     const opened = [...document.querySelectorAll(".modal-backdrop.open")];
     const top = opened[opened.length - 1];
-    if (top) closeModal(top.id);
+    if (top) dismissModal(top.id, { confirmDirty: true });
   });
 
   let swipeStartX = 0, swipeStartY = 0, swipeTracking = false, swipeMode = "", suppressSwipeClick = false;
   document.addEventListener("click", async (e) => {
     if (suppressSwipeClick) { e.preventDefault(); e.stopPropagation(); return; }
     if (e.target?.classList?.contains("modal-backdrop") && e.target.classList.contains("open")) {
-      return closeModal(e.target.id);
+      return dismissModal(e.target.id, { confirmDirty: true });
     }
     const cl = (s) => e.target.closest(s);
     if (!cl(".dropdown")) closeDropdowns();
     if (cl("#menu-btn")) return drawerOpen.set(!drawerOpen.peek());
+    const greetTab = cl("[data-greeting-idx]");
+    if (greetTab) {
+      await flushPendingFieldCommit();
+      const nextIdx = Math.max(0, Number(greetTab.dataset.greetingIdx) || 0);
+      activeGreetingIdx.set(nextIdx);
+      return;
+    }
     if (cl(".tab-item[data-tab]")) return activeTab.set(cl(".tab-item[data-tab]").dataset.tab);
     if (cl(".s-tab[data-stab]")) return activeStab.set(cl(".s-tab[data-stab]").dataset.stab);
     const diffTargetBtn = cl("[data-diff-target]");
@@ -1136,10 +1342,32 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
     }
   });
 
+  const handleFieldTargetInput = (target) => {
+    if (!target) return;
+    const id = target.id;
+    if (id === "c-first-mes") {
+      setT("greeting-char-count", `${String(target.value || "").length} 字`);
+      const gIdx = activeGreetingIdx.peek();
+      if (gIdx > 0) {
+        const cur = activeCard.peek();
+        const nextAlts = Array.isArray(cur?.data?.alternate_greetings) ? cur.data.alternate_greetings.map((g) => String(g ?? "")) : [];
+        while (nextAlts.length < gIdx) nextAlts.push("");
+        nextAlts[gIdx - 1] = target.value;
+        queueFieldCommit("alternate_greetings", nextAlts);
+      } else {
+        queueFieldCommit("first_mes", target.value);
+      }
+      return;
+    }
+    if (FIELD_MAP[id]) queueFieldCommit(FIELD_MAP[id], target.value);
+    if (id === "core2-sidebar-filter-d" || id === "core2-sidebar-filter-m") filterText.set(target.value);
+  };
+  const imeGuard = createImeCompositionGuard(handleFieldTargetInput);
+  document.addEventListener("compositionstart", () => imeGuard.onCompositionStart(), true);
+  document.addEventListener("compositionend", (e) => imeGuard.onCompositionEnd(e.target), true);
   document.addEventListener("input", (e) => {
-    const id = e.target.id;
-    if (FIELD_MAP[id]) queueFieldCommit(FIELD_MAP[id], e.target.value);
-    if (id === "core2-sidebar-filter-d" || id === "core2-sidebar-filter-m") filterText.set(e.target.value);
+    if (e.target?.id === "c-first-mes") setT("greeting-char-count", `${String(e.target.value || "").length} 字`);
+    imeGuard.onInput(e);
   });
 
   document.addEventListener("change", async (e) => {
@@ -1236,7 +1464,16 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
       catch (err) { toast(`插件导入失败: ${err.message}`, "error"); }
     } else if (id === "f-avatar") {
       const cur = activeCard.peek();
-      if (cur) { const res = await kernel.cards.setAvatar(cur.id, cur.rev, new Uint8Array(await file.arrayBuffer()), file.type || "image/png"); activeCard.set(res.card); toast(res.blob.deduplicated ? "头像已更新（相同原图已自动复用）" : "头像已更新", "success"); }
+      if (cur) {
+        let bytes = new Uint8Array(await file.arrayBuffer());
+        let mime = file.type || "image/png";
+        if (!isPngBytes(bytes)) {
+          try { bytes = await ensurePngBytes(bytes, mime); mime = "image/png"; } catch {}
+        }
+        const res = await kernel.cards.setAvatar(cur.id, cur.rev, bytes, mime);
+        activeCard.set(res.card);
+        toast(res.blob.deduplicated ? "头像已更新（相同原图已自动复用）" : "头像已更新", "success");
+      }
     }
     e.target.value = "";
   });
@@ -1276,7 +1513,7 @@ export async function mountSignalRenderer({ kernel, plugins, aiConfigSignal, sto
   return Object.freeze({
     store,
     getActiveCard: () => activeCard.peek(), setActiveCard: (c) => activeCard.set(c), selectCard: selectCardById,
-    setTab: (tab) => activeTab.set(tab), openWiEditor, openRxEditor, openModal, closeModal,
+    setTab: (tab) => activeTab.set(tab), openWiEditor, openRxEditor, openModal, closeModal, askConfirm,
     openSelectiveExport: openSelectiveExportModal,
     closeDrawer: () => drawerOpen.set(false), refreshPluginList: renderPluginList, toast,
   });

@@ -103,6 +103,8 @@ export function applyCanonicalMutations(baseData = {}, ops = []) {
         };
       } else if (f === "tags") {
         next.tags = Array.isArray(op.value) ? op.value.map(String).filter(Boolean) : [];
+      } else if (f === "alternate_greetings") {
+        next.alternate_greetings = Array.isArray(op.value) ? op.value.map((g) => String(g ?? "")) : [];
       } else if (f === "fav") {
         next.fav = Boolean(op.value);
       } else if (ALLOWED_SCALAR_MUTATE_FIELDS.has(f)) {
@@ -185,9 +187,11 @@ export function applyCanonicalMutations(baseData = {}, ops = []) {
         ui.push(normalizeUiTemplate(op.template || {}, () => makeId("ui")));
         next.uiTemplates = ui;
       } else {
-        const idx = op.id ? ui.findIndex((x) => x && String(x.id || "") === String(op.id)) : Number(op.index);
-        if (!Number.isInteger(idx) || idx < 0 || idx >= ui.length) throw new Error(`UI template not found: ${op.id ?? op.index}`);
-        if (act === "delete") ui.splice(idx, 1);
+        let idx = op.id ? ui.findIndex((x) => x && String(x.id || "") === String(op.id)) : -1;
+        if (idx < 0 && op.name) idx = ui.findIndex((x) => x && String(x.name || "").trim().toLowerCase() === String(op.name).trim().toLowerCase());
+        if (idx < 0 && op.index !== undefined && op.index !== null) idx = Number(op.index);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= ui.length) throw new Error(`UI template not found: ${op.id ?? op.name ?? op.index}`);
+        if (act === "delete" || act === "remove") ui.splice(idx, 1);
         else ui[idx] = normalizeUiTemplate({ ...ui[idx], ...(op.template || {}) }, () => makeId("ui"));
         next.uiTemplates = ui;
       }
@@ -200,7 +204,7 @@ export function applyCanonicalMutations(baseData = {}, ops = []) {
 }
 
 export function createKernel({ storage = createMemoryStorageHAL(), vault = createSecretVault(), scheduler = createScheduler(), aiDriver = null, aiConfig = null } = {}) {
-  const bus = createEventBus(), cardLocks = new Map(), inHookCards = new Set();
+  const bus = createEventBus(), cardLocks = new Map(), inHookCards = new Set(), inHookSyncCards = new Set();
   const hasChunkStore = typeof storage.putChunk === "function" && typeof storage.getChunk === "function";
 
   const blobs = Object.freeze({
@@ -209,7 +213,7 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
   });
 
   function withCardLock(id, task) {
-    if (inHookCards.has(id)) return Promise.reject(new Error(`REENTRANT_LOCK_IN_BEFORE_COMMIT: cannot acquire write lock on ${id} inside beforeCommit hook`));
+    if (inHookSyncCards.has(id)) return Promise.reject(new Error(`REENTRANT_LOCK_IN_BEFORE_COMMIT: cannot acquire write lock on ${id} inside beforeCommit hook`));
     const next = (cardLocks.get(id) || Promise.resolve()).catch(() => {}).then(task);
     const cleanup = next.then(() => {}, () => {}).finally(() => { if (cardLocks.get(id) === cleanup) cardLocks.delete(id); });
     cardLocks.set(id, cleanup);
@@ -328,12 +332,25 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
     }
     let committedNext = nextData;
     if (bus.hasHooks("beforeCommit")) {
-      const hookCtx = await bus.runHooks(
+      const initialCtx = { id, prev: structuredClone(curShard.data), next: structuredClone(nextData), reason };
+      const hookRes = await bus.runHooks(
         "beforeCommit",
-        { id, prev: structuredClone(curShard.data), next: structuredClone(nextData), reason },
-        { onBeforeInvoke: () => inHookCards.add(id), onAfterInvoke: () => inHookCards.delete(id) }
+        initialCtx,
+        {
+          onBeforeInvoke: () => { inHookCards.add(id); inHookSyncCards.add(id); },
+          onSyncAfterInvoke: () => { inHookSyncCards.delete(id); },
+          onAfterInvoke: () => { inHookCards.delete(id); },
+        }
       );
-      committedNext = hookCtx.next;
+      if (hookRes && typeof hookRes === "object" && !Array.isArray(hookRes)) {
+        if ("next" in hookRes && hookRes.next && typeof hookRes.next === "object" && ("prev" in hookRes || "id" in hookRes || "reason" in hookRes)) {
+          committedNext = hookRes.next;
+        } else {
+          committedNext = hookRes;
+        }
+      } else {
+        committedNext = initialCtx.next;
+      }
     }
     const finalAvatarHash = avatarHash !== undefined ? avatarHash : (curMeta.avatarHash || "");
     const changedFields = computeCommitChanges(curShard.data, committedNext);
@@ -537,6 +554,13 @@ export function createKernel({ storage = createMemoryStorageHAL(), vault = creat
         const [current, rawSnap] = await Promise.all([readFullCardUnlocked(cardId), storage.getSnapshot(snapId)]);
         const snap = await hydrateSnapshot(rawSnap);
         if (!current || !snap || snap.cardId !== cardId) throw new Error("Snapshot not found");
+        const tail = await resolveSnapshotTail(cardId, current.data);
+        if (!tail.prevSnapData || !deepEqualCardData(current.data, tail.prevSnapData)) {
+          const preSnap = await prepareForwardSnapshot(
+            cardId, current.rev, current.avatarHash, current.data, "pre-rollback", false, null, current.data
+          );
+          await storage.putSnapshot(preSnap);
+        }
         return commitInternalUnlocked(cardId, current.rev, snap.data, { reason: `rollback:${snapId}`, actor, avatarHash: snap.avatarHash, skipSnapshot: true });
       });
       return finalizeCommit(cardId, res);

@@ -116,7 +116,7 @@ function buildCotBlock({ hasUiTemplates = false, storyPanels = false } = {}) {
 // ============================================================================
 
 const DROP_SUBTREE_TAGS = new Set([
-  "script", "style", "iframe", "frame", "frameset", "object", "embed", "applet",
+  "script", "iframe", "frame", "frameset", "object", "embed", "applet",
   "meta", "link", "base", "form", "noscript", "template", "head", "title",
   "foreignobject", "animate", "animatemotion", "animatetransform", "set",
 ]);
@@ -232,6 +232,27 @@ function parseTagAttributes(attrSource = "") {
   return attrs;
 }
 
+function sanitizeStyleBlock(rawCss = "") {
+  let css = String(rawCss || "")
+    .replace(/<\/\s*style/gi, "")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/@import\b[^;}\n]*[;]?/gi, "")
+    .replace(/expression\s*\([^)]*\)/gi, "")
+    .replace(/behavior\s*:[^;}\n]*/gi, "")
+    .replace(/-moz-binding\s*:[^;}\n]*/gi, "")
+    .replace(/(?:javascript|vbscript)\s*:/gi, "")
+    .replace(/data\s*:\s*text\/html/gi, "")
+    .replace(/url\s*\(\s*(['"]?)([^)'"]+)\1\s*\)/gi, (_, q, inner) => {
+      const cleaned = String(inner || "").replace(/[\u0000-\u0020\u007f]+/g, "").trim();
+      if (/^data:image\/(png|jpe?g|gif|webp|bmp);base64,[a-z0-9+/=\s]+$/i.test(cleaned)) {
+        return `url(${q}${cleaned}${q})`;
+      }
+      return "none";
+    })
+    .replace(/position\s*:\s*(fixed|sticky)\b/gi, "position:relative");
+  return css.trim();
+}
+
 // Isomorphic strict whitelist HTML tokenizer & serializer (immune to spaceless attributes, SVG/style/entity bypasses)
 export function sanitizePlaytestHtml(rawHtml = "") {
   let src = String(rawHtml || "");
@@ -239,7 +260,7 @@ export function sanitizePlaytestHtml(rawHtml = "") {
   // Strip HTML comments first
   src = src.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
   // Strip dangerous container subtrees completely (including unclosed trailing blocks)
-  const dropPattern = /<\s*(script|style|iframe|frame|frameset|object|embed|applet|form|noscript|template|head|title|foreignobject|animate|animatemotion|animatetransform|set)\b(?:[^"'<>]|"[^"]*"|'[^']*')*(?:>[\s\S]*?(?:<\/\s*\1\s*>|$)|$)/gi;
+  const dropPattern = /<\s*(script|iframe|frame|frameset|object|embed|applet|form|noscript|template|head|title|foreignobject|animate|animatemotion|animatetransform|set)\b(?:[^"'<>]|"[^"]*"|'[^']*')*(?:>[\s\S]*?(?:<\/\s*\1\s*>|$)|$)/gi;
   for (let pass = 0; pass < 4; pass++) {
     const next = src.replace(dropPattern, "");
     if (next === src) break;
@@ -303,6 +324,18 @@ export function sanitizePlaytestHtml(rawHtml = "") {
     const rest = openMatch[2] || "";
     const selfClosing = /\/\s*$/.test(rest) || VOID_TAGS.has(tag);
 
+    // Preserve safe <style> blocks with strict CSS sanitization & </style> breakout guard
+    if (tag === "style") {
+      const closeRe = /<\/\s*style\s*>/gi;
+      closeRe.lastIndex = cursor;
+      const cm = closeRe.exec(src);
+      const cssRaw = cm ? src.slice(cursor, cm.index) : src.slice(cursor);
+      cursor = cm ? cm.index + cm[0].length : src.length;
+      const safeCss = sanitizeStyleBlock(cssRaw);
+      if (safeCss) out.push(`<style>${safeCss}</style>`);
+      continue;
+    }
+
     if (DROP_SUBTREE_TAGS.has(tag) || !ALLOWED_STATIC_TAGS.has(tag)) continue;
 
     const parsedAttrs = parseTagAttributes(rest);
@@ -359,9 +392,10 @@ export function buildRphubExecutableFrameDoc(rawHtml = "", frameId = "") {
   const safeFrameId = String(frameId || "").replace(/[^a-zA-Z0-9_-]/g, "");
   const metaViewport = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">';
   const cspMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: https:; font-src data:;\">";
-  const resetStyle = "<style>html,body{margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:auto!important;word-wrap:break-word!important;box-sizing:border-box!important;overflow:hidden!important;font-family:system-ui,-apple-system,sans-serif;}::-webkit-scrollbar{display:none;}*,*::before,*::after{box-sizing:inherit!important;}img,video,canvas,svg{max-width:100%!important;height:auto!important;}table{display:block!important;overflow-x:auto!important;max-width:100%!important;}pre{white-space:pre-wrap!important;word-wrap:break-word!important;max-width:100%!important;}.container,.reality-panel,.app-container,body>div:first-child{max-width:100%!important;margin:0!important;height:auto!important;min-height:0!important;}</style>";
+  const resetStyle = "<style>html,body{background:#ffffff;color:#1e293b;margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:auto!important;word-wrap:break-word!important;box-sizing:border-box!important;overflow:hidden!important;font-family:system-ui,-apple-system,sans-serif;}::-webkit-scrollbar{display:none;}*,*::before,*::after{box-sizing:inherit!important;}img,video,canvas,svg{max-width:100%!important;height:auto!important;}table{display:block!important;overflow-x:auto!important;max-width:100%!important;}pre{white-space:pre-wrap!important;word-wrap:break-word!important;max-width:100%!important;}.container,.reality-panel,.app-container,body>div:first-child{max-width:100%!important;margin:0!important;height:auto!important;min-height:0!important;}</style>";
+  const jqShim = "<script>(function(){if(window.$&&window.jQuery)return;function W(els){var a=Array.isArray(els)?els.filter(Boolean):els?[els]:[];this.length=a.length;for(var i=0;i<a.length;i++)this[i]=a[i];}var P=W.prototype;P.each=function(fn){for(var i=0;i<this.length;i++)fn.call(this[i],i,this[i]);return this;};P.eq=function(i){var idx=i<0?this.length+i:i;return new W(this[idx]?[this[idx]]:[]);};P.find=function(s){var r=[];this.each(function(_,el){if(el.querySelectorAll)r.push.apply(r,Array.prototype.slice.call(el.querySelectorAll(s)));});return new W(r);};P.closest=function(s){var r=[];this.each(function(_,el){var h=el.closest&&el.closest(s);if(h&&r.indexOf(h)<0)r.push(h);});return new W(r);};P.on=function(ev,sel,fn){var del=typeof sel==='string';var cb=del?fn:sel;var evs=String(ev||'').split(/\\s+/).filter(Boolean);return this.each(function(_,el){evs.forEach(function(e){el.addEventListener(e,function(evt){if(!del)return cb.call(el,evt);var hit=evt.target&&evt.target.closest&&evt.target.closest(sel);if(hit&&el.contains(hit))cb.call(hit,evt);});});});};P.click=function(fn){return typeof fn==='function'?this.on('click',fn):this.each(function(_,el){el.click&&el.click();});};P.text=function(v){if(v===undefined)return this[0]?this[0].textContent||'':'';return this.each(function(_,el){el.textContent=String(v);});};P.html=function(v){if(v===undefined)return this[0]?this[0].innerHTML||'':'';return this.each(function(_,el){el.innerHTML=String(v);});};P.val=function(v){if(v===undefined)return this[0]?this[0].value:'';return this.each(function(_,el){el.value=v;});};P.css=function(k,v){if(typeof k==='object'&&k){return this.each(function(_,el){Object.keys(k).forEach(function(p){el.style[p]=k[p];});});}if(v===undefined)return this[0]?window.getComputedStyle(this[0])[k]:'';return this.each(function(_,el){el.style[k]=v;});};P.addClass=function(c){var cs=String(c||'').split(/\\s+/).filter(Boolean);return this.each(function(_,el){cs.forEach(function(x){el.classList&&el.classList.add(x);});});};P.removeClass=function(c){var cs=String(c||'').split(/\\s+/).filter(Boolean);return this.each(function(_,el){cs.forEach(function(x){el.classList&&el.classList.remove(x);});});};P.toggleClass=function(c,f){var cs=String(c||'').split(/\\s+/).filter(Boolean);return this.each(function(_,el){cs.forEach(function(x){el.classList&&(f===undefined?el.classList.toggle(x):el.classList.toggle(x,!!f));});});};P.hasClass=function(c){return !!(this[0]&&this[0].classList&&this[0].classList.contains(c));};P.hide=function(){return this.each(function(_,el){el.style.display='none';});};P.show=function(){return this.each(function(_,el){el.style.display='';});};P.toggle=function(f){return this.each(function(_,el){var hide=f!==undefined?!f:(window.getComputedStyle(el).display!=='none');el.style.display=hide?'none':'';});};P.attr=function(k,v){if(v===undefined)return this[0]&&this[0].getAttribute?this[0].getAttribute(k):null;return this.each(function(_,el){el.setAttribute&&el.setAttribute(k,String(v));});};P.data=function(k,v){if(v===undefined)return this[0]&&this[0].dataset?this[0].dataset[k]:undefined;return this.each(function(_,el){if(el.dataset)el.dataset[k]=v;});};function $(s,ctx){if(typeof s==='function'){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',s);else s();return new W([document]);}if(!s)return new W([]);if(s instanceof W)return s;if(typeof s==='string'){var t=s.trim();if(t[0]==='<'){var d=document.createElement('div');d.innerHTML=t;return new W(Array.prototype.slice.call(d.children));}return new W(Array.prototype.slice.call((ctx||document).querySelectorAll(s)));}return new W(s.nodeType||s===window?[s]:Array.from(s));}window.$=window.jQuery=$;})();<\/script>";
   const scriptShim = `<script>(function(){var fid=${JSON.stringify(safeFrameId)};var lastH=0,busy=false;window.triggerSlash=function(c){try{window.parent.postMessage({type:"cw-rphub-frame",frameId:fid,slash:String(c||"")},"*");}catch(e){}};function syncH(){if(busy)return;busy=true;requestAnimationFrame(function(){var b=document.body,h=document.documentElement;if(!b||!h){busy=false;return;}var maxB=0;for(var i=0;i<b.children.length;i++){var c=b.children[i];if(c.tagName==="SCRIPT"||c.tagName==="STYLE"||c.tagName==="LINK")continue;var st=window.getComputedStyle(c);if(st.position==="fixed")continue;var r=c.getBoundingClientRect();maxB=Math.max(maxB,r.bottom,c.offsetTop+c.offsetHeight);}var nextH=Math.ceil(Math.max(maxB,b.scrollHeight))+4;if(nextH>0&&Math.abs(nextH-lastH)>1){lastH=nextH;try{window.parent.postMessage({type:"cw-rphub-frame",frameId:fid,height:nextH},"*");}catch(e){}}busy=false;});}window.addEventListener("load",function(){syncH();setTimeout(syncH,180);setTimeout(syncH,800);});window.addEventListener("resize",syncH);window.addEventListener("click",function(ev){var el=ev.target&&ev.target.closest&&ev.target.closest("[data-slash],[data-trigger-slash],[data-command]");if(el){ev.preventDefault();var cmd=el.getAttribute("data-slash")||el.getAttribute("data-trigger-slash")||el.getAttribute("data-command");if(cmd)window.triggerSlash(cmd);}var t0=Date.now();(function tick(){if(Date.now()-t0<500){syncH();requestAnimationFrame(tick);}})();});if(window.ResizeObserver&&document.body){new ResizeObserver(syncH).observe(document.body);}else{setInterval(syncH,900);}if(document.readyState==="complete")syncH();})();<\/script>`;
-  const headInject = metaViewport + cspMeta + resetStyle + scriptShim;
+  const headInject = metaViewport + cspMeta + resetStyle + jqShim + scriptShim;
   const content = String(rawHtml || "");
   if (/^\s*(<!doctype|<html\b)/i.test(content)) {
     if (/<head(\s[^>]*)?>/i.test(content)) return content.replace(/<head(\s[^>]*)?>/i, (m) => m + headInject);
@@ -463,8 +497,9 @@ export function renderRphubMessageHtml(rawText = "") {
     return renderSandboxIframeTag(working);
   }
 
-  // 2. Single full-message static wrapper (e.g. RP-Hub reading card <div style="white-space:pre-wrap">...</div>)
+  // 2. Single full-message wrapper: upgrade to sandboxed iframe if it contains executable <script>, otherwise strict whitelist sanitize (preserving safe <style>)
   if (!frames.length && isSingleWholeContainerHtml(working)) {
+    if (/<script\b/i.test(working)) return renderSandboxIframeTag(working);
     return sanitizePlaytestHtml(working);
   }
 
@@ -481,7 +516,7 @@ export function renderRphubMessageHtml(rawText = "") {
     const block = m[0];
     if (/^@@RPH_FRAME_\d+@@$/.test(block)) {
       parts.push(block);
-    } else if (/^\s*<style\b/i.test(block)) {
+    } else if (/^\s*<style\b/i.test(block) || /<script\b/i.test(block)) {
       parts.push(renderSandboxIframeTag(block));
     } else {
       parts.push(sanitizePlaytestHtml(block));
@@ -615,10 +650,15 @@ function buildUiTemplateBlocks(cardData, uiVars = {}) {
   const top = [], bottom = [];
   for (const t of templates) {
     const rawTpl = stripTemplateCodeFence(t.htmlTemplate || t.template || t.html || "");
-    if (!rawTpl) continue;
+    const rawCss = stripTemplateCodeFence(t.cssTemplate || t.css || "");
+    const rawJs = stripTemplateCodeFence(t.jsTemplate || (typeof t.script === "string" ? t.script : "") || t.js || "");
+    const cssPrefix = rawCss && !rawTpl.includes(rawCss) ? `<style>${rawCss}</style>` : "";
+    const jsSuffix = rawJs && !rawTpl.includes(rawJs) ? `<script>${rawJs}<\/script>` : "";
+    const composedTpl = `${cssPrefix}${rawTpl}${jsSuffix}`;
+    if (!composedTpl.trim()) continue;
     const tid = String(t.id || t.name || "default");
     const vars = uiVars[tid] ?? t.initialVariableState ?? t.variableState ?? t.variables ?? {};
-    const rendered = renderPlaytestUiTemplateString(rawTpl, vars);
+    const rendered = renderPlaytestUiTemplateString(composedTpl, vars);
     if (!rendered.trim()) continue;
     const frameHtml = renderSandboxIframeTag(rendered, "ui-template-iframe");
     if (t.placement === "top") top.push(frameHtml);
@@ -673,6 +713,9 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
     hotReloadNotice: null, // { rev, changedFields, ts }
     lastReferencedFloor: -1, // Tracks latest @play:N target for accurate auto-replay!
     running: false,
+    clinicRunning: false,
+    clinicAborted: false,
+    lastClinicReport: null,
     streamingText: "",
     streamingThink: "",
     abortCtrl: null,
@@ -691,7 +734,20 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
     const uName = state.config.userName || "旅行者";
     return String(str || "")
       .replace(/\{\{char\}\}/gi, cName)
-      .replace(/\{\{user\}\}/gi, uName);
+      .replace(/\{\{user\}\}/gi, uName)
+      .replace(/\{\{random:([^}]+)\}\}/gi, (_, listStr) => {
+        const items = String(listStr || "").split(/::|,|，/).map((s) => s.trim()).filter(Boolean);
+        if (!items.length) return "";
+        return items[Math.floor(Math.random() * items.length)];
+      })
+      .replace(/\{\{roll:(\d{1,3})?d(\d{1,5})([+-]\d{1,5})?\}\}/gi, (_, cntStr, sidesStr, modStr) => {
+        const cnt = Math.max(1, Math.min(100, Number(cntStr || 1)));
+        const sides = Math.max(2, Math.min(10000, Number(sidesStr || 6)));
+        const mod = modStr ? Number(modStr) : 0;
+        let sum = mod;
+        for (let i = 0; i < cnt; i++) sum += Math.floor(Math.random() * sides) + 1;
+        return String(sum);
+      });
   };
 
   async function renderProseWithCardRegex(card, rawProse) {
@@ -875,16 +931,18 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
     const templates = extractActiveUiTemplates(d);
     const hasUiTemplates = templates.length > 0;
 
-    const recentTexts = historyFloors
-      .slice(-6)
-      .map((fl) => (fl.role === "user" ? fl.text : (fl.versions?.[fl.activeIdx || 0]?.text || "")))
-      .concat(latestUserText ? [latestUserText] : [])
-      .join("\n");
+    const floorTexts = historyFloors.map((fl) => (fl.role === "user" ? fl.text : (fl.versions?.[fl.activeIdx || 0]?.text || "")));
 
     let sim = { hits: [] };
     if (typeof ctx.worldbook?.simulate === "function") {
       try {
-        sim = await ctx.worldbook.simulate(card.id, recentTexts, { allowRecursion: true, maxPasses: 3 });
+        sim = await ctx.worldbook.simulate(card.id, latestUserText || "", {
+          profile: "rphub",
+          allowRecursion: false,
+          maxPasses: 1,
+          historyFloors: floorTexts,
+          rng: Math.random,
+        });
       } catch {}
     }
     const wiList = Array.isArray(d.worldInfo) ? d.worldInfo : [];
@@ -895,7 +953,7 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
 
     const byPos = (posNames) => hitDetails
       .filter((h) => posNames.includes(String(h.position || "")))
-      .map((h) => replaceMacros(h.rawEntry?.content || "", d))
+      .map((h) => `[${h.comment || "Entry"}]\n${replaceMacros(h.rawEntry?.content || "", d)}`)
       .filter(Boolean);
 
     const sysTopWi = byPos(["system_top"]);
@@ -913,8 +971,9 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
         : "";
 
     const sysParts = [
-      ...sysTopWi,
       p.jailbreak ? PRESET_BLOCKS.jailbreakSys : "",
+      ...sysTopWi,
+      ...globalNoteWi,
       d.system_prompt ? replaceMacros(d.system_prompt, d) : "",
       p.timestamp ? PRESET_BLOCKS.timestamp : "",
       p.writingStyle ? PRESET_BLOCKS.writingStyle : "",
@@ -928,13 +987,8 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
       p.deUserCentric ? PRESET_BLOCKS.deUserCentric : "",
       povBlock,
       p.prohibited ? PRESET_BLOCKS.prohibited : "",
-      p.cot ? buildCotBlock({ hasUiTemplates, storyPanels: !!p.storyPanels }) : "",
-      ...globalNoteWi,
-      ...beforeCharWi,
       `[User Info]\nName: ${state.config.userName || "旅行者"}\nDescription: ${state.config.userDesc || ""}`,
-      `Name: ${d.name || "角色"}\nDescription: ${replaceMacros(d.description || "", d)}\nPersonality: ${replaceMacros(d.personality || "", d)}${d.scenario ? `\nScenario: ${replaceMacros(d.scenario, d)}` : ""}`,
-      d.mes_example ? `[Dialogue Examples]\n${replaceMacros(d.mes_example, d)}` : "",
-      ...afterCharWi,
+      p.cot ? buildCotBlock({ hasUiTemplates, storyPanels: !!p.storyPanels }) : "",
     ].filter(Boolean).map((s) => replaceMacros(s, d));
 
     if (hasUiTemplates) {
@@ -962,6 +1016,15 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
       );
     }
 
+    // RP-Hub faithful character prelude: before_char + [Character] (name + personality ONLY, never description/scenario) + mes_example + after_char
+    const charPreludeParts = [
+      ...beforeCharWi,
+      `[Character]\nName: ${d.name || "角色"}\nPersonality: ${replaceMacros(d.personality || "", d)}`,
+      d.mes_example ? `[Dialogue Examples]\n${replaceMacros(d.mes_example, d)}` : "",
+      ...afterCharWi,
+    ].filter(Boolean);
+    messages.push({ role: "user", content: charPreludeParts.join("\n\n") });
+
     const convoMsgs = historyFloors.map((fl) => {
       if (fl.role === "user") return { role: "user", content: replaceMacros(fl.text, d) };
       const ver = fl.versions?.[fl.activeIdx || 0] || fl.versions?.[0];
@@ -987,10 +1050,10 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
 
     const depthBuckets = new Map();
     for (const h of atDepthHits) {
-      const dep = Math.max(0, Math.min(convoMsgs.length, Number(h.rawEntry?.depth ?? 2) || 2));
-      const text = `[世界书·${h.comment}]\n${replaceMacros(h.rawEntry?.content || "", d)}`;
+      const dep = Math.max(0, Math.min(convoMsgs.length, Number(h.rawEntry?.depth ?? 4)));
+      const text = `[${h.comment || "Entry"}]\n${replaceMacros(h.rawEntry?.content || "", d)}`;
       if (!depthBuckets.has(dep)) depthBuckets.set(dep, []);
-      depthBuckets.get(dep).push({ role: "system", content: text });
+      depthBuckets.get(dep).push({ role: "user", content: text });
     }
     if (d.depth_prompt?.prompt && String(d.depth_prompt.prompt).trim()) {
       const dep = Math.max(0, Math.min(convoMsgs.length, Number(d.depth_prompt.depth ?? 4) || 4));
@@ -1002,7 +1065,9 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
       convoMsgs.splice(idx, 0, ...insList);
     }
     if (assistantTopWi.length) {
-      convoMsgs.push({ role: "system", content: assistantTopWi.join("\n\n") });
+      const lastAsst = [...convoMsgs].reverse().find((m) => m.role === "assistant");
+      if (lastAsst) lastAsst.content = `${assistantTopWi.join("\n\n")}\n\n${lastAsst.content}`;
+      else convoMsgs.push({ role: "assistant", content: assistantTopWi.join("\n\n") });
     }
 
     messages.push(...convoMsgs);
@@ -1176,6 +1241,8 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
     if (!target || target.role !== "assistant" || !prevUser || prevUser.role !== "user") {
       return { ok: false, error: "TARGET_FLOOR_NOT_REPLAYABLE" };
     }
+    const isMidHistory = idx < state.floors.length - 1;
+    const savedTailUiVars = isMidHistory ? structuredClone(state.uiVars) : null;
     // Restore UI variables from prior assistant floor before replaying mid-history turns
     let priorVars = null;
     for (let i = idx - 1; i >= 0; i--) {
@@ -1187,7 +1254,12 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
     }
     if (priorVars) state.uiVars = priorVars;
     const historyBeforeUser = state.floors.slice(0, idx - 1);
-    const gen = await invokeAssistantTurn(card, historyBeforeUser, prevUser.text, { labelPrefix: reasonLabel });
+    let gen;
+    try {
+      gen = await invokeAssistantTurn(card, historyBeforeUser, prevUser.text, { labelPrefix: reasonLabel });
+    } finally {
+      if (isMidHistory && savedTailUiVars) state.uiVars = savedTailUiVars;
+    }
     if (!gen.ok) return gen;
     target.versions.push(gen.version);
     target.activeIdx = target.versions.length - 1;
@@ -1197,13 +1269,15 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
   }
 
   function switchFloorVersion(floorIdx, deltaOrIdx, absolute = false) {
-    const fl = state.floors[Number(floorIdx)];
+    const idx = Number(floorIdx);
+    const fl = state.floors[idx];
     if (!fl || !Array.isArray(fl.versions) || fl.versions.length < 2) return false;
     fl.activeIdx = absolute
       ? Math.max(0, Math.min(fl.versions.length - 1, Number(deltaOrIdx) || 0))
       : (fl.activeIdx + Number(deltaOrIdx) + fl.versions.length) % fl.versions.length;
     const activeVer = fl.versions[fl.activeIdx];
-    if (activeVer?.uiVarsSnapshot) state.uiVars = structuredClone(activeVer.uiVarsSnapshot);
+    const isLatestAsst = state.floors.slice(idx + 1).every((f) => f.role !== "assistant");
+    if (isLatestAsst && activeVer?.uiVarsSnapshot) state.uiVars = structuredClone(activeVer.uiVarsSnapshot);
     persistCurrentSession();
     notify();
     return true;
@@ -1211,7 +1285,41 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
 
   function setReferencedFloor(floorIdx) {
     const n = Number(floorIdx);
-    if (Number.isFinite(n) && n >= 0) state.lastReferencedFloor = n;
+    if (floorIdx === null || n === -1) state.lastReferencedFloor = -1;
+    else if (Number.isFinite(n) && n >= 0) state.lastReferencedFloor = n;
+  }
+
+  async function editFloor(floorIdx, newText) {
+    const idx = Number(floorIdx);
+    const fl = state.floors[idx];
+    if (!fl) return { ok: false, error: "FLOOR_NOT_FOUND" };
+    const nextStr = String(newText ?? "");
+    if (fl.role === "user") {
+      fl.text = nextStr;
+    } else {
+      const vIdx = fl.activeIdx || 0;
+      const ver = fl.versions?.[vIdx];
+      if (!ver) return { ok: false, error: "VERSION_NOT_FOUND" };
+      ver.text = nextStr;
+      const card = getCard();
+      ver.renderedHtml = card ? await renderProseWithCardRegex(card, nextStr) : renderRphubMessageHtml(nextStr);
+    }
+    await persistCurrentSession();
+    notify();
+    return { ok: true, floor: fl.floor };
+  }
+
+  async function deleteFloor(floorIdx) {
+    const idx = Number(floorIdx);
+    if (!Number.isInteger(idx) || idx <= 0 || idx >= state.floors.length) {
+      return { ok: false, error: idx === 0 ? "CANNOT_DELETE_OPENING_FLOOR" : "FLOOR_NOT_FOUND" };
+    }
+    state.floors.splice(idx, 1);
+    state.floors.forEach((f, i) => { f.floor = i; });
+    if (state.lastReferencedFloor >= state.floors.length) state.lastReferencedFloor = -1;
+    await persistCurrentSession();
+    notify();
+    return { ok: true, floorCount: state.floors.length };
   }
 
   async function onCardCommitted(freshCard, changedFields = []) {
@@ -1362,8 +1470,154 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
     return res;
   }
 
+  const CLINIC_SLOP_RE = /琥珀色|死死盯着|空气仿佛凝固|嘴角勾起一抹|眼神中闪过一丝|不易察觉|几不可察|漏了一拍|喉结滚动/g;
+
+  async function runAutoPlaytestClinic({ turns = 3, playerPersona = "" } = {}) {
+    const card = getCard?.();
+    if (!card) return { ok: false, error: "NO_ACTIVE_CARD" };
+    if (state.running || state.clinicRunning) return { ok: false, error: "PLAYTEST_BUSY" };
+    await ensureCardLoaded(card);
+    const targetTurns = Math.max(1, Math.min(5, Number(turns) || 3));
+    state.clinicRunning = true;
+    state.clinicAborted = false;
+    notify();
+
+    let turnsCompleted = 0;
+    const d = card.data || {};
+    const fallbackProbes = [
+      "我打量着四周的陈设，走近两步试探着开口：“这里平时都这样安静吗？”",
+      "我伸手碰了碰手边看起来有些年头的物件，抬头观察你的反应。",
+      "听你这么说，我觉得事情没那么简单——你是不是还瞒着什么？",
+      "外头好像起了风声，我往门外瞥了一眼，问你接下来打算怎么办。",
+      "我把话摊开来讲，想知道你真正站哪一边。",
+    ];
+
+    try {
+      for (let t = 0; t < targetTurns; t++) {
+        if (state.clinicAborted) break;
+        const recentFloors = state.floors.slice(-2).map((fl) => {
+          const body = fl.role === "user"
+            ? fl.text
+            : (fl.versions?.[fl.activeIdx || 0]?.text || "");
+          return `${fl.role === "user" ? state.config.userName || "玩家" : d.name || "角色"}: ${ellipsize(String(body || "").replace(/\s+/g, " "), 260)}`;
+        }).join("\n");
+
+        const simSys = `你是一位正在测试角色卡「${d.name || "未命名"}」的真实文字角色扮演玩家。请用 1~2 句自然、贴合情境的行动或台词推动对话，测试角色性格、环境互动与剧情推进。只输出玩家发言本身，不要解释、不要加引号说明。`;
+        const simUser = [
+          `角色简介：${ellipsize(String(d.description || d.personality || ""), 300)}`,
+          `开场白摘要：${ellipsize(String(d.first_mes || ""), 220)}`,
+          playerPersona ? `玩家人设：${ellipsize(String(playerPersona), 160)}` : "",
+          recentFloors ? `最近对话：\n${recentFloors}` : "",
+          `请输出第 ${t + 1}/${targetTurns} 轮玩家试玩输入（1~2句）：`,
+        ].filter(Boolean).join("\n");
+
+        let playerMsg = "";
+        const simAbort = typeof AbortController === "function" ? new AbortController() : null;
+        state.abortCtrl = simAbort;
+        try {
+          const simResp = await ctx.ai.invoke({
+            messages: [
+              { role: "system", content: simSys },
+              { role: "user", content: simUser },
+            ],
+            stream: false,
+            maxTokens: 160,
+            signal: simAbort?.signal,
+          });
+          playerMsg = String(simResp?.output || "").trim().replace(/^["“]|["”]$/g, "").trim();
+        } catch (err) {
+          if (state.clinicAborted || err?.name === "AbortError") break;
+        } finally {
+          state.abortCtrl = null;
+        }
+        if (state.clinicAborted) break;
+        if (!playerMsg) playerMsg = fallbackProbes[t % fallbackProbes.length];
+
+        const turnRes = await sendUserMessage(playerMsg);
+        if (!turnRes?.ok) {
+          if (state.clinicAborted) break;
+          break;
+        }
+        turnsCompleted++;
+      }
+
+      // Analyze all playtest assistant floors (floor > 0) against active card
+      const curCard = getCard?.() || card;
+      const cd = curCard?.data || {};
+      const dynamicEntries = (cd.worldInfo || []).filter((e) => e && e.enabled !== false && !e.constant);
+      const enabledUiTemplates = (cd.uiTemplates || []).filter((t) => t && t.enabled !== false);
+      const firedKeys = new Set();
+      const formatIssues = [];
+      const slopExamples = new Set();
+      let slopCount = 0;
+
+      for (const fl of state.floors) {
+        if (fl.role !== "assistant" || fl.floor === 0) continue;
+        const ver = fl.versions?.[fl.activeIdx || 0];
+        if (!ver) continue;
+        for (const h of (ver.hitEntries || [])) {
+          if (h?.uid) firedKeys.add(String(h.uid));
+          if (h?.comment) firedKeys.add(String(h.comment));
+        }
+        const text = String(ver.text || "");
+        const raw = String(ver.raw || text);
+        if (!text.trim()) {
+          formatIssues.push(`第 #${fl.floor} 楼：正文输出为空`);
+        }
+        if ((/<cot\b/i.test(raw) && !/<\/cot>/i.test(raw)) || /<\/?cot\b/i.test(text)) {
+          formatIssues.push(`第 #${fl.floor} 楼：存在未闭合或残留的 <cot> 标签`);
+        }
+        if ((/<ui_template_updates\b/i.test(raw) && !/<\/ui_template_updates>/i.test(raw)) || /<\/?ui_template_updates\b/i.test(text)) {
+          formatIssues.push(`第 #${fl.floor} 楼：存在未闭合或残留的 <ui_template_updates> 标签`);
+        }
+        if (enabledUiTemplates.length > 0 && !ver.uiDiff) {
+          formatIssues.push(`第 #${fl.floor} 楼：卡片已启用 UI 状态栏但本轮未输出 <ui_template_updates>`);
+        }
+        CLINIC_SLOP_RE.lastIndex = 0;
+        let m;
+        while ((m = CLINIC_SLOP_RE.exec(text)) !== null) {
+          slopCount++;
+          if (slopExamples.size < 10) slopExamples.add(m[0]);
+        }
+      }
+
+      const untriggeredEntries = [];
+      let triggeredEntryCount = 0;
+      for (let i = 0; i < dynamicEntries.length; i++) {
+        const e = dynamicEntries[i];
+        const label = String(e.comment || e.name || (e.keys || []).join("/") || `条目#${i + 1}`);
+        const hit = (e.uid != null && firedKeys.has(String(e.uid))) || (e.comment && firedKeys.has(String(e.comment)));
+        if (hit) triggeredEntryCount++;
+        else untriggeredEntries.push(label);
+      }
+
+      const parts = [
+        `完成 ${turnsCompleted}/${targetTurns} 轮自动试玩`,
+        `动态世界书触发 ${triggeredEntryCount}/${dynamicEntries.length} 条`,
+        slopCount > 0 ? `检出 ${slopCount} 处 AI 套话（${[...slopExamples].slice(0, 4).join("、")}）` : "未检出明显 AI 套话",
+        formatIssues.length > 0 ? `发现 ${formatIssues.length} 项格式问题` : "格式标签完整无残留",
+      ];
+      state.lastClinicReport = {
+        turnsCompleted,
+        triggeredEntryCount,
+        totalDynamicEntryCount: dynamicEntries.length,
+        untriggeredEntries,
+        formatIssues,
+        slopHits: { count: slopCount, examples: [...slopExamples] },
+        summary: parts.join("；") + "。",
+        createdAt: Date.now(),
+      };
+      return { ok: true, report: state.lastClinicReport };
+    } finally {
+      state.clinicRunning = false;
+      state.abortCtrl = null;
+      notify();
+    }
+  }
+
   function abort() {
-    if (state.running) state.abortCtrl?.abort();
+    state.clinicAborted = true;
+    if (state.running || state.clinicRunning) state.abortCtrl?.abort();
   }
 
   return {
@@ -1372,10 +1626,13 @@ export function createRphubPlaytestEngine({ ctx, getCard, onUpdate }) {
     resetSession,
     refreshRenderedFloors,
     sendUserMessage,
+    runAutoPlaytestClinic,
     replayFloor,
     resolveReplayFloorIndex,
     setReferencedFloor,
     switchFloorVersion,
+    editFloor,
+    deleteFloor,
     onCardCommitted,
     inspectForAgent,
     getOpeningTexts,

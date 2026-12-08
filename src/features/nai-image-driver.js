@@ -3,8 +3,171 @@ import { effect } from "../runtime/signal.js";
 import { buildNaiTagExtractSystemPrompt } from "../kernel/rphub-prompts.js";
 import { sanitizeApiKey } from "../runtime/ai-driver.js";
 
-export const getNaiBaseUrl = (token) => (String(token || "").trim().toUpperCase().startsWith("STA1N") ? "https://nai.sta1n.cn" : "https://std.loliyc.com");
+export const isSta1nToken = (token) => String(token || "").trim().toUpperCase().startsWith("STA1N");
+export const getNaiBaseUrl = (token) => (isSta1nToken(token) ? "https://nai.sta1n.cn" : "https://std.loliyc.com");
 const clampNaiSteps = (v) => { const n = Number(v); return !Number.isFinite(n) || n < 1 ? 28 : Math.min(28, Math.max(1, Math.round(n))); };
+
+export const NAI_CONFIG_DOM_FIELDS = [
+  ["s-nai-model", "model", "nai-diffusion-4-5-full"],
+  ["s-nai-size", "size", "竖图"],
+  ["s-nai-w", "width", "832"],
+  ["s-nai-h", "height", "1216"],
+  ["s-nai-steps", "steps", "28"],
+  ["s-nai-scale", "scale", "6"],
+  ["s-nai-cfg", "cfg", "0"],
+  ["s-nai-sampler", "sampler", "k_dpmpp_2m_sde"],
+  ["s-nai-noise", "noise_schedule", "karras"],
+  ["s-nai-neg", "neg", ""],
+  ["s-nai-seed", "seed", ""],
+  ["s-nai-nc", "nocache", "0"],
+];
+
+export function buildNaiGenerateRequest(token, params, customEndpointTemplate = "") {
+  const cleanToken = String(token || "").trim();
+  const sizeVal = params.size === "custom" ? `${params.width}x${params.height}` : params.size;
+  const tpl = String(customEndpointTemplate || "").trim();
+  if (tpl && tpl.includes("{prompt}")) {
+    const url = tpl.replace(/\{prompt\}/g, encodeURIComponent(params.prompt || ""));
+    return {
+      kind: "custom-get",
+      url,
+      init: {
+        method: "GET",
+        cache: "no-store",
+        headers: cleanToken ? { Authorization: `Bearer ${cleanToken}` } : {},
+      },
+    };
+  }
+  const baseBody = {
+    tag: params.prompt,
+    model: params.model,
+    artist: params.artist || "",
+    size: sizeVal,
+    steps: params.steps,
+    scale: params.scale,
+    cfg: params.cfg,
+    sampler: params.sampler,
+    negative: params.negativePrompt,
+    nocache: params.nocache,
+    noise_schedule: params.noise_schedule,
+    ...(params.seed ? { seed: params.seed } : {}),
+  };
+  if (isSta1nToken(cleanToken)) {
+    return {
+      kind: "sta1n-job",
+      url: `${getNaiBaseUrl(cleanToken)}/api/jobs`,
+      init: {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${cleanToken}`,
+        },
+        body: JSON.stringify(baseBody),
+      },
+    };
+  }
+  return {
+    kind: "std-post",
+    url: `${getNaiBaseUrl(cleanToken)}/generate`,
+    init: {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+        ...(cleanToken ? { Token: cleanToken } : {}),
+      },
+      body: JSON.stringify({
+        ...baseBody,
+        ...(cleanToken ? { token: cleanToken } : {}),
+      }),
+    },
+  };
+}
+
+async function assertValidImageResponse(resp) {
+  if (!resp || !resp.ok) {
+    const errTxt = await resp?.text?.().catch(() => resp?.statusText || "unknown") || "unknown";
+    throw new Error(`NAI 生图失败 (${resp?.status ?? 0}): ${errTxt.slice(0, 120)}`);
+  }
+  if (resp.headers?.get?.("x-error") === "1") {
+    const errTxt = await resp.text?.().catch(() => "") || "server x-error";
+    throw new Error(`NAI 生图服务端报错: ${errTxt.replace(/<[^>]+>/g, " ").trim().slice(0, 120)}`);
+  }
+  const ct = String(resp.headers?.get?.("content-type") || "image/png").toLowerCase();
+  if (ct.includes("application/json")) {
+    const d = await resp.json?.().catch(() => null);
+    const reason = d?.error || d?.detail || d?.data || d?.message || "返回了非图片 JSON 响应";
+    throw new Error(`NAI 生图失败: ${typeof reason === "string" ? reason : JSON.stringify(reason).slice(0, 120)}`);
+  }
+  if (ct.includes("image/svg+xml")) {
+    const errTxt = await resp.text?.().catch(() => "") || "";
+    throw new Error(`NAI 返回了错误占位 SVG: ${errTxt.replace(/<[^>]+>/g, " ").trim().slice(0, 120)}`);
+  }
+  const bytes = new Uint8Array(await resp.arrayBuffer());
+  if (!bytes.byteLength) throw new Error("返回图片为空");
+  const mime = ct.includes("image/") ? ct.split(";")[0].trim() : "image/png";
+  return { bytes, mime };
+}
+
+export async function executeNaiGeneration({
+  token,
+  params,
+  customEndpointTemplate = "",
+  fetchImpl = fetch,
+  onStatus = () => {},
+  _pollMs = 300,
+  _maxPolls = 400,
+} = {}) {
+  const cleanToken = String(token || "").trim();
+  const genReq = buildNaiGenerateRequest(cleanToken, params, customEndpointTemplate);
+  if (genReq.kind === "sta1n-job") {
+    const baseUrl = getNaiBaseUrl(cleanToken);
+    const authHeaders = { Authorization: `Bearer ${cleanToken}` };
+    const createResp = await fetchImpl(genReq.url, genReq.init);
+    if (!createResp.ok) {
+      const errTxt = await createResp.text().catch(() => createResp.statusText);
+      throw new Error(`NAI 任务提交失败 (${createResp.status}): ${errTxt.slice(0, 120)}`);
+    }
+    let job = await createResp.json().catch(() => null);
+    if (!job?.id) {
+      throw new Error(job?.error || job?.detail || job?.message || "NAI 任务提交失败：未返回任务 ID");
+    }
+    for (let attempt = 0; attempt < _maxPolls && job.status !== "done"; attempt++) {
+      if (job.status === "failed" || job.status === "error" || job.status === "cancelled") {
+        throw new Error(job.error || job.message || "生图失败");
+      }
+      onStatus(
+        job.queuePosition
+          ? `排队中 · 第 ${job.queuePosition} 个`
+          : `生成中 ${Math.round(job.generationProgress?.percent || 0)}%`
+      );
+      if (_pollMs > 0) await new Promise((r) => setTimeout(r, _pollMs));
+      const pollResp = await fetchImpl(`${baseUrl}/api/jobs/${encodeURIComponent(job.id)}`, {
+        headers: authHeaders,
+        cache: "no-store",
+      });
+      if (!pollResp.ok) {
+        const errTxt = await pollResp.text().catch(() => pollResp.statusText);
+        throw new Error(`NAI 任务查询失败 (${pollResp.status}): ${errTxt.slice(0, 120)}`);
+      }
+      job = await pollResp.json().catch(() => null);
+      if (!job) throw new Error("NAI 任务轮询返回无效 JSON");
+    }
+    if (job.status === "failed" || job.status === "error" || job.status === "cancelled") {
+      throw new Error(job.error || job.message || "生图失败");
+    }
+    if (job.status !== "done") throw new Error("NAI 生图任务超时，请稍后重试");
+    onStatus("图片已生成，正在拉取成图...");
+    const contentUrl = job.imageUrl
+      ? new URL(job.imageUrl, baseUrl).href
+      : `${baseUrl}/api/jobs/${encodeURIComponent(job.id)}/content`;
+    const imgResp = await fetchImpl(contentUrl, { headers: authHeaders, cache: "no-store" });
+    return assertValidImageResponse(imgResp);
+  }
+  const resp = await fetchImpl(genReq.url, genReq.init);
+  return assertValidImageResponse(resp);
+}
 
 const NAI_RPHUB_IMAGE_STYLES = [
   ["vertical", "RP-Hub · 韩漫小清新风", "masterpiece, best quality,[[[artist:dishwasher1910]]], {{yd_(orange_maru)}}, [artist:ciloranko], [artist:sho_(sho_lwlw)], [ningen mame], soft lighting,year 2024"],
@@ -39,6 +202,30 @@ export function mountNaiImageDriver({ kernel, ui, naiCache, store }) {
     effect(() => syncModeBtns(store.naiMode()));
   } else {
     kernel.kv.get("image", "nai_mode").then((saved) => { if (saved === "canary" || saved === "rphub") { localNaiMode = saved; syncModeBtns(saved); } }).catch(() => {});
+  }
+
+  const readNaiConfigFromDom = () => {
+    const cfg = {};
+    for (const [id, key, defVal] of NAI_CONFIG_DOM_FIELDS) {
+      const el = byId(id);
+      cfg[key] = el ? String(el.value ?? defVal) : String(defVal);
+    }
+    return cfg;
+  };
+  const persistNaiConfig = () => kernel.kv.set("nai", "config", readNaiConfigFromDom()).catch(() => {});
+
+  if (typeof document !== "undefined") {
+    kernel.kv.get("nai", "config").then((saved) => {
+      if (!saved || typeof saved !== "object") return;
+      for (const [id, key] of NAI_CONFIG_DOM_FIELDS) {
+        const el = byId(id);
+        if (el && saved[key] !== undefined && saved[key] !== null) el.value = String(saved[key]);
+      }
+    }).catch(() => {});
+    for (const [id] of NAI_CONFIG_DOM_FIELDS) {
+      const el = byId(id);
+      if (el) el.addEventListener("change", persistNaiConfig);
+    }
   }
 
   const styleSel = byId("rphub-style-select");
@@ -78,18 +265,6 @@ export function mountNaiImageDriver({ kernel, ui, naiCache, store }) {
     };
   }
 
-  function buildGenerateUrl(token, params) {
-    const ps = {
-      tag: params.prompt, token, model: params.model, artist: params.artist || "",
-      size: params.size === "custom" ? `${params.width}x${params.height}` : params.size,
-      steps: params.steps, scale: params.scale, cfg: params.cfg, sampler: params.sampler,
-      negative: params.negativePrompt, nocache: params.nocache, noise_schedule: params.noise_schedule,
-      ...(params.seed ? { seed: params.seed } : {}),
-    };
-    const qs = Object.entries(ps).filter(([, v]) => v !== "" && v != null).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
-    return `${getNaiBaseUrl(token)}/generate?${qs}`;
-  }
-
   async function applyAvatarBytes(card, bytes, mime = "image/png") {
     const latest = (await kernel.cards.read(card.id)) || card;
     const res = await kernel.cards.setAvatar(latest.id, latest.rev, bytes, mime);
@@ -117,11 +292,10 @@ export function mountNaiImageDriver({ kernel, ui, naiCache, store }) {
       }
       const token = await getNaiToken();
       if (!token) { ui.toast("请先在「工坊设置 → 生图配置」填写生图密钥", "error"); return null; }
-      const url = buildGenerateUrl(token, params);
       logDebug("fetch-start", { mode: currentMode(), model: params.model, seed: params.seed || "random" });
       setQueueStatus("生图请求已提交，排队生成中...");
-      let resp = null;
-      if (currentMode() === "rphub" && token.toUpperCase().startsWith("STA1N")) {
+      let imgResult = null;
+      if (currentMode() === "rphub" && isSta1nToken(token)) {
         try {
           setQueueStatus("RP-Hub 流式生图排队中...");
           const sr = await fetch(`${getNaiBaseUrl(token)}/v1/chat/completions`, {
@@ -130,23 +304,22 @@ export function mountNaiImageDriver({ kernel, ui, naiCache, store }) {
           });
           if (sr.ok) {
             const imgUrlM = String((await sr.json().catch(() => null))?.choices?.[0]?.message?.content || "").match(/https?:\/\/[^\s)"'<>]+\.(?:png|jpg|jpeg|webp)(?:\?[^\s)"'<>]*)?/i);
-            if (imgUrlM) { setQueueStatus("RP-Hub 已出图，正在拉取并写入本地缓存..."); resp = await fetch(imgUrlM[0], { cache: "no-store" }); }
+            if (imgUrlM) {
+              setQueueStatus("RP-Hub 已出图，正在拉取并写入本地缓存...");
+              const directResp = await fetch(imgUrlM[0], { cache: "no-store" });
+              imgResult = await assertValidImageResponse(directResp);
+            }
           }
         } catch {}
-        if (!resp?.ok) { setQueueStatus("RP-Hub 流式通道异常，自动降级 GET 直连生图..."); resp = await fetch(url, { cache: "no-store" }); }
+        if (!imgResult) {
+          setQueueStatus("RP-Hub 流式通道异常，自动降级任务队列生图...");
+          imgResult = await executeNaiGeneration({ token, params, onStatus: setQueueStatus });
+        }
       } else {
-        resp = await fetch(url, { cache: "no-store" });
-      }
-      if (!resp.ok) {
-        const errTxt = await resp.text().catch(() => resp.statusText);
-        logDebug("fetch-error", { status: resp.status, detail: errTxt.slice(0, 140) });
-        throw new Error(`NAI 生图失败 (${resp.status}): ${errTxt.slice(0, 80)}`);
+        imgResult = await executeNaiGeneration({ token, params, onStatus: setQueueStatus });
       }
       setQueueStatus("图片已生成，正在存入本地画廊...");
-      const ct = resp.headers.get("content-type") || "image/png";
-      const mime = ct.includes("image/") ? ct.split(";")[0] : "image/png";
-      const bytes = new Uint8Array(await resp.arrayBuffer());
-      if (!bytes.byteLength) throw new Error("返回图片为空");
+      const { bytes, mime } = imgResult;
       if (naiCache) await naiCache.put({ bytes, mime, cardId: card.id, cardName: card.data.name || "未命名", source: "nai-cache", fav: false, params });
       await applyAvatarBytes(card, bytes, mime);
       logDebug("done", { size: bytes.byteLength, cached: true });

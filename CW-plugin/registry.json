@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "repository": "https://github.com/qiyuan2403/CW-plugin",
-  "updatedAt": "2026-12-06",
+  "updatedAt": "2026-12-08",
   "plugins": [
     {
       "id": "pi-harness",

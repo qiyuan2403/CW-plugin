@@ -297,6 +297,8 @@ export function createPluginHost(kernel) {
     }
     const runSandboxed = Boolean(useSandbox);
     return withPersistLock(async () => {
+      const prevActiveWsId = activeWorkspaceId;
+      const prevActiveWsPlugin = prevActiveWsId ? (workspaces.get(prevActiveWsId)?.pluginId || null) : null;
       const touched = new Set();
       if (runSandboxed) {
         const pid = String(forcedId || "").trim() || `sandbox_${Date.now().toString(36)}`;
@@ -333,6 +335,9 @@ export function createPluginHost(kernel) {
           if (rec) { byId.set(pid, { ...rec, active: false }); await writeManifestUnlocked([...byId.values()]); }
           throw err;
         }
+      }
+      if (prevActiveWsId && prevActiveWsPlugin && touched.has(prevActiveWsPlugin) && workspaces.has(prevActiveWsId) && activeWorkspaceId !== prevActiveWsId) {
+        switchWorkspace(prevActiveWsId);
       }
       return [...touched];
     });
@@ -453,6 +458,7 @@ export function createPluginHost(kernel) {
     unregister: (id) => { deactivate(id); return registry.delete(id); },
     status: (id) => { const e = registry.get(id); return e ? { id: e.id, active: e.active, handles: e.handles.length, lastError: e.lastError || null } : null; },
     list: () => [...registry.values()].map((e) => ({ id: e.id, active: e.active, handles: e.handles.length, sandboxed: !!e.sandboxed, lastError: e.lastError || null })),
+    getActiveWorkspaceId: () => activeWorkspaceId,
     switchWorkspace,
   });
 }

@@ -203,7 +203,14 @@
         if (legacyCfg.key) ctx.kv.set("vector", "cfg", { ...legacyCfg, key: "" }).catch(() => {});
       }
       if (meta && Array.isArray(meta.docs)) {
-        docs = meta.docs.map((d) => ({ id: d.id, title: d.title, text: d.text, tokens: tokenize(d.text) }));
+        docs = meta.docs.map((d) => ({
+          id: d.id, title: d.title, text: d.text, tokens: tokenize(d.text),
+          ...(d.sourceType ? { sourceType: d.sourceType } : {}),
+          ...(d.nsId ? { nsId: d.nsId } : {}),
+          ...(d.refId ? { refId: d.refId } : {}),
+          ...(d.name ? { name: d.name } : {}),
+          ...(d.offset !== undefined ? { offset: d.offset } : {}),
+        }));
         dims = Number(meta.dims) || 0;
         norms = Float32Array.from(meta.norms || []);
         hasVec = Uint8Array.from(meta.hasVec || []);
@@ -235,23 +242,185 @@
         const res = await ctx.blobs.put(u8, "application/octet-stream");
         matBlobHash = res.hash;
       }
-      const compactDocs = docs.map((d) => ({ id: d.id, title: d.title, text: d.text }));
+      const compactDocs = docs.map((d) => ({
+        id: d.id, title: d.title, text: d.text,
+        ...(d.sourceType ? { sourceType: d.sourceType } : {}),
+        ...(d.nsId ? { nsId: d.nsId } : {}),
+        ...(d.refId ? { refId: d.refId } : {}),
+        ...(d.name ? { name: d.name } : {}),
+        ...(d.offset !== undefined ? { offset: d.offset } : {}),
+      }));
       await Promise.all([
         ctx.kv.set("vector", "index_v2", { v: 2, dims, matBlobHash, norms: Array.from(norms), hasVec: Array.from(hasVec), docs: compactDocs }),
         ctx.kv.set("cfg", cfg),
       ]);
     }
 
+    let loadStatePromise = null;
+
+    async function mergeReplacedChunks(shouldReplacePred, newChunks) {
+      const preserved = [], preservedVecs = [];
+      for (let i = 0; i < docs.length; i++) {
+        if (!shouldReplacePred(docs[i])) {
+          preserved.push(docs[i]);
+          preservedVecs.push(extractExistingFloatVec(i));
+        }
+      }
+      const allVecs = [...preservedVecs, ...new Array(newChunks.length).fill(null)];
+      if (cfg.url && cfg.key && cfg.model && newChunks.length) {
+        try {
+          const vecs = await fetchEmbedding(newChunks.map((d) => d.text.slice(0, 1200)));
+          if (vecs) vecs.forEach((v, i) => { allVecs[preserved.length + i] = v || null; });
+        } catch {}
+      }
+      docs = [...preserved, ...newChunks];
+      rebuildMatrixFromFloatVecs(allVecs);
+      rebuildBm25Index();
+      await saveState();
+      return docs.length;
+    }
+
+    async function indexText(text, { idPrefix = `imp_${Date.now()}`, title = "导入文本", sourceType = "ref", nsId = null, refId = "", name = "" } = {}) {
+      if (loadStatePromise) await loadStatePromise;
+      const prefix = String(idPrefix || `imp_${Date.now()}`);
+      const limit = Math.min(2400, Math.max(200, Number(cfg.chunkSize) || 900));
+      const step = Math.max(120, limit - 80);
+      const chunks = splitChunks(text, limit).map((c, i) => ({
+        id: `${prefix}:${i}`,
+        title: `${title} #${i + 1}`,
+        text: c,
+        tokens: tokenize(c),
+        sourceType,
+        ...(nsId ? { nsId } : {}),
+        refId: refId || prefix,
+        name: name || title,
+        offset: i * step,
+      }));
+      return mergeReplacedChunks((d) => String(d.id || "").startsWith(`${prefix}:`), chunks);
+    }
+
+    async function indexCurrentCard(targetCid = null) {
+      if (loadStatePromise) await loadStatePromise;
+      const metas = await ctx.cards.listMeta();
+      const activeDomCid = typeof document !== "undefined"
+        ? document.querySelector("#char-list-m .sidebar-item.active, #char-list-d .sidebar-item.active")?.dataset?.cardId
+        : null;
+      const cid = targetCid || ctx.ui?.getActiveCard?.()?.id || activeDomCid || metas[0]?.id;
+      const card = cid ? await ctx.cards.read(cid) : null;
+      if (!card) return 0;
+      const next = [], seen = new Set();
+      const pushChunk = (id, title, txt) => {
+        if (txt && !seen.has(txt)) { seen.add(txt); next.push({ id, title, text: txt, tokens: tokenize(txt), sourceType: "card" }); }
+      };
+      for (const [f, lbl] of [["name", "名称"], ["description", "描述"], ["personality", "性格"], ["scenario", "场景"], ["first_mes", "开场白"], ["mes_example", "对话示例"], ["creator_notes", "作者注释"], ["system_prompt", "系统提示"], ["post_history_instructions", "后续指令"]]) {
+        for (const [ci, ch] of splitChunks(card.data[f], cfg.chunkSize).entries()) pushChunk(`${cid}:${f}:${ci}`, `${card.data.name || "角色"} · ${lbl}${ci ? `#${ci + 1}` : ""}`, ch);
+      }
+      for (const [i, e] of (card.data.worldInfo || []).entries()) {
+        for (const [ci, ch] of splitChunks(`${e.comment || ""} ${(e.keys || []).join(" ")} ${e.content || ""}`.trim(), cfg.chunkSize).entries()) {
+          pushChunk(`${cid}:wi:${i}:${ci}`, `世界书 · ${e.comment || "#" + (i + 1)}`, ch);
+        }
+      }
+      // Non-destructive merge: only replace chunks belonging to this cardId!
+      const count = await mergeReplacedChunks((d) => String(d.id || "").startsWith(`${cid}:`), next);
+      if (typeof syncUI === "function") syncUI();
+      return count;
+    }
+
+    async function indexWorkspaceRefs(targetNsId = null) {
+      if (loadStatePromise) await loadStatePromise;
+      if (!ctx.workspaces?.getActive) return 0;
+      const ns = (targetNsId && ctx.workspaces.get ? await ctx.workspaces.get(targetNsId) : null) || await ctx.workspaces.getActive();
+      if (!ns) return 0;
+      const wsId = ns.id || "default";
+      const limit = Math.min(2400, Math.max(200, Number(cfg.chunkSize) || 900));
+      const step = Math.max(120, limit - 80);
+      const next = [];
+      for (const ref of (ns.refs || [])) {
+        const chunks = splitChunks(ref.content || "", limit);
+        chunks.forEach((ch, ci) => {
+          next.push({
+            id: `ref:${wsId}:${ref.id}:${ci}`,
+            title: `${ref.name || "参考资料"} #${ci + 1}`,
+            text: ch,
+            tokens: tokenize(ch),
+            sourceType: "ref",
+            nsId: wsId,
+            refId: ref.id,
+            name: ref.name || "参考资料",
+            offset: ci * step,
+          });
+        });
+      }
+      const count = await mergeReplacedChunks((d) => String(d.id || "").startsWith(`ref:${wsId}:`), next);
+      if (typeof syncUI === "function") syncUI();
+      return count;
+    }
+
+    async function searchRefs(query, { maxHits = 8, nsId = null } = {}) {
+      if (loadStatePromise) await loadStatePromise;
+      const q = String(query || "").trim();
+      if (!q || !docs.length) return { ok: true, totalHits: 0, hits: [] };
+      const lim = Math.max(1, Math.min(20, Number(maxHits) || 8));
+      let qVec = null;
+      if (cfg.url && cfg.key && cfg.model) {
+        try { qVec = (await fetchEmbedding([q]))?.[0] || null; } catch {}
+      }
+      const rawHits = hybridSearch(q, Math.max(lim * 3, 24), qVec);
+      const hasRefDocs = docs.some((d) => d.sourceType === "ref" || String(d.id || "").startsWith("imp_") || String(d.id || "").startsWith("ref:"));
+      const filtered = hasRefDocs
+        ? rawHits.filter((h) => {
+            const d = h.doc;
+            const isRef = d.sourceType === "ref" || String(d.id || "").startsWith("imp_") || String(d.id || "").startsWith("ref:");
+            if (!isRef) return false;
+            if (nsId && d.nsId && d.nsId !== nsId) return false;
+            return true;
+          })
+        : rawHits;
+      const hits = filtered.slice(0, lim).map((h) => ({
+        id: h.doc.id,
+        refId: h.doc.refId || h.doc.id,
+        name: h.doc.name || h.doc.title,
+        title: h.doc.title,
+        sourceType: h.doc.sourceType || "ref",
+        offset: h.doc.offset ?? 0,
+        snippet: h.doc.text,
+        rrfScore: h.rrfScore,
+        bm25: h.bm25,
+        cosine: h.cosine,
+      }));
+      return { ok: true, totalHits: hits.length, hits };
+    }
+
+    const bridge = { searchRefs, hybridSearch, indexText, indexWorkspaceRefs };
+    if (typeof globalThis !== "undefined") globalThis.CWVectorRagBridge = bridge;
+    ctx.registerDisposable(() => {
+      if (typeof globalThis !== "undefined" && globalThis.CWVectorRagBridge === bridge) {
+        delete globalThis.CWVectorRagBridge;
+      }
+    });
+
+    let syncUI = null;
     const stabs = typeof document !== "undefined" ? document.querySelector("#modal-settings .s-tabs") : null;
     const sbody = typeof document !== "undefined" ? document.querySelector("#modal-settings .modal-body") : null;
     if (!stabs || !sbody) {
-      const ready = loadState();
+      loadStatePromise = loadState();
       return {
-        ready,
+        ready: loadStatePromise,
         hybridSearch,
+        searchRefs,
+        indexCurrentCard,
+        indexWorkspaceRefs,
+        indexText,
         runInt8PrecisionBenchmark,
         setDocsWithVectors: async (items) => {
-          docs = items.map((d) => ({ id: d.id, title: d.title || d.id, text: d.text, tokens: tokenize(d.text) }));
+          docs = items.map((d) => ({
+            id: d.id, title: d.title || d.id, text: d.text, tokens: tokenize(d.text),
+            ...(d.sourceType ? { sourceType: d.sourceType } : {}),
+            ...(d.nsId ? { nsId: d.nsId } : {}),
+            ...(d.refId ? { refId: d.refId } : {}),
+            ...(d.name ? { name: d.name } : {}),
+            ...(d.offset !== undefined ? { offset: d.offset } : {}),
+          }));
           rebuildMatrixFromFloatVecs(items.map((d) => d.vec || null));
           rebuildBm25Index();
           await saveState();
@@ -282,6 +451,7 @@
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button class="btn btn-o btn-sm" id="vdb-fetch-models" type="button">获取向量模型</button>
           <button class="btn btn-p btn-sm" id="vdb-idx-card" type="button">全字段分块索引</button>
+          <button class="btn btn-o btn-sm" id="vdb-idx-refs" type="button">索引参考资料</button>
           <button class="btn btn-o btn-sm" id="vdb-import-btn" type="button">导入文本库</button>
           <button class="btn btn-o btn-sm" id="vdb-bench" type="button">int8 精度测试</button>
           <button class="btn btn-o btn-sm" id="vdb-clear" type="button">清理旧索引</button>
@@ -294,7 +464,7 @@
     sbody.appendChild(pane);
 
     const qEl = (s) => pane.querySelector(s);
-    function syncUI() {
+    syncUI = function () {
       qEl("#vdb-cnt").textContent = String(docs.length);
       qEl("#vdb-st").textContent = cfg.model ? `Int8 混合 (${cfg.model})` : "离线 BM25+RRF";
       if (qEl("#vdb-url")) qEl("#vdb-url").value = cfg.url || "";
@@ -304,47 +474,7 @@
       if (sel && cfg.models?.length) {
         sel.innerHTML = `<option value="">(离线 BM25 模式)</option>` + cfg.models.map((m) => `<option value="${esc(m)}" ${m === cfg.model ? "selected" : ""}>${esc(m)}</option>`).join("");
       }
-    }
-
-    async function indexCurrentCard() {
-      await loadStatePromise;
-      const metas = await ctx.cards.listMeta();
-      const cid = ctx.ui?.getActiveCard?.()?.id || document.querySelector("#char-list-m .sidebar-item.active, #char-list-d .sidebar-item.active")?.dataset?.cardId || metas[0]?.id;
-      const card = cid ? await ctx.cards.read(cid) : null;
-      if (!card) return 0;
-      const preserved = [], preservedVecs = [];
-      for (let i = 0; i < docs.length; i++) {
-        if (String(docs[i].id || "").startsWith("imp_")) {
-          preserved.push(docs[i]);
-          preservedVecs.push(extractExistingFloatVec(i));
-        }
-      }
-      const next = [], seen = new Set(preserved.map((d) => d.text));
-      const pushChunk = (id, title, txt) => {
-        if (!seen.has(txt)) { seen.add(txt); next.push({ id, title, text: txt, tokens: tokenize(txt) }); }
-      };
-      for (const [f, lbl] of [["name", "名称"], ["description", "描述"], ["personality", "性格"], ["scenario", "场景"], ["first_mes", "开场白"], ["mes_example", "对话示例"], ["creator_notes", "作者注释"], ["system_prompt", "系统提示"], ["post_history_instructions", "后续指令"]]) {
-        for (const [ci, ch] of splitChunks(card.data[f], cfg.chunkSize).entries()) pushChunk(`${cid}:${f}:${ci}`, `${card.data.name || "角色"} · ${lbl}${ci ? `#${ci + 1}` : ""}`, ch);
-      }
-      for (const [i, e] of (card.data.worldInfo || []).entries()) {
-        for (const [ci, ch] of splitChunks(`${e.comment || ""} ${(e.keys || []).join(" ")} ${e.content || ""}`.trim(), cfg.chunkSize).entries()) {
-          pushChunk(`${cid}:wi:${i}:${ci}`, `世界书 · ${e.comment || "#" + (i + 1)}`, ch);
-        }
-      }
-      const allVecs = [...preservedVecs, ...new Array(next.length).fill(null)];
-      if (cfg.url && cfg.key && cfg.model && next.length) {
-        try {
-          const vecs = await fetchEmbedding(next.map((d) => d.text.slice(0, 1200)));
-          if (vecs) vecs.forEach((v, i) => { allVecs[preserved.length + i] = v || null; });
-        } catch {}
-      }
-      docs = [...preserved, ...next];
-      rebuildMatrixFromFloatVecs(allVecs);
-      rebuildBm25Index();
-      await saveState();
-      syncUI();
-      return docs.length;
-    }
+    };
 
     const onClick = async (e) => {
       await loadStatePromise;
@@ -363,6 +493,10 @@
         cfg.url = qEl("#vdb-url")?.value?.trim() || ""; cfg.key = readKey();
         cfg.model = qEl("#vdb-model")?.value || ""; cfg.chunkSize = Number(qEl("#vdb-chunk")?.value || 900);
         qEl("#vdb-res").innerHTML = `<div style="font-size:12px;color:var(--accent);">已完成 9 字段+世界书分块倒排+Int8 索引，共 ${await indexCurrentCard()} 个片段。</div>`;
+      } else if (id === "vdb-idx-refs") {
+        cfg.url = qEl("#vdb-url")?.value?.trim() || ""; cfg.key = readKey();
+        cfg.model = qEl("#vdb-model")?.value || ""; cfg.chunkSize = Number(qEl("#vdb-chunk")?.value || 900);
+        qEl("#vdb-res").innerHTML = `<div style="font-size:12px;color:var(--accent);">已完成工作区参考资料分块索引，当前总计 ${await indexWorkspaceRefs()} 个片段。</div>`;
       } else if (id === "vdb-bench") {
         const b = runInt8PrecisionBenchmark();
         qEl("#vdb-res").innerHTML = `<div class="mono" style="font-size:12px;padding:8px 10px;border:1px solid var(--bd);border-radius:var(--r-md);background:var(--bg-inset);">int8 量化精度测试 (512d×50)：avgDiff=${b.avgDiff} · maxDiff=${b.maxDiff} · avgCosErr=${b.avgCosErr}</div>`;
@@ -384,30 +518,16 @@
     const onChange = async (e) => {
       await loadStatePromise;
       if (e.target.id === "vdb-file" && e.target.files?.[0]) {
-        const prevCount = docs.length;
-        const prevVecs = Array.from({ length: prevCount }, (_, i) => extractExistingFloatVec(i));
-        const f = e.target.files[0], added = [];
-        splitChunks(await f.text(), cfg.chunkSize).forEach((c, i) => {
-          const rec = { id: `imp_${Date.now()}_${i}`, title: `${f.name} #${i + 1}`, text: c, tokens: tokenize(c) };
-          docs.push(rec); added.push(rec);
-        });
-        const allVecs = [...prevVecs, ...new Array(added.length).fill(null)];
-        if (cfg.url && cfg.key && cfg.model && added.length) {
-          try {
-            const vecs = await fetchEmbedding(added.map((d) => d.text.slice(0, 1200)));
-            if (vecs) vecs.forEach((v, i) => { allVecs[prevCount + i] = v || null; });
-          } catch {}
-        }
-        rebuildMatrixFromFloatVecs(allVecs);
-        rebuildBm25Index();
-        await saveState(); syncUI(); e.target.value = "";
+        const f = e.target.files[0];
+        await indexText(await f.text(), { idPrefix: `imp_${Date.now()}`, title: f.name, name: f.name, sourceType: "ref" });
+        syncUI(); e.target.value = "";
       }
     };
 
     pane.addEventListener("click", onClick);
     pane.addEventListener("change", onChange);
-    const loadStatePromise = loadState().then(syncUI);
+    loadStatePromise = loadState().then(syncUI);
     ctx.registerDisposable(() => { pane.removeEventListener("click", onClick); pane.removeEventListener("change", onChange); tab.remove(); pane.remove(); });
-    return { hybridSearch, indexCurrentCard, runInt8PrecisionBenchmark };
+    return { hybridSearch, searchRefs, indexCurrentCard, indexWorkspaceRefs, indexText, runInt8PrecisionBenchmark };
   });
 })();

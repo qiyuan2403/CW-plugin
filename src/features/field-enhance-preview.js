@@ -1,14 +1,57 @@
 import { esc } from "../kernel/esc.js";
 import { effect } from "../runtime/signal.js";
 import { buildFieldEnhanceSystemPrompt } from "../kernel/rphub-prompts.js";
+import { diffText, compactDiffParts } from "../kernel/patch-engine.js";
 
 const FIELD_META = [
   ["description", "角色描述"], ["personality", "性格设定"], ["scenario", "场景背景"],
   ["first_mes", "开场白"], ["mes_example", "对话示例"], ["system_prompt", "系统提示词"], ["creator_notes", "作者注释"],
 ];
 
-export function createFieldEnhancePreviewFeature({ kernel, getActiveCard, toast, onCommitted }) {
-  let feModal = null, pvModal = null, activeField = "description", aiDraft = "";
+export function renderInlineDiffHtml(beforeText = "", afterText = "") {
+  const parts = compactDiffParts(diffText(String(beforeText ?? ""), String(afterText ?? "")));
+  let added = 0, removed = 0;
+  const html = parts.map((p) => {
+    if (p.type === "del") { removed += p.text.length; return `<del>${esc(p.text)}</del>`; }
+    if (p.type === "add") { added += p.text.length; return `<ins>${esc(p.text)}</ins>`; }
+    if (p.type === "gap") return `<span style="color:var(--tx3);padding:0 4px;">${esc(p.text)}</span>`;
+    return esc(p.text);
+  }).join("");
+  return { html, added, removed };
+}
+
+export function createFieldEnhancePreviewFeature({ kernel, getActiveCard, toast, onCommitted, store = null }) {
+  let feModal = null, pvModal = null, activeField = "description", aiDraft = "", aiDiffMode = "diff";
+
+  const getActiveGreetingIdx = () => Math.max(0, Number(store?.activeGreetingIdx?.peek?.() || 0));
+  const readFieldValue = (card, field) => {
+    if (field === "first_mes") {
+      const gIdx = getActiveGreetingIdx();
+      if (gIdx > 0) return String(card?.data?.alternate_greetings?.[gIdx - 1] ?? "");
+    }
+    return String(card?.data?.[field] ?? "");
+  };
+  const writeFieldValue = (nextData, field, val) => {
+    if (field === "first_mes") {
+      const gIdx = getActiveGreetingIdx();
+      if (gIdx > 0) {
+        const alts = Array.isArray(nextData.alternate_greetings) ? nextData.alternate_greetings.map((g) => String(g ?? "")) : [];
+        while (alts.length < gIdx) alts.push("");
+        alts[gIdx - 1] = val;
+        nextData.alternate_greetings = alts;
+        return;
+      }
+    }
+    nextData[field] = val;
+  };
+  const getFieldLabel = (field) => {
+    const base = FIELD_META.find(([k]) => k === field)?.[1] || field;
+    if (field === "first_mes") {
+      const gIdx = getActiveGreetingIdx();
+      return gIdx > 0 ? `${base} (#${gIdx + 1} 分支)` : `${base} (#1 主开场)`;
+    }
+    return base;
+  };
 
   function ensureFeModal() {
     if (feModal) return feModal;
@@ -16,19 +59,37 @@ export function createFieldEnhancePreviewFeature({ kernel, getActiveCard, toast,
     feModal.className = "modal-backdrop";
     feModal.id = "modal-fe";
     feModal.setAttribute("role", "dialog");
-    feModal.innerHTML = `<div class="modal-box" style="max-width:680px;max-height:90vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title" id="fe-hd">专注编辑 · AI 字段精修</div><div style="display:flex;gap:6px;"><button class="btn btn-p btn-sm" id="fe-accept" type="button">保存修改</button><button class="btn btn-o btn-sm" id="fe-cancel" type="button" data-action="close-modal">关闭</button></div></div><div class="modal-body" id="fe-bd" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><select class="select" id="fe-field-sel" style="flex:1;min-width:140px;">${FIELD_META.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select><span id="fe-char-cnt" class="mono" style="font-size:12px;color:var(--tx3);">0 字</span></div><textarea class="textarea" id="fe-editor" style="min-height:220px;line-height:1.65;" placeholder="在此专注编辑该字段内容..."></textarea><div style="display:flex;gap:8px;"><input class="input" id="fe-custom-inst" placeholder="输入 AI 精修要求..." style="flex:1;min-width:0;" /><button class="btn btn-o btn-sm" id="fe-run-custom" type="button" style="flex-shrink:0;">执行精修</button></div><div id="fe-ai-box" style="display:none;flex-direction:column;gap:8px;border:1px solid var(--bd);border-radius:var(--r-md);padding:10px;background:var(--bg-inset);"><div style="display:flex;justify-content:space-between;align-items:center;"><strong style="font-size:12px;color:var(--accent);">AI 精修结果预览</strong><button class="btn btn-p btn-xs" id="fe-apply-ai" type="button">填入编辑器</button></div><pre id="fe-ai-out" style="margin:0;white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:180px;overflow:auto;"></pre></div></div></div>`;
+    feModal.innerHTML = `<div class="modal-box" style="max-width:680px;max-height:90vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title" id="fe-hd">专注编辑 · AI 字段精修</div><div style="display:flex;gap:6px;"><button class="btn btn-p btn-sm" id="fe-accept" type="button">保存修改</button><button class="btn btn-o btn-sm" id="fe-cancel" type="button" data-action="close-modal">关闭</button></div></div><div class="modal-body" id="fe-bd" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><select class="select" id="fe-field-sel" style="flex:1;min-width:140px;">${FIELD_META.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select><span id="fe-char-cnt" class="mono" style="font-size:12px;color:var(--tx3);">0 字</span></div><textarea class="textarea" id="fe-editor" style="min-height:220px;line-height:1.65;" placeholder="在此专注编辑该字段内容..."></textarea><div style="display:flex;gap:8px;"><input class="input" id="fe-custom-inst" placeholder="输入 AI 精修要求..." style="flex:1;min-width:0;" /><button class="btn btn-o btn-sm" id="fe-run-custom" type="button" style="flex-shrink:0;">执行精修</button></div><div id="fe-ai-box" style="display:none;flex-direction:column;gap:8px;border:1px solid var(--bd);border-radius:var(--r-md);padding:10px;background:var(--bg-inset);"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><div style="display:flex;align-items:center;gap:8px;"><strong style="font-size:12px;color:var(--accent);">AI 精修结果预览</strong><span id="fe-diff-stat" class="mono" style="font-size:11px;"></span></div><div style="display:flex;gap:4px;"><button class="btn btn-p btn-xs" id="fe-view-diff" type="button">红绿对比</button><button class="btn btn-o btn-xs" id="fe-view-raw" type="button">纯文本</button><button class="btn btn-p btn-xs" id="fe-apply-ai" type="button">填入编辑器</button></div></div><div id="fe-ai-diff" class="fe-diff-view"></div><pre id="fe-ai-out" style="display:none;margin:0;white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:200px;overflow:auto;padding:8px 10px;border-radius:var(--r-sm);background:var(--bg-card);border:1px solid var(--bd);"></pre></div></div></div>`;
     document.body.appendChild(feModal);
     const ed = feModal.querySelector("#fe-editor"), sel = feModal.querySelector("#fe-field-sel"), cnt = feModal.querySelector("#fe-char-cnt");
+    const diffEl = feModal.querySelector("#fe-ai-diff"), rawEl = feModal.querySelector("#fe-ai-out"), statEl = feModal.querySelector("#fe-diff-stat");
+    const btnDiff = feModal.querySelector("#fe-view-diff"), btnRaw = feModal.querySelector("#fe-view-raw");
     const syncCnt = () => { cnt.textContent = `${ed.value.length} 字`; };
+    const syncViewMode = () => {
+      const showDiff = aiDiffMode === "diff";
+      if (diffEl) diffEl.style.display = showDiff ? "block" : "none";
+      if (rawEl) rawEl.style.display = showDiff ? "none" : "block";
+      btnDiff?.classList.toggle("btn-p", showDiff); btnDiff?.classList.toggle("btn-o", !showDiff);
+      btnRaw?.classList.toggle("btn-p", !showDiff); btnRaw?.classList.toggle("btn-o", showDiff);
+    };
+    btnDiff?.addEventListener("click", () => { aiDiffMode = "diff"; syncViewMode(); });
+    btnRaw?.addEventListener("click", () => { aiDiffMode = "raw"; syncViewMode(); });
     ed.addEventListener("input", syncCnt);
-    sel.addEventListener("change", () => { activeField = sel.value; ed.value = String(getActiveCard()?.data?.[activeField] || ""); syncCnt(); });
+    sel.addEventListener("change", () => {
+      activeField = sel.value;
+      ed.value = readFieldValue(getActiveCard(), activeField);
+      if (feModal.querySelector("#fe-hd")) feModal.querySelector("#fe-hd").textContent = `专注编辑 · ${getFieldLabel(activeField)}`;
+      syncCnt();
+    });
     feModal.querySelector("#fe-run-custom").addEventListener("click", async () => {
       const inst = feModal.querySelector("#fe-custom-inst").value.trim(), curText = ed.value.trim();
       if (!inst) return toast("请输入精修要求", "err");
       if (!curText) return toast("当前字段内容为空", "err");
-      const box = feModal.querySelector("#fe-ai-box"), out = feModal.querySelector("#fe-ai-out");
+      const box = feModal.querySelector("#fe-ai-box");
       box.style.display = "flex";
-      out.textContent = "正在调用 AI 精修...";
+      if (diffEl) diffEl.textContent = "正在调用 AI 精修...";
+      if (rawEl) rawEl.textContent = "正在调用 AI 精修...";
+      if (statEl) statEl.textContent = "";
       try {
         const resp = await kernel.ai.invoke({
           messages: [
@@ -37,18 +98,26 @@ export function createFieldEnhancePreviewFeature({ kernel, getActiveCard, toast,
           ],
         });
         aiDraft = String(resp.output || resp.text || "").trim();
-        out.textContent = aiDraft || "(AI 返回为空)";
-      } catch (err) { out.textContent = `精修失败：${err.message}`; }
+        rawEl.textContent = aiDraft || "(AI 返回为空)";
+        const diffRes = renderInlineDiffHtml(curText, aiDraft);
+        if (diffEl) diffEl.innerHTML = diffRes.html || esc(aiDraft || "(AI 返回为空)");
+        if (statEl) statEl.innerHTML = `<span style="color:var(--ok);">+${diffRes.added}</span> <span style="color:var(--err);">-${diffRes.removed}</span>`;
+        aiDiffMode = "diff";
+        syncViewMode();
+      } catch (err) {
+        if (diffEl) diffEl.textContent = `精修失败：${err.message}`;
+        if (rawEl) rawEl.textContent = `精修失败：${err.message}`;
+      }
     });
     feModal.querySelector("#fe-apply-ai").addEventListener("click", () => { if (!aiDraft) return; ed.value = aiDraft; syncCnt(); toast("已将 AI 精修内容填入编辑器"); });
     feModal.querySelector("#fe-accept").addEventListener("click", async () => {
       const card = getActiveCard();
       if (!card) return;
       const next = structuredClone(card.data);
-      next[activeField] = ed.value;
+      writeFieldValue(next, activeField, ed.value);
       onCommitted?.(await kernel.cards.commit(card.id, card.rev, next, { reason: `field-edit:${activeField}` }));
       feModal.classList.remove("open");
-      toast(`已保存「${FIELD_META.find(([k]) => k === activeField)?.[1] || activeField}」`);
+      toast(`已保存「${getFieldLabel(activeField)}」`);
     });
     return feModal;
   }
@@ -99,7 +168,8 @@ export function createFieldEnhancePreviewFeature({ kernel, getActiveCard, toast,
       activeField = field;
       const ed = feModal.querySelector("#fe-editor");
       feModal.querySelector("#fe-field-sel").value = field;
-      ed.value = String(getActiveCard()?.data?.[field] || "");
+      if (feModal.querySelector("#fe-hd")) feModal.querySelector("#fe-hd").textContent = `专注编辑 · ${getFieldLabel(field)}`;
+      ed.value = readFieldValue(getActiveCard(), field);
       feModal.querySelector("#fe-char-cnt").textContent = `${ed.value.length} 字`;
       feModal.querySelector("#fe-ai-box").style.display = "none";
       feModal.classList.add("open");
@@ -114,6 +184,7 @@ export function mountFieldEnhancePreview({ kernel, ui, store }) {
     getActiveCard: ui.getActiveCard,
     toast: ui.toast,
     onCommitted: (c) => ui.setActiveCard(c),
+    store,
   });
 
   function renderCardTagsAndExtras(card) {

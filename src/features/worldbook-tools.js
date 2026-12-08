@@ -1,6 +1,6 @@
 import { esc } from "../kernel/esc.js";
 import { simulateCardWorldbook } from "../kernel/card-verifier.js";
-import { normalizeWorldbookEntry } from "../kernel/compat/worldbook.js";
+import { normalizeWorldbookEntry, exportWorldbookEntry, exportWorldbookPosition, normalizeWorldbookPosition } from "../kernel/compat/worldbook.js";
 
 const POS_LABELS = { "0": "角色前", "1": "角色后", "4": "按深度", system_top: "系统顶", global_note: "全局备注", user_top: "用户顶", assistant_top: "AI顶" };
 const POS_ORDER = ["system_top", "global_note", "0", "1", "4", "user_top", "assistant_top"];
@@ -18,11 +18,25 @@ function getPosNum(e) {
   const raw = e?.position;
   if (raw === "before_char") return "0";
   if (raw === "after_char") return "1";
+  if (raw === "at_depth") return "4";
   const key = String(raw ?? "1").trim();
   return POS_LABELS[key] ? key : "1";
 }
 
-export function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCommitted }) {
+export function buildSingleWorldbookExport(rawEntry = {}) {
+  const normalized = normalizeWorldbookEntry({
+    ...rawEntry,
+    position: normalizeWorldbookPosition(rawEntry.position, 1),
+  });
+  const exported = exportWorldbookEntry(normalized, 0);
+  return {
+    ...exported,
+    position: exportWorldbookPosition(normalized.position),
+    insertion_order: exported.order,
+  };
+}
+
+export function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCommitted, askConfirm }) {
   let modal = null, activeTab = "batch", groupMode = "group", groupFilter = "all", lastSimOutput = "", customTemplates = [];
   const selected = new Set(), collapsedGroups = new Set();
   let wsPrefs = { sortPref: "none", groupEnabled: false, groupMode: "group", groupThreshold: 100 };
@@ -257,7 +271,19 @@ export function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCo
     if (!idxs.length) return toast("请先勾选至少一条世界书条目", "err");
     if (act === "batch-export") { downloadWbToolJson("worldbook-selected.json", idxs.map((i) => entries[i])); return toast(`已导出 ${idxs.length} 条选中条目`); }
     const next = structuredClone(entries);
-    if (act === "batch-delete") { const drop = new Set(idxs); selected.clear(); await commitEntries(next.filter((_, i) => !drop.has(i)), "worldbook-batch-delete"); return toast(`已删除 ${idxs.length} 条条目`); }
+    if (act === "batch-delete") {
+      const doDelete = async () => {
+        const drop = new Set(idxs);
+        selected.clear();
+        await commitEntries(next.filter((_, i) => !drop.has(i)), "worldbook-batch-delete");
+        toast(`已删除 ${idxs.length} 条条目`);
+      };
+      if (typeof askConfirm === "function") {
+        askConfirm("批量删除世界书条目", `确定删除选中的 ${idxs.length} 条世界书条目？此操作不可撤销。`, doDelete);
+        return;
+      }
+      return doDelete();
+    }
     const ops = {
       "batch-enable": () => idxs.forEach((i) => { next[i].enabled = true; }),
       "batch-disable": () => idxs.forEach((i) => { next[i].enabled = false; }),
@@ -301,23 +327,23 @@ export function createWorldbookToolsFeature({ kernel, getActiveCard, toast, onCo
 }
 
 export function mountWorldbookTools({ kernel, ui, store }) {
-  const feat = createWorldbookToolsFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, onCommitted: (c) => ui.setActiveCard(c) });
+  const feat = createWorldbookToolsFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, askConfirm: ui.askConfirm, onCommitted: (c) => ui.setActiveCard(c) });
   store?.registerActions({
     "open-worldsmith": () => feat.open("batch"),
     "import-wi": () => document.getElementById("f-wi-import")?.click(),
     "export-wi-editor": () => {
       const g = (id) => document.getElementById(id);
-      const entry = {
+      const entry = buildSingleWorldbookExport({
         enabled: g("wi-e-enabled")?.checked !== false, comment: g("wi-e-comment")?.value || "未命名条目",
         keys: (g("wi-e-keys")?.value || "").split(/[,，]/).map((s) => s.trim()).filter(Boolean),
         content: g("wi-e-content")?.value || "", constant: !!g("wi-e-const")?.checked,
-        selective: g("wi-e-sel")?.checked !== false, use_regex: !!g("wi-e-regex")?.checked,
-        position: Number(g("wi-e-pos")?.value || 1), insertion_order: Number(g("wi-e-order")?.value || 100),
-        probability: Number(g("wi-e-prob")?.value ?? 100), use_probability: g("wi-e-use-probability")?.checked !== false,
-        depth: Number(g("wi-e-depth")?.value || 4), scan_depth: Number(g("wi-e-scan-depth")?.value || 2),
-        group: g("wi-e-group")?.value || "", context_percent: Number(g("wi-e-ctxpct")?.value ?? 100),
-        budget_cap: Number(g("wi-e-budget")?.value || 0), overflow_alert: !!g("wi-e-overflow")?.checked,
-      };
+        selective: g("wi-e-sel")?.checked !== false, useRegex: !!g("wi-e-regex")?.checked,
+        position: g("wi-e-pos")?.value ?? "1", order: Number(g("wi-e-order")?.value || 100),
+        probability: Number(g("wi-e-prob")?.value ?? 100), useProbability: g("wi-e-use-probability")?.checked !== false,
+        depth: Number(g("wi-e-depth")?.value || 4), scanDepth: Number(g("wi-e-scan-depth")?.value || 2),
+        group: g("wi-e-group")?.value || "", contextPercent: Number(g("wi-e-ctxpct")?.value ?? 100),
+        budgetCap: Number(g("wi-e-budget")?.value || 0), overflowAlert: !!g("wi-e-overflow")?.checked,
+      });
       downloadWbToolJson(`${entry.comment}.json`, entry);
       ui.toast("已导出完整世界书条目 JSON", "success");
     },

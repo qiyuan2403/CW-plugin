@@ -112,14 +112,35 @@ export function normalizeRegexModifiers(pattern, flags = "g") {
 
 const UNSAFE_REDOS_PATTERNS = [
   /\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*{]/, // nested quantifiers e.g. (a+)+
-  /\((?:[^()|\\]|\\.)+\|(?:[^()|\\]|\\.)*\)[+*{]/, // alternation under quantifier e.g. (a|aa)+
   /\\[1-9]\s*[+*{]/,                                 // quantified backreference e.g. (\w+)\1+
 ];
+const QUANTIFIED_ALT_RE = /\((?:\?:)?((?:[^()|\\]|\\.)+\|(?:[^()\\]|\\.)*)\)[+*{]/g;
+const ALT_META_RE = /[.*+?[\]{}^$]|\\[dwsDWSbBpP0-9]/;
+
+function hasUnsafeQuantifiedAlternation(pattern) {
+  QUANTIFIED_ALT_RE.lastIndex = 0;
+  let m;
+  while ((m = QUANTIFIED_ALT_RE.exec(pattern)) !== null) {
+    const branches = m[1].split("|");
+    const literals = [];
+    for (const b of branches) {
+      if (!b) return true;
+      if (ALT_META_RE.test(b.replace(/\\[^dwsDWSbBpP0-9]/g, "_"))) return true;
+      literals.push(b.replace(/\\([^dwsDWSbBpP0-9])/g, "$1"));
+    }
+    literals.sort();
+    for (let i = 0; i < literals.length - 1; i++) {
+      if (literals[i + 1].startsWith(literals[i])) return true;
+    }
+  }
+  return false;
+}
 
 export function isPotentiallyUnsafeRegex(pattern) {
   const s = String(pattern || "");
-  if (s.length > 1200) return true;
-  return UNSAFE_REDOS_PATTERNS.some((r) => r.test(s));
+  if (s.length > 20000) return true;
+  if (UNSAFE_REDOS_PATTERNS.some((r) => r.test(s))) return true;
+  return hasUnsafeQuantifiedAlternation(s);
 }
 
 export function splitProtectedText(text) {
@@ -141,7 +162,7 @@ export function applySafeRegex(text, script) {
   try {
     const re = new RegExp(mod.pattern, mod.flags), rep = script.replaceString ?? script.replacement ?? "";
     const src = String(text || "");
-    if (WHOLE_TEXT_WRAP_RE.test(mod.pattern.trim())) return src.replace(re, rep);
+    if (WHOLE_TEXT_WRAP_RE.test(mod.pattern.trim()) || /[<>`]/.test(mod.pattern)) return src.replace(re, rep);
     return splitProtectedText(src).map((p) => (p.protected ? p.text : p.text.replace(re, rep))).join("");
   } catch { return String(text || ""); }
 }

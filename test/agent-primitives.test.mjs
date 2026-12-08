@@ -307,7 +307,7 @@ test("Primitives-7: card-verifier treats RP-Hub runtime-supported non-3 position
   assert.ok(repBad.coreErrorCount >= 1, "unknown runtime position must fail core check");
 });
 
-test("Primitives-8: 8 built-in roleplay craft skills seed non-destructively, respect user edits/deletions, load on demand, and restore cleanly", async () => {
+test("Primitives-8: 9 built-in roleplay craft skills seed non-destructively, respect user edits/deletions, load on demand, and restore cleanly", async () => {
   const storage = createMemoryStorageHAL();
   const kernel = createKernel({ storage });
   const card = await kernel.cards.create({ name: "技能测试卡" });
@@ -318,7 +318,7 @@ test("Primitives-8: 8 built-in roleplay craft skills seed non-destructively, res
   const b1 = await bootPi(kernel, card);
   try {
     const all = await kernel.skills.list();
-    assert.equal(all.length, 8, "all 8 built-in skills should exist after first boot");
+    assert.equal(all.length, 9, "all 9 built-in skills should exist after first boot");
     const names = all.map((s) => s.name).sort();
     assert.deepEqual(names, [
       "card-audit-clinic",
@@ -327,6 +327,7 @@ test("Primitives-8: 8 built-in roleplay craft skills seed non-destructively, res
       "html-ui-design",
       "opening-and-pacing",
       "rphub-ecosystem",
+      "scifi-system-terminal",
       "world-gm-multichar",
       "worldbook-architecture",
     ]);
@@ -363,7 +364,7 @@ test("Primitives-8: 8 built-in roleplay craft skills seed non-destructively, res
   const b2 = await bootPi(kernel, card);
   try {
     const afterReload = await kernel.skills.list();
-    assert.equal(afterReload.length, 7, "deleted built-in skill must stay deleted across reloads");
+    assert.equal(afterReload.length, 8, "deleted built-in skill must stay deleted across reloads");
     assert.equal(afterReload.some((s) => s.name === "world-gm-multichar"), false);
 
     // Untouched legacy v1 skill upgraded seamlessly while keeping enabled=false!
@@ -373,11 +374,11 @@ test("Primitives-8: 8 built-in roleplay craft skills seed non-destructively, res
     // User customized skill still untouched!
     assert.equal((await kernel.skills.load("card-persona-voice")).content, "USER_CUSTOM_PERSONA_RULE");
 
-    // Explicit restore brings back all 8 default built-in skills
+    // Explicit restore brings back all 9 default built-in skills
     const restoredCount = await b2.pi.restoreBuiltinSkills();
-    assert.equal(restoredCount, 8);
+    assert.equal(restoredCount, 9);
     const afterRestore = await kernel.skills.list();
-    assert.equal(afterRestore.length, 8);
+    assert.equal(afterRestore.length, 9);
     assert.ok((await kernel.skills.load("card-persona-voice")).content.includes("声音锚定"));
   } finally {
     b2.cleanup();

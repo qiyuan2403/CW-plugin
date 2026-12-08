@@ -76,6 +76,38 @@ export function mergePersistedFrameworksWithBuiltins(savedFws, builtinFws, saved
   return { frameworks: merged, changed, meta: { v: 1, hashes: nextHashes, seededIds: [...nextSeeded] } };
 }
 
+export function getGreetingText(cardData, idx = 0) {
+  const i = Math.max(0, Number(idx) || 0);
+  if (i === 0) return String(cardData?.first_mes || "");
+  const alts = Array.isArray(cardData?.alternate_greetings) ? cardData.alternate_greetings : [];
+  return String(alts[i - 1] ?? "");
+}
+
+export function addAlternateGreeting(cardData, initialText = "") {
+  const alts = Array.isArray(cardData?.alternate_greetings) ? cardData.alternate_greetings.map((g) => String(g ?? "")) : [];
+  const nextAlts = [...alts, String(initialText ?? "")];
+  return { alternate_greetings: nextAlts, nextIdx: nextAlts.length };
+}
+
+export function promoteGreetingToPrimary(cardData, idx) {
+  const i = Math.max(0, Number(idx) || 0);
+  const alts = Array.isArray(cardData?.alternate_greetings) ? cardData.alternate_greetings.map((g) => String(g ?? "")) : [];
+  if (i <= 0 || i > alts.length) return null;
+  const prevPrimary = String(cardData?.first_mes || "");
+  const nextPrimary = String(alts[i - 1] ?? "");
+  const nextAlts = alts.slice();
+  nextAlts[i - 1] = prevPrimary;
+  return { first_mes: nextPrimary, alternate_greetings: nextAlts, nextIdx: 0 };
+}
+
+export function deleteAlternateGreeting(cardData, idx) {
+  const i = Math.max(0, Number(idx) || 0);
+  const alts = Array.isArray(cardData?.alternate_greetings) ? cardData.alternate_greetings.map((g) => String(g ?? "")) : [];
+  if (i <= 0 || i > alts.length) return null;
+  const nextAlts = alts.filter((_, k) => k !== i - 1);
+  return { alternate_greetings: nextAlts, nextIdx: Math.min(i, nextAlts.length) };
+}
+
 export function createWorkshopStore({ kernel, aiConfigSignal }) {
   const metaList = signal([]);
   const activeId = signal(null);
@@ -99,6 +131,7 @@ export function createWorkshopStore({ kernel, aiConfigSignal }) {
   const editingWiIndex = signal(-1);
   const editingRxIndex = signal(-1);
   const editingUiIndex = signal(-1);
+  const activeGreetingIdx = signal(0);
   const cardOrderSignal = signal([]);
 
   // Shared cross-domain settings signals (eliminates duplicated let naiMode / frameworks / profiles across files)
@@ -226,6 +259,7 @@ export function createWorkshopStore({ kernel, aiConfigSignal }) {
     const tok = ++selectCardToken;
     wiPage.set(1);
     rxPage.set(1);
+    activeGreetingIdx.set(0);
     activeId.set(id);
     const loadedCard = await kernel.cards.read(id);
     if (tok === selectCardToken) activeCard.set(loadedCard);
@@ -240,8 +274,10 @@ export function createWorkshopStore({ kernel, aiConfigSignal }) {
       selectId = first.id;
     }
     metaList.set(list);
-    const target = selectId || activeId.peek() || list[0].id;
+    const prevId = activeId.peek();
+    const target = selectId || prevId || list[0].id;
     const exists = list.some((m) => m.id === target) ? target : list[0].id;
+    if (exists !== prevId) activeGreetingIdx.set(0);
     const tok = ++selectCardToken;
     activeId.set(exists);
     const loadedCard = await kernel.cards.read(exists);
@@ -270,7 +306,7 @@ export function createWorkshopStore({ kernel, aiConfigSignal }) {
     metaList, activeId, activeCard, activeTab, activeStab, mode, drawerOpen,
     filterText, pendingDiffs, diffTargets, theme, apiStatus,
     wiFilter, rxFilter, wiPage, rxPage, customWiPageSize, customRxPageSize,
-    viewportTick, editingWiIndex, editingRxIndex, editingUiIndex, cardOrderSignal,
+    viewportTick, editingWiIndex, editingRxIndex, editingUiIndex, activeGreetingIdx, cardOrderSignal,
     naiMode, frameworks, activeFwId, extPrompts, profiles, activeProfileId,
     defaultMakeFrameworks,
     setToastHandler: (fn) => { if (typeof fn === "function") toastFn = fn; },

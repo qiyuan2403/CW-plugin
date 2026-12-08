@@ -119,10 +119,36 @@ test("Guardrail 6: Zero duplicate data-action handlers across src/ modules", () 
   assert.deepEqual(dups, []);
 });
 
-test("Guardrail 7: Core body.html has zero emojis and build keeps plugins external", () => {
-  const body = fs.readFileSync(path.join(root, "src/ui/body.html"), "utf-8");
-  const emojiMatches = body.match(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/gu) || [];
-  assert.deepEqual(emojiMatches, []);
+test("Guardrail 7: Zero emojis across all UI/src/plugin files and build keeps plugins external", () => {
+  const targets = [];
+  const walk = (dir, pred) => {
+    if (!fs.existsSync(dir)) return;
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(p, pred);
+      else if (pred(ent.name)) targets.push(p);
+    }
+  };
+  walk(path.join(root, "src"), (n) => n.endsWith(".js"));
+  walk(path.join(root, "src/ui"), (n) => !n.endsWith(".js"));
+  walk(path.join(root, "CW-plugin/src"), (n) => n.endsWith(".js"));
+  if (fs.existsSync(path.join(root, "CW-plugin"))) {
+    for (const ent of fs.readdirSync(path.join(root, "CW-plugin"), { withFileTypes: true })) {
+      if (ent.isFile() && ent.name.endsWith("-plugin.js")) targets.push(path.join(root, "CW-plugin", ent.name));
+    }
+  }
+  const emojiRe = /\p{Extended_Pictographic}|[\u26A1\u270E\u2728]/gu;
+  const hits = [];
+  for (const f of [...new Set(targets)]) {
+    const rel = path.relative(root, f);
+    let txt = fs.readFileSync(f, "utf-8");
+    if (rel === "src/kernel/card-verifier.js") {
+      txt = txt.replace(/const VERIFY_EMOJI_RE\s*=\s*[^\n]+/g, "");
+    }
+    const found = txt.match(emojiRe);
+    if (found?.length) hits.push(`${rel}: ${[...new Set(found)].join(" ")}`);
+  }
+  assert.deepEqual(hits, [], `Unexpected emojis/pictographs found: ${hits.join("; ")}`);
   const buildScript = fs.readFileSync(path.join(root, "scripts/build-singlefile.mjs"), "utf-8");
   assert.ok(!buildScript.includes("pi-harness-plugin.js"), "core single-file build must not embed external plugins");
 });

@@ -286,7 +286,7 @@ test("Production Ideal v3-6: Pre-beta readiness — mobile scroll unlocked, resp
   assert.doesNotMatch(promptLabCode, /抽出的怎么是凶/, "placeholder joke toast must be removed");
 
   const piBuilt = fs.readFileSync(path.join(root, "CW-plugin/pi-harness-plugin.js"), "utf8");
-  for (const friendly of ["直接改卡", "先看修改", "只聊思路", "写卡偏好与铁律", "角色企划组与设定稿", "发送内容与字数透视"]) {
+  for (const friendly of ["直接改卡", "先看修改", "只聊思路", "写卡偏好与铁律", "参考资料库与系列分组", "发送内容与字数透视"]) {
     assert.ok(piBuilt.includes(friendly), `Pi UI should use author-friendly label: ${friendly}`);
   }
   for (const rawJargon of ["暂存修改审阅（Myers Diff）", "0 成本 Prompt 栈剖析", "命名空间与参考资料"]) {

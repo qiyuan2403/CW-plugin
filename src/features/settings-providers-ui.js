@@ -12,6 +12,40 @@ function downloadSettingsJson(name, obj) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function bytesToBase64Bridge(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (typeof Buffer !== "undefined") return Buffer.from(u8).toString("base64");
+  let bin = "";
+  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode(...u8.subarray(i, Math.min(i + 0x8000, u8.length)));
+  return btoa(bin);
+}
+
+export async function buildRphubImportPlayPayload(kernel, card) {
+  const exported = await kernel.cards.exportRphub(card.id);
+  let avatarDataUrl = null;
+  if (card?.avatarHash) {
+    let bytes = null;
+    let mime = "image/png";
+    try {
+      const rec = await kernel.blobs?.get(card.avatarHash);
+      if (rec?.data) {
+        mime = rec.mime || mime;
+        bytes = rec.data instanceof Uint8Array
+          ? rec.data
+          : (typeof rec.data.arrayBuffer === "function" ? new Uint8Array(await rec.data.arrayBuffer()) : new Uint8Array(rec.data));
+      }
+    } catch {}
+    if (!bytes) {
+      const cached = await kernel.kv?.get("blobs_cache", card.avatarHash).catch(() => null);
+      if (Array.isArray(cached) && cached.length) bytes = new Uint8Array(cached);
+    }
+    if (bytes && bytes.byteLength > 0) {
+      avatarDataUrl = `data:${mime};base64,${bytesToBase64Bridge(bytes)}`;
+    }
+  }
+  return { type: "WORKSHOP_IMPORT_AND_PLAY", card: exported.payload, avatar: avatarDataUrl };
+}
+
 export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, store }) {
   let providers = [], activeProviderIdx = 0, editingPresetIdx = -1;
   const byId = (id) => (typeof document !== "undefined" ? document.getElementById(id) : null);
@@ -190,8 +224,16 @@ export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, 
       }
       const fwDel = e.target?.closest?.("[data-fw-del]");
       if (fwDel) {
-        const fws = structuredClone(store.frameworks.peek()), fw = fws.find((f) => f.id === store.activeFwId.peek()) || fws[0];
-        if (fw) { fw.items.splice(Number(fwDel.dataset.fwDel), 1); store.frameworks.set(fws); await kernel.kv.set("presets", "frameworks", fws); }
+        const idx = Number(fwDel.dataset.fwDel);
+        const doDel = async () => {
+          const fws = structuredClone(store.frameworks.peek()), fw = fws.find((f) => f.id === store.activeFwId.peek()) || fws[0];
+          if (fw) { fw.items.splice(idx, 1); store.frameworks.set(fws); await kernel.kv.set("presets", "frameworks", fws); }
+        };
+        if (typeof ui?.askConfirm === "function") {
+          ui.askConfirm("删除预设项", "确定删除该预设项？此操作不可撤销。", doDel);
+        } else {
+          await doDel();
+        }
         return;
       }
       const extDel = e.target?.closest?.("[data-ext-del]");
@@ -331,7 +373,7 @@ export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, 
       const cur = ui.getActiveCard?.();
       if (!cur || !postToRphubParent) return;
       await store.flushPendingFieldCommit();
-      postToRphubParent({ type: "WORKSHOP_IMPORT_AND_PLAY", card: (await kernel.cards.exportRphub(cur.id)).payload, avatar: null });
+      postToRphubParent(await buildRphubImportPlayPayload(kernel, cur));
       ui.toast("已发送角色卡至 RP-Hub 主站");
     },
     "toggle-api-provider-menu": async () => { byId("s-api-provider-menu")?.classList.toggle("open"); await loadProviders(); },
@@ -405,12 +447,21 @@ export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, 
     "del-fw": async () => {
       const fws = store.frameworks.peek();
       if (fws.length <= 1) return ui.toast("至少保留一个预设集", "err");
-      const next = fws.filter((f) => f.id !== store.activeFwId.peek());
-      store.frameworks.set(next);
-      store.activeFwId.set(next[0].id);
-      await kernel.kv.set("presets", "frameworks", next);
-      await kernel.kv.set("presets", "active_fw_id", next[0].id);
-      ui.toast("已删除当前预设集");
+      const doDelFw = async () => {
+        const latest = store.frameworks.peek();
+        if (latest.length <= 1) return;
+        const next = latest.filter((f) => f.id !== store.activeFwId.peek());
+        store.frameworks.set(next);
+        store.activeFwId.set(next[0].id);
+        await kernel.kv.set("presets", "frameworks", next);
+        await kernel.kv.set("presets", "active_fw_id", next[0].id);
+        ui.toast("已删除当前预设集");
+      };
+      if (typeof ui?.askConfirm === "function") {
+        ui.askConfirm("删除当前预设集", "确定删除当前选中的整个预设集？此操作不可撤销。", doDelFw);
+        return;
+      }
+      await doDelFw();
     },
     "export-fw": () => {
       const fw = currentFw();
@@ -437,9 +488,16 @@ export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, 
       ui.toast("预设已保存");
     },
     "pe-restore": () => {
-      const cIn = byId("pe-content");
-      if (cIn && store) cIn.value = store.defaultMakeFrameworks()[0].items[0]?.content || "";
-      ui.toast("已恢复默认内容");
+      const doRestore = () => {
+        const cIn = byId("pe-content");
+        if (cIn && store) cIn.value = store.defaultMakeFrameworks()[0].items[0]?.content || "";
+        ui.toast("已恢复默认内容");
+      };
+      if (typeof ui?.askConfirm === "function") {
+        ui.askConfirm("恢复默认预设内容", "确定用内置默认内容覆盖当前编辑框中的预设文本？", doRestore);
+        return;
+      }
+      doRestore();
     },
     "pe-target": (el) => {
       const fws = structuredClone(store.frameworks.peek()), fw = fws.find((f) => f.id === store.activeFwId.peek()) || fws[0];
@@ -481,10 +539,17 @@ export function mountSettingsProvidersAndUiBridge({ kernel, ui, aiConfigSignal, 
       ui.toast("已删除配置");
     },
     "reset-profile": async () => {
-      const defs = { "s-prof-name": "默认画风", "s-prof-artist": "", "s-nai-neg": "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry", "s-nai-steps": "28", "s-nai-scale": "5", "s-nai-cfg": "0", "s-nai-sampler": "k_dpmpp_2m_sde", "s-nai-noise": "karras", "s-nai-seed": "" };
-      for (const [id, val] of Object.entries(defs)) if (byId(id)) byId(id).value = val;
-      await kernel.kv.set("img_prefs", "ui", { profName: "默认画风", profArtist: "", proxy: false, rerollTop: false, fileUploadBtn: false });
-      ui.toast("已恢复当前生图配置为内置默认", "success");
+      const doReset = async () => {
+        const defs = { "s-prof-name": "默认画风", "s-prof-artist": "", "s-nai-neg": "lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, signature, watermark, username, blurry", "s-nai-steps": "28", "s-nai-scale": "5", "s-nai-cfg": "0", "s-nai-sampler": "k_dpmpp_2m_sde", "s-nai-noise": "karras", "s-nai-seed": "" };
+        for (const [id, val] of Object.entries(defs)) if (byId(id)) byId(id).value = val;
+        await kernel.kv.set("img_prefs", "ui", { profName: "默认画风", profArtist: "", proxy: false, rerollTop: false, fileUploadBtn: false });
+        ui.toast("已恢复当前生图配置为内置默认", "success");
+      };
+      if (typeof ui?.askConfirm === "function") {
+        ui.askConfirm("重置生图配置", "确定将当前画风、负向提示词与采样参数恢复为内置默认值？", doReset);
+        return;
+      }
+      await doReset();
     },
     "export-profiles": () => { downloadSettingsJson("char-workshop-profiles.json", store.profiles.peek()); ui.toast("已导出配置文件 JSON"); },
     "merge-toggle": () => byId("s-merge-body")?.classList.toggle("hidden"),

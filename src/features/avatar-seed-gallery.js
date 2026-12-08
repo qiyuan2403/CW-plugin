@@ -1,5 +1,6 @@
 import { esc } from "../kernel/esc.js";
 import { createNaiCache } from "./nai-cache.js";
+import { ensurePngBytes, isPngBytes } from "../storage/png-chara.js";
 
 const fmtSize = (n) => (!n ? "0 B" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(2)} MB`);
 
@@ -46,7 +47,12 @@ export function mountAvatarSeedGallery({ kernel, ui, store }) {
       const files = [...(e.target.files || [])], card = ui.getActiveCard();
       if (!files.length) return;
       for (const f of files) {
-        await naiCache.put({ bytes: new Uint8Array(await f.arrayBuffer()), mime: f.type || "image/png", cardId: card?.id || "", cardName: card?.data?.name || f.name.replace(/\.[^.]+$/, ""), source: "nai-cache", fav: false, params: { prompt: f.name.replace(/\.[^.]+$/, ""), seed: "" } });
+        let bytes = new Uint8Array(await f.arrayBuffer());
+        let mime = f.type || "image/png";
+        if (!isPngBytes(bytes)) {
+          try { bytes = await ensurePngBytes(bytes, mime); mime = "image/png"; } catch {}
+        }
+        await naiCache.put({ bytes, mime, cardId: card?.id || "", cardName: card?.data?.name || f.name.replace(/\.[^.]+$/, ""), source: "nai-cache", fav: false, params: { prompt: f.name.replace(/\.[^.]+$/, ""), seed: "" } });
       }
       e.target.value = "";
       await loadData();
@@ -126,9 +132,14 @@ export function mountAvatarSeedGallery({ kernel, ui, store }) {
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       } else if (act === "apply") {
-        const card = ui.getActiveCard(), bytes = await naiCache.readBytes(item);
+        const card = ui.getActiveCard();
+        let bytes = await naiCache.readBytes(item);
         if (!card || !bytes) return ui.toast("无法读取缓存图片", "err");
-        ui.setActiveCard((await kernel.cards.setAvatar(card.id, card.rev, bytes, item.mime || "image/png")).card);
+        let mime = item.mime || "image/png";
+        if (!isPngBytes(bytes)) {
+          try { bytes = await ensurePngBytes(bytes, mime); mime = "image/png"; } catch {}
+        }
+        ui.setActiveCard((await kernel.cards.setAvatar(card.id, card.rev, bytes, mime)).card);
         ui.toast("已从本地缓存应用为当前头像");
       }
     });

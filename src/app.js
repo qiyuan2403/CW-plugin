@@ -16,6 +16,7 @@ import { mountWorldbookRegexAi } from "./features/worldbook-regex-ai.js";
 import { mountAvatarSeedGallery } from "./features/avatar-seed-gallery.js";
 import { mountSettingsProvidersAndUiBridge } from "./features/settings-providers-ui.js";
 import { mountNaiImageDriver } from "./features/nai-image-driver.js";
+import { mountCloudSync } from "./features/cloud-sync.js";
 
 async function resolveBrowserStorage() {
   try {
@@ -87,6 +88,7 @@ export async function bootstrapHostedWorkspace({
     const needsUpgrade = Boolean(bootMeta && curStatus?.active && version && bootMeta.version !== version);
 
     if (neverBootstrapped || needsUpgrade) {
+      const prevActiveWs = plugins.getActiveWorkspaceId?.() || null;
       try {
         const resp = await fetcher(defaultPluginUrl, { cache: "no-cache" });
         if (resp && resp.ok) {
@@ -99,7 +101,9 @@ export async function bootstrapHostedWorkspace({
               updatedAt: Date.now(),
             });
             ui?.refreshPluginList?.();
-            if (neverBootstrapped && !lastWs && defaultWorkspaceId) {
+            if (prevActiveWs && plugins.getActiveWorkspaceId?.() !== prevActiveWs) {
+              plugins.switchWorkspace?.(prevActiveWs);
+            } else if (neverBootstrapped && !lastWs && defaultWorkspaceId) {
               plugins.switchWorkspace?.(defaultWorkspaceId);
               await kernel.kv.set("ui", "last_workspace", defaultWorkspaceId).catch(() => {});
               activatedDefault = true;
@@ -156,6 +160,7 @@ if (typeof document !== "undefined") {
       mountWorldbookRegexAi,
       mountPromptLab,
       mountSettingsProvidersAndUiBridge,
+      mountCloudSync,
     ]) {
       safeMount(fn, { kernel, ui, aiConfigSignal, store });
     }

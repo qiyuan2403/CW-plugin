@@ -73,7 +73,7 @@ test("v49-pages: buildPagesBundle outputs same-origin registry & bootstrapHosted
     assert.ok(fs.existsSync(path.join(tmpOut, "index.html")));
     assert.ok(fs.existsSync(path.join(tmpOut, "_headers")));
     const hostedReg = JSON.parse(fs.readFileSync(path.join(tmpOut, "CW-plugin/registry.json"), "utf8"));
-    assert.equal(hostedReg.plugins[0].url, "./CW-plugin/pi-harness-plugin.js");
+    assert.equal(hostedReg.plugins[0].url, `./CW-plugin/pi-harness-plugin.js?v=${encodeURIComponent(bundle.hostedVersion)}`);
     assert.match(hostedReg.plugins[0].mirrorUrl, /^https:\/\/cdn\.jsdelivr\.net\//);
     const indexHtml = fs.readFileSync(path.join(tmpOut, "index.html"), "utf8");
     assert.ok(indexHtml.includes("window.__CW_HOSTED_CONFIG__="));

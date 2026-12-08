@@ -1,7 +1,7 @@
 import { esc } from "../kernel/esc.js";
 import { extractBalancedJson, fixAndParse } from "../kernel/patch-engine.js";
 import { buildWorldbookSplitSystemPrompt, buildRegexGenSystemPrompt } from "../kernel/rphub-prompts.js";
-import { normalizeRegexScript } from "../kernel/compat/regex.js";
+import { normalizeRegexScript, applySafeRegex } from "../kernel/compat/regex.js";
 import { normalizeUiTemplate, scanUiTemplateVariables } from "../kernel/compat/ui-template.js";
 import { renderUiTemplateString, wrapSandboxPreviewHtml } from "./ui-template-engine.js";
 
@@ -153,9 +153,86 @@ export function createWorldbookRegexAiFeature({ kernel, getActiveCard, toast, on
   };
 }
 
+export function buildGreetingPreviewHtml(card, greetingIdx = 0, { userName = "旅行者" } = {}) {
+  const d = card?.data || card || {};
+  const idx = Math.max(0, Number(greetingIdx) || 0);
+  const alts = Array.isArray(d.alternate_greetings) ? d.alternate_greetings : [];
+  const rawGreeting = idx === 0 ? String(d.first_mes || "") : String(alts[idx - 1] ?? "");
+  const charName = String(d.name || "角色");
+  const uName = String(userName || "旅行者");
+
+  let text = rawGreeting
+    .replace(/\{\{char\}\}/gi, charName)
+    .replace(/\{\{user\}\}/gi, uName);
+
+  const displayRegexes = (Array.isArray(d.regexScripts) ? d.regexScripts : [])
+    .filter((r) => r && !(r.disabled || r.enabled === false) && !(r.promptOnly || r.prompt_only));
+  let regexChanged = false;
+  for (const rx of displayRegexes) {
+    const nextText = applySafeRegex(text, rx);
+    if (nextText !== text) regexChanged = true;
+    text = nextText;
+  }
+
+  const greetingHtml = !text.trim()
+    ? '<div style="color:#666;font-size:13px;padding:12px;">(当前开场白为空)</div>'
+    : (regexChanged && /<[a-z][\s\S]*>/i.test(text))
+      ? `<div class="greeting-preview-body" style="line-height:1.7;white-space:pre-wrap;word-break:break-word;">${text}</div>`
+      : `<div class="greeting-preview-body" style="line-height:1.7;white-space:pre-wrap;word-break:break-word;">${esc(text).replace(/\r?\n/g, "<br>")}</div>`;
+
+  const rawUis = (Array.isArray(d.uiTemplates) && d.uiTemplates.length
+    ? d.uiTemplates
+    : (Array.isArray(d.extensions?.rp_hub_ui_templates) ? d.extensions.rp_hub_ui_templates : []))
+    .filter((u) => u && u.enabled !== false)
+    .sort((a, b) => Number(a.order ?? 100) - Number(b.order ?? 100));
+
+  const topUiParts = [];
+  const bottomUiParts = [];
+  for (const tpl of rawUis) {
+    const vars = {
+      char: charName,
+      user: uName,
+      ...(tpl.initialVariableState && typeof tpl.initialVariableState === "object" ? tpl.initialVariableState : {}),
+      ...(tpl.variableState && typeof tpl.variableState === "object" ? tpl.variableState : {}),
+    };
+    const rendered = renderUiTemplateString(String(tpl.htmlTemplate || tpl.html || tpl.content || ""), vars);
+    if (tpl.placement === "top") topUiParts.push(rendered);
+    else bottomUiParts.push(rendered);
+  }
+
+  return wrapSandboxPreviewHtml([...topUiParts, greetingHtml, ...bottomUiParts].filter(Boolean).join("\n"));
+}
+
 export function mountWorldbookRegexAi({ kernel, ui, store }) {
   const feat = createWorldbookRegexAiFeature({ kernel, getActiveCard: ui.getActiveCard, toast: ui.toast, onCommitted: (c) => ui.setActiveCard(c) });
   const g = (id) => (typeof document !== "undefined" ? document.getElementById(id) : null);
+
+  const openGreetingPreview = () => {
+    const card = ui.getActiveCard();
+    if (!card) return ui.toast("请先选择角色卡", "err");
+    const idx = store?.activeGreetingIdx?.peek?.() || 0;
+    const html = buildGreetingPreviewHtml(card, idx);
+    const modal = g("modal-preview");
+    const frame = g("preview-frame");
+    if (modal && frame) {
+      const titleEl = g("preview-title");
+      if (titleEl) titleEl.textContent = `开场白预览 · #${idx + 1}${idx === 0 ? " 主开场" : " 分支"}`;
+      g("preview-toggle")?.classList.add("hidden");
+      frame.srcdoc = html;
+      ui.openModal ? ui.openModal("modal-preview") : modal.classList.add("open");
+      return;
+    }
+    let pv = g("modal-ui-live-pv");
+    if (!pv) {
+      pv = document.createElement("div");
+      pv.className = "modal-backdrop"; pv.id = "modal-ui-live-pv";
+      pv.innerHTML = '<div class="modal-box" style="max-width:620px;max-height:84vh;display:flex;flex-direction:column;"><div class="modal-header"><div class="modal-title" id="ui-pv-title">开场白预览</div><button class="btn btn-o btn-sm" type="button" data-action="close-modal">关闭</button></div><div class="modal-body" style="padding:10px;"><iframe id="ui-pv-frame" sandbox="allow-scripts" style="width:100%;height:52vh;border:1px solid var(--bd);border-radius:var(--r-md);background:#fff;"></iframe></div></div>';
+      document.body.appendChild(pv);
+    }
+    pv.querySelector("#ui-pv-title").textContent = `开场白预览 · #${idx + 1}${idx === 0 ? " 主开场" : " 分支"}`;
+    pv.querySelector("#ui-pv-frame").srcdoc = html;
+    pv.classList.add("open");
+  };
 
   const openLiveUiPreview = () => {
     const card = ui.getActiveCard();
@@ -296,6 +373,7 @@ export function mountWorldbookRegexAi({ kernel, ui, store }) {
       if (g("ui-e-var-count")) g("ui-e-var-count").textContent = `${Object.keys(merged).length} 个变量`;
       ui.toast(keys.length ? `已从模板识别并补齐 ${keys.length} 个变量` : "模板中未发现 {{变量}} 占位符，已保留现有 JSON");
     },
+    "preview-greeting": openGreetingPreview,
     "preview-ui": openLiveUiPreview,
     "ui-render-current": openLiveUiPreview,
     "preview-mode": (el) => {

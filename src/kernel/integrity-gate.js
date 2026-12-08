@@ -1,7 +1,7 @@
 const toSet = (s) => Object.freeze(new Set(s.split(" ")));
 
 export const DEFAULT_EXTENSION_ALLOWLIST = Object.freeze([
-  "extensions.regex_scripts", "extensions.rp_hub_ui_templates", "extensions.ui_templates",
+  "extensions.regex_scripts", "extensions.rp_hub_ui_templates", "extensions.myrp_ui_templates", "extensions.ui_templates",
   "extensions.depth_prompt", "extensions.talkativeness", "extensions.fav",
   "extensions.avatar_prompt", "extensions.world", "extensions.rp_hub_watermark",
 ]);
@@ -11,7 +11,7 @@ const RAW_CARD_FIELDS = toSet("id name description personality scenario first_me
 const CHARACTER_BOOK_FIELDS = toSet("name entries");
 const WORLDBOOK_ENTRY_FIELDS = toSet("uid id key keys keyInput keysecondary keysecondaryInput secondary_keys name content comment enabled disable disabled constant selective order insertion_order priority position depth probability useProbability use_probability useRegex use_regex caseSensitive case_sensitive preventRecursion prevent_recursion delayUntilRecursion delay_until_recursion excludeRecursion exclude_recursion extensions secondaryKeys scanDepth scan_depth group contextPercent context_percent budgetCap budget_cap overflowAlert overflow_alert scope");
 const REGEX_SCRIPT_FIELDS = toSet("id scope scriptName script_name name findRegex find_regex regex flags regexFlags rawReplacement replacement replaceString replace_string placement enabled disabled markdownOnly markdown_only promptOnly trimStrings substituteRegex substitute_regex prompt_only runOnEdit run_on_edit minDepth min_depth maxDepth max_depth");
-const UI_TEMPLATE_FIELDS = toSet("id name enabled scope order placement htmlTemplate template html initialVariableState variableState variables variableSchema schema changeLog updateMode");
+const UI_TEMPLATE_FIELDS = toSet("id name enabled scope order placement position htmlTemplate template html cssTemplate css jsTemplate js initialVariableState variableState variables variableSchema schema changeLog updateMode");
 const DEPTH_PROMPT_FIELDS = toSet("prompt depth role");
 const UNSAFE_PATH_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -22,7 +22,7 @@ const WI_NUM = "order insertion_order priority depth scanDepth scan_depth probab
 const RX_PRIM = "id scope scriptName script_name name findRegex find_regex regex flags regexFlags rawReplacement replacement replaceString replace_string".split(" ");
 const RX_BOOL = "enabled disabled markdownOnly markdown_only promptOnly prompt_only runOnEdit run_on_edit".split(" ");
 const RX_NUM = "minDepth min_depth maxDepth max_depth".split(" ");
-const UI_PRIM = "id name scope placement htmlTemplate template html updateMode".split(" ");
+const UI_PRIM = "id name scope placement position htmlTemplate template html cssTemplate css jsTemplate js updateMode".split(" ");
 const UI_OBJ = "initialVariableState variableState variables".split(" ");
 const CARD_PRIM = "id name description personality scenario first_mes mes_example creator_notes system_prompt post_history_instructions avatar avatar_prompt talkativeness creator character_version".split(" ");
 
@@ -193,6 +193,7 @@ export function scanRawUnknownRphubFields(root = {}, options = {}) {
     scanObjectFields(data.extensions.depth_prompt, DEPTH_PROMPT_FIELDS, "extensions.depth_prompt", "unknown-depth-prompt-field", options, items);
     scanObjectListFields(data.extensions.regex_scripts, REGEX_SCRIPT_FIELDS, "extensions.regex_scripts", "unknown-regex-script-field", options, items);
     scanObjectListFields(data.extensions.rp_hub_ui_templates, UI_TEMPLATE_FIELDS, "extensions.rp_hub_ui_templates", "unknown-ui-template-field", options, items);
+    scanObjectListFields(data.extensions.myrp_ui_templates, UI_TEMPLATE_FIELDS, "extensions.myrp_ui_templates", "unknown-ui-template-field", options, items);
     scanObjectListFields(data.extensions.ui_templates, UI_TEMPLATE_FIELDS, "extensions.ui_templates", "unknown-ui-template-field", options, items);
   }
   return Object.freeze(items);
@@ -248,7 +249,7 @@ export function validateRawRphubNumericFields(root = {}, options = {}) {
     validateCollectionShape(errors, p, v);
     validateRegexScripts(errors, p, v);
   }
-  for (const [p, v] of [["extensions.rp_hub_ui_templates", ext.rp_hub_ui_templates], ["extensions.ui_templates", ext.ui_templates], ["uiTemplates", data.uiTemplates], ["ui_templates", data.ui_templates], ["templates", data.templates]]) {
+  for (const [p, v] of [["extensions.rp_hub_ui_templates", ext.rp_hub_ui_templates], ["extensions.myrp_ui_templates", ext.myrp_ui_templates], ["extensions.ui_templates", ext.ui_templates], ["uiTemplates", data.uiTemplates], ["ui_templates", data.ui_templates], ["templates", data.templates]]) {
     validateCollectionShape(errors, p, v);
     validateUiTemplates(errors, p, v);
   }

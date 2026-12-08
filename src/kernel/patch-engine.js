@@ -124,6 +124,7 @@ export function processFieldDiffs(text, character = {}, diffSelection = { on: fa
 export function applyDiffsToCharacter(character = {}, pendingDiffs = []) {
   const next = JSON.parse(JSON.stringify(character || {}));
   let count = 0;
+  const failed = [];
   for (const diff of pendingDiffs) {
     if (!diff?.selected || !diff.field || UNSAFE_DIFF_FIELDS.has(String(diff.field))) continue;
     try {
@@ -133,29 +134,42 @@ export function applyDiffsToCharacter(character = {}, pendingDiffs = []) {
           if (diff.field === "worldInfo") next.worldInfo[diff.itemIndex] = normalizeWorldbookEntry({ ...next.worldInfo[diff.itemIndex], ...parsed });
           else if (diff.field === "regexScripts") next.regexScripts[diff.itemIndex] = mergePreserveRegexScript(next.regexScripts[diff.itemIndex], parsed);
           else if (diff.field === "uiTemplates") next.uiTemplates[diff.itemIndex] = normalizeUiTemplate({ ...next.uiTemplates[diff.itemIndex], ...parsed });
-          else continue;
+          else { failed.push({ field: diff.field, reason: "UNSUPPORTED_FIELD" }); continue; }
           count++;
         } else if (TARGET_FIELDS.includes(diff.field)) {
           next[diff.field] = diff.replace;
           count++;
+        } else {
+          failed.push({ field: diff.field, reason: "INVALID_TARGET" });
         }
       } else if (diff.isJson) {
-        const replaced = replaceFirst(JSON.stringify(next[diff.field], null, 2), diff.find, diff.replace);
-        if (!replaced.ok) continue;
+        const serialized = JSON.stringify(next[diff.field], null, 2);
+        const match = flexMatch(diff.find, serialized);
+        if (!match.ok) { failed.push({ field: diff.field, reason: "MATCH_NOT_FOUND", find: diff.find }); continue; }
+        const replaced = replaceFirst(serialized, match.matched, diff.replace);
+        if (!replaced.ok) { failed.push({ field: diff.field, reason: "REPLACE_FAILED", find: diff.find }); continue; }
         const parsed = fixAndParse(replaced.value);
-        if (!Array.isArray(parsed)) continue;
+        if (!Array.isArray(parsed)) { failed.push({ field: diff.field, reason: "INVALID_JSON_ARRAY", find: diff.find }); continue; }
         if (diff.field === "worldInfo") next.worldInfo = parsed.map(normalizeWorldbookEntry);
         else if (diff.field === "regexScripts") next.regexScripts = parsed.map(normalizeRegexScript);
         else if (diff.field === "uiTemplates") next.uiTemplates = parsed.map((t) => normalizeUiTemplate(t));
-        else continue;
+        else { failed.push({ field: diff.field, reason: "UNSUPPORTED_FIELD" }); continue; }
         count++;
       } else if (TARGET_FIELDS.includes(diff.field)) {
-        const replaced = replaceFirst(next[diff.field] || "", diff.find, diff.replace);
+        const curVal = String(next[diff.field] || "");
+        const match = flexMatch(diff.find, curVal);
+        if (!match.ok) { failed.push({ field: diff.field, reason: "MATCH_NOT_FOUND", find: diff.find }); continue; }
+        const replaced = replaceFirst(curVal, match.matched, diff.replace);
         if (replaced.ok) { next[diff.field] = replaced.value; count++; }
+        else failed.push({ field: diff.field, reason: "REPLACE_FAILED", find: diff.find });
+      } else {
+        failed.push({ field: diff.field, reason: "UNSUPPORTED_FIELD" });
       }
-    } catch {}
+    } catch (err) {
+      failed.push({ field: diff.field, reason: "ERROR", error: err?.message || String(err) });
+    }
   }
-  return { character: next, count };
+  return { character: next, count, failed };
 }
 
 export function parseFindReplaceDiffs(rawText, cardData = {}) {

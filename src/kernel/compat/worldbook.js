@@ -94,6 +94,8 @@ export function normalizeWorldbookEntry(entry = {}) {
   const keys = parseList(entry.keys, entry.key, entry.keyInput);
   const keysecondary = parseList(entry.keysecondary, entry.secondary_keys, entry.keysecondaryInput);
   const disabled = toBool(entry.disable, false) || toBool(entry.disabled, false);
+  const position = normalizeWorldbookPosition(entry.position, 1);
+  const defaultDepth = position === 4 || position === "at_depth" ? 4 : 0;
   return {
     uid: entry.uid != null ? toNumber(entry.uid, null) : null,
     keys, keyInput: typeof entry.keyInput === "string" ? entry.keyInput.replace(/、/g, ", ") : keys.join(", "),
@@ -102,8 +104,8 @@ export function normalizeWorldbookEntry(entry = {}) {
     enabled: entry.enabled !== undefined ? toBool(entry.enabled, !disabled) : !disabled,
     constant: toBool(entry.constant), selective: toBool(entry.selective, true),
     order: toNumber(entry.order, toNumber(entry.insertion_order, toNumber(entry.priority, 0))),
-    position: normalizeWorldbookPosition(entry.position, 1),
-    depth: toNumber(entry.depth, 0), probability: toNumber(entry.probability, 100),
+    position,
+    depth: toNumber(entry.depth, defaultDepth), probability: toNumber(entry.probability, 100),
     useProbability: toBool(entry.useProbability, toBool(entry.use_probability, true)),
     useRegex: toBool(entry.useRegex, toBool(entry.use_regex)),
     scanDepth: toNumber(entry.scanDepth, toNumber(entry.scan_depth, 2)),
@@ -137,7 +139,8 @@ export function normalizeWorldbookEntries(entries, sortPreference = "none") {
 
 export function exportWorldbookEntry(entry, index) {
   const order = toNumber(entry.order, toNumber(entry.insertion_order, toNumber(entry.priority, 0)));
-  const depth = toNumber(entry.depth, 0), scanDepth = toNumber(entry.scanDepth, toNumber(entry.scan_depth, 2));
+  const defaultDepth = entry.position === 4 || entry.position === "at_depth" ? 4 : 0;
+  const depth = toNumber(entry.depth, defaultDepth), scanDepth = toNumber(entry.scanDepth, toNumber(entry.scan_depth, 2));
   const useProb = entry.useProbability !== false, useRx = !!entry.useRegex;
   const ctxPct = toNumber(entry.contextPercent, 100), cap = toNumber(entry.budgetCap, 0), ov = !!entry.overflowAlert;
   return {

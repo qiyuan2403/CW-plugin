@@ -213,10 +213,27 @@ function myersLineDiff(beforeText, afterText, maxLines = 24) {
 function flexFind(haystack, needle) {
   const src = String(haystack || ""), q = String(needle || "");
   if (!q) return { ok: false };
-  if (src.includes(q)) return { ok: true, matched: q };
+  const findAllLines = (text, sub) => {
+    const lines = [];
+    let pos = 0;
+    while (pos <= text.length) {
+      const hit = text.indexOf(sub, pos);
+      if (hit < 0) break;
+      lines.push(text.slice(0, hit).split("\n").length);
+      pos = hit + Math.max(1, sub.length);
+    }
+    return lines;
+  };
+  if (src.includes(q)) {
+    const lines = findAllLines(src, q);
+    if (lines.length > 1) return { ok: false, ambiguous: true, count: lines.length, lines };
+    return { ok: true, matched: q };
+  }
   const rawLines = src.split("\n"), trimQ = q.split("\n").map((l) => l.trimEnd()).join("\n");
   const trimSrc = rawLines.map((l) => l.trimEnd()).join("\n"), idx = trimSrc.indexOf(trimQ);
   if (trimQ && idx >= 0) {
+    const lines = findAllLines(trimSrc, trimQ);
+    if (lines.length > 1) return { ok: false, ambiguous: true, count: lines.length, lines };
     const prefix = trimSrc.slice(0, idx), lastNl = prefix.lastIndexOf("\n");
     const lineBase = lastNl < 0 ? 0 : prefix.split("\n").length - 1, startCol = lastNl < 0 ? idx : idx - lastNl - 1, qLines = trimQ.split("\n");
     const cand = qLines.length === 1 ? (rawLines[lineBase] || "").slice(startCol, startCol + trimQ.length) : (() => {
@@ -346,15 +363,15 @@ function createTokenTracker() {
       const sys = estTokens(sysPrompt);
       const cardTok = getCardTokens(card);
       const ps = getPathStats(path, getCtxMsgsFn);
-      const estSum = Math.max(1, sys + cardTok + ps.chat + ps.tool);
+      const estSum = Math.max(1, sys + ps.chat + ps.tool);
       const used = ps.anchored ? Math.max(1, ps.anchoredTotal) : estSum;
       const win = Number(contextWindow) || 128000;
       const pctOf = (v) => ((v / estSum) * 100).toFixed(1);
       return {
-        window: win, used, anchored: ps.anchored, left: Math.max(0, win - used),
+        window: win, used, est: estSum, anchored: ps.anchored, left: Math.max(0, win - used),
         pct: Math.min(100, (used / win) * 100).toFixed(1), ratio: used / win,
-        sys, card: cardTok, chat: ps.chat, tool: ps.tool,
-        sysPct: pctOf(sys), cardPct: pctOf(cardTok), chatPct: pctOf(ps.chat), toolPct: pctOf(ps.tool),
+        sys, card: cardTok, cardTokens: cardTok, chat: ps.chat, tool: ps.tool,
+        sysPct: pctOf(sys), cardPct: "0.0", chatPct: pctOf(ps.chat), toolPct: pctOf(ps.tool),
         msgCount: ps.msgCount,
       };
     },

@@ -139,6 +139,14 @@
                     <div class="key-stat"><span>正则 / 界面</span><strong id="ks-rx-ui-info">0 / 0</strong></div>
                   </div>
                   <div class="flex gap-8 w-full"><button aria-label="JSON" class="btn btn-o btn-sm flex-1" data-action="export-json" type="button">JSON</button><button aria-label="PNG" class="btn btn-p btn-sm flex-1" data-action="export-png" type="button">PNG</button></div>
+                  <details class="w-full" id="export-more-menu" style="border:1px solid var(--bd);border-radius:var(--r-sm);padding:4px 8px;background:var(--bg-inset)">
+                    <summary style="cursor:pointer;font-size:11.5px;font-weight:600;color:var(--tx2);list-style:none;display:flex;align-items:center;justify-content:space-between"><span>更多双端与防盗导出</span><span style="font-size:10px;color:var(--tx3)">展开</span></summary>
+                    <div class="flex flex-col gap-6" style="margin-top:6px">
+                      <button aria-label="导出 PNG（RP-Hub 1.6 软锁防盗）" class="btn btn-o btn-xs w-full" data-action="export-png-locked" type="button">导出 PNG（RP-Hub 1.6 软锁防盗）</button>
+                      <button aria-label="导出酒馆兼容卡（ST V3 JSON）" class="btn btn-o btn-xs w-full" data-action="export-st-json" type="button">导出酒馆兼容卡（ST V3 JSON）</button>
+                      <button aria-label="导出酒馆兼容卡（ST V3 PNG）" class="btn btn-o btn-xs w-full" data-action="export-st-png" type="button">导出酒馆兼容卡（ST V3 PNG）</button>
+                    </div>
+                  </details>
                   <div class="flex gap-6 w-full items-c">
                     <button aria-label="提取头像" class="btn btn-p btn-sm flex-1" id="btn-extract" data-action="extract-avatar" type="button">
                       <svg id="btn-extract-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 01-1.3 1.3L3 12l5.8 1.9a2 2 0 011.3 1.3L12 21l1.9-5.8a2 2 0 011.3-1.3L21 12l-5.8-1.9a2 2 0 01-1.3-1.3L12 3z"/></svg>
@@ -161,10 +169,15 @@
                   <div class="form-row"><label class="lbl" data-field="description">角色设定与外貌</label><textarea aria-label="角色的身份、外貌与背景设定" class="textarea" id="c-desc" placeholder="写清角色的身份、外貌特征、核心经历与世界背景..." style="height:200px" data-bind="description"></textarea></div>
                   <div class="form-row"><label class="lbl" data-field="personality">性格与行事风格</label><textarea aria-label="角色的性格与处事习惯" class="textarea" id="c-personality" placeholder="概括说话口吻、处事习惯、表面态度与内在反差..." style="height:200px" data-bind="personality"></textarea></div>
                   <div class="form-row">
-                    <div class="flex items-c justify-b">
-                      <label class="lbl" data-field="first_mes" style="margin-bottom:0">首条开场白</label>
-                      <button aria-label="预览" class="btn btn-g btn-xs" data-action="preview-ui" type="button"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>预览</button>
+                    <div class="flex items-c justify-b gap-6">
+                      <div class="flex items-c gap-6">
+                        <label class="lbl" data-field="first_mes" style="margin-bottom:0">首条开场白</label>
+                        <span class="chip mono" id="greeting-char-count">0 字</span>
+                      </div>
+                      <button aria-label="预览" class="btn btn-g btn-xs" data-action="preview-greeting" type="button"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>预览</button>
                     </div>
+                    <div class="greeting-tabs-bar" id="greeting-tabs-bar"></div>
+                    <div class="greeting-hint hidden" id="greeting-rphub-hint"></div>
                     <textarea aria-label="开局第一幕的场景与角色出场台词" class="textarea mono" id="c-first-mes" placeholder="写下开局第一幕的时间、现场环境与角色出场动作台词..." style="height:200px;margin-top:6px;font-size:13px" data-bind="first_mes"></textarea>
                   </div>
                 </div>
@@ -658,6 +671,34 @@
               </div>
             </div>
           </details>
+          <div id="cloud-sync-card" class="card-flat" style="margin-top:10px;padding:12px;display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div style="font-size:13px;font-weight:700;">永久云同步备份（GitHub Gist / WebDAV）</div>
+              <span id="cloud-sync-status" style="font-size:11px;color:var(--tx3);">尚未进行云端同步</span>
+            </div>
+            <div class="card-flat" style="padding:10px;display:flex;flex-direction:column;gap:8px;">
+              <div style="font-size:12px;font-weight:700;">GitHub Gist 永久云同步</div>
+              <div class="form-row"><label class="lbl">GitHub Token（需勾选 gist 权限，仅存本地密钥库）</label><input aria-label="GitHub Token" class="input input-sm mono" id="cloud-gist-token" type="password" autocomplete="off" placeholder="ghp_... / github_pat_..."></div>
+              <div class="form-row"><label class="lbl">Gist ID（留空首次上传将自动新建私密 Gist）</label><input aria-label="Gist ID" class="input input-sm mono" id="cloud-gist-id" type="text" placeholder="留空自动创建，或填入已有 Gist ID"></div>
+              <div class="flex gap-8">
+                <button aria-label="上传至 GitHub Gist" class="btn btn-p btn-xs flex-1" data-action="cloud-gist-push" type="button">上传至 Gist</button>
+                <button aria-label="从 GitHub Gist 拉取" class="btn btn-o btn-xs flex-1" data-action="cloud-gist-pull" type="button">从 Gist 拉取恢复</button>
+              </div>
+            </div>
+            <div class="card-flat" style="padding:10px;display:flex;flex-direction:column;gap:8px;">
+              <div style="font-size:12px;font-weight:700;">WebDAV 云同步（坚果云 / Alist / Nextcloud）</div>
+              <div class="form-row"><label class="lbl">WebDAV 文件或目录地址</label><input aria-label="WebDAV 地址" class="input input-sm mono" id="cloud-webdav-url" type="text" placeholder="https://dav.jianguoyun.com/dav/CW-Workshop/"></div>
+              <div class="form-grid-2">
+                <div class="form-row"><label class="lbl">用户名</label><input aria-label="WebDAV 用户名" class="input input-sm mono" id="cloud-webdav-user" type="text" placeholder="账号/邮箱"></div>
+                <div class="form-row"><label class="lbl">应用密码（仅存本地密钥库）</label><input aria-label="WebDAV 应用密码" class="input input-sm mono" id="cloud-webdav-pass" type="password" autocomplete="off" placeholder="应用专用密码"></div>
+              </div>
+              <div class="form-row"><label class="lbl">可选 CORS 代理前缀</label><input aria-label="CORS 代理前缀" class="input input-sm mono" id="cloud-webdav-proxy" type="text" placeholder="留空直连，或填 https://proxy.example.com/?url="></div>
+              <div class="flex gap-8">
+                <button aria-label="上传至 WebDAV" class="btn btn-p btn-xs flex-1" data-action="cloud-webdav-push" type="button">上传至 WebDAV</button>
+                <button aria-label="从 WebDAV 拉取" class="btn btn-o btn-xs flex-1" data-action="cloud-webdav-pull" type="button">从 WebDAV 拉取恢复</button>
+              </div>
+            </div>
+          </div>
           <div id="legacy-migrate-card" class="card-flat" style="margin-top:10px;padding:12px;display:flex;flex-direction:column;gap:8px;">
             <div style="font-size:13px;font-weight:700;">旧版 1.x 数据无损导入</div>
             <div style="font-size:12px;color:var(--tx2);">扫描当前浏览器保存的旧版工坊角色卡与历史存档并导入新版，不会改动或清空原有旧数据。</div>
@@ -694,7 +735,7 @@
         <div id="plugin-runtime-list" style="margin-top:12px;"></div>
       </div>
     </div>
-    <div class="modal-foot"><button aria-label="完成" class="btn btn-p" data-action="close-settings" type="button" style="padding:0 24px">完成</button></div>
+    <div class="modal-foot"><button aria-label="取消" class="btn btn-g" data-action="cancel-modal" type="button">取消</button><button aria-label="完成" class="btn btn-p" data-action="close-settings" type="button" style="padding:0 24px">完成</button></div>
   </div>
 </div>
 <div role="dialog" class="modal-backdrop" id="modal-confirm">
@@ -771,7 +812,7 @@
     </div>
     <div class="modal-foot justify-b">
       <div class="flex gap-6"><button aria-label="删除此条目" class="btn btn-err btn-sm" data-action="del-wi-editor" type="button">删除此条目</button><button aria-label="导出" class="btn btn-o btn-sm" data-action="export-wi-editor" type="button">导出</button></div>
-      <button aria-label="完成" class="btn btn-p" data-action="close-wi" type="button">完成</button>
+      <div class="flex gap-6"><button aria-label="取消" class="btn btn-g" data-action="cancel-modal" type="button">取消</button><button aria-label="完成" class="btn btn-p" data-action="close-wi" type="button">完成</button></div>
     </div>
   </div>
 </div>
@@ -835,7 +876,7 @@
     </div>
     <div class="modal-foot justify-b">
       <div class="flex gap-6"><button aria-label="删除此脚本" class="btn btn-err btn-sm" data-action="del-rx-editor" type="button">删除此脚本</button><button aria-label="导出" class="btn btn-o btn-sm" data-action="export-rx-editor" type="button">导出</button></div>
-      <button aria-label="完成" class="btn btn-p" data-action="close-rx" type="button">完成</button>
+      <div class="flex gap-6"><button aria-label="取消" class="btn btn-g" data-action="cancel-modal" type="button">取消</button><button aria-label="完成" class="btn btn-p" data-action="close-rx" type="button">完成</button></div>
     </div>
   </div>
 </div>
